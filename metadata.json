@@ -1,0 +1,6 @@
+{
+  "name": "DBU Confessions",
+  "description": "Anonymous confession platform for Debre Birhan University: Telegram Mini App, feed, reactions, comments, and moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

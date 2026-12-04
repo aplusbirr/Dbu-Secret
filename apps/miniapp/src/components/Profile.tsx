@@ -1,0 +1,651 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { tgUser, haptic } from '../telegram';
+import {
+  ALIAS_MAX,
+  aliasOwned,
+  aliasTaken,
+  ensureAlias,
+  generateAnonName,
+  readOwnConfessions,
+  readSavedIds,
+  validateAlias,
+  writeAlias,
+} from '../storage';
+import {
+  avatarHandle,
+  ensureAvatarLook,
+  randomizeLook,
+  themeById,
+  writeAvatarLook,
+  type AvatarLook,
+} from '../avatar';
+import { readReferral, readProgram, subscribeToProgram } from '../referral';
+import { PrivacySheet } from './PrivacySheet';
+import { AvatarStudio } from './AvatarStudio';
+import { MyConfessions } from './MyConfessions';
+import { ReferralSheet } from './Referral';
+import { UserAvatar } from './UserAvatar';
+import {
+  IconBell,
+  IconCheck,
+  IconChevron,
+  IconComment,
+  IconCopy,
+  IconGlobe,
+  IconLock,
+  IconPencil,
+  IconShare,
+  IconShield,
+  IconSparkle,
+} from './Icons';
+
+interface Props {
+  lang: 'en' | 'am';
+  onLang: (lang: 'en' | 'am') => void;
+  onToast: (message: string) => void;
+  onCompose: () => void;
+  isAdmin: boolean;
+  onOpenAdmin: () => void;
+}
+
+export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin }: Props) {
+  const fallbackName = lang === 'am' ? 'አስተዋጽኦ አድራጊ' : 'Anonymous student';
+  const [alias, setAlias] = useState<string | null>(() => ensureAlias());
+  const [look, setLook] = useState<AvatarLook>(() =>
+    ensureAvatarLook(tgUser?.id ? String(tgUser.id) : alias ?? ensureAlias()),
+  );
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [nameError, setNameError] = useState<'empty' | 'long' | 'taken' | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const [privacyTab, setPrivacyTab] = useState<'identity' | 'rules' | null>(null);
+  const [referralOpen, setReferralOpen] = useState(false);
+  const [mineOpen, setMineOpen] = useState(false);
+
+  const [referral, setReferral] = useState(() => readReferral());
+  const [program, setProgram] = useState(() => readProgram());
+  const [myPosts, setMyPosts] = useState(() => readOwnConfessions());
+  const [savedCount, setSavedCount] = useState(() => readSavedIds().length);
+  const nameRef = useRef<HTMLInputElement>(null);
+
+  const [alertsOn, setAlertsOn] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('dbu-mini:alerts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(
+    () =>
+      subscribeToProgram(() => {
+        setProgram(readProgram());
+        setReferral(readReferral());
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    if (referralOpen) {
+      setReferral(readReferral());
+      setProgram(readProgram());
+    }
+  }, [referralOpen]);
+
+  useEffect(() => {
+    writeAvatarLook(look);
+  }, [look]);
+
+  useEffect(() => {
+    writeAlias(alias);
+  }, [alias]);
+
+  useEffect(() => {
+    if (editingName) nameRef.current?.focus();
+  }, [editingName]);
+
+  useEffect(() => {
+    setSavedCount(readSavedIds().length);
+  }, [mineOpen]);
+
+  const name = alias ?? fallbackName;
+  const handle = avatarHandle(name);
+  const theme = themeById(look.theme);
+  const lookVars = { '--av-a': theme.a, '--av-b': theme.b, '--av-c': theme.c } as CSSProperties;
+  const pendingCount = myPosts.filter((post) => post.status === 'pending').length;
+
+  const t = lang === 'am'
+    ? {
+        protected: 'ማንነትዎ ተጠብቋል',
+        joined: 'ከ Dec 2026',
+        editName: 'ስም ቀይር',
+        shuffle: 'ቀላቅል',
+        studio: 'ምስል ስቱዲዮ',
+        save: 'አስቀምጥ',
+        cancel: 'ተው',
+        randomName: 'አዲስ ስም',
+        nameLabel: 'ስም-አልባ ስም',
+        namePlaceholder: 'ለምሳሌ፡ ጸጥተኛ ንስር',
+        nameHint: `በአስተያየቶችዎ ላይ የሚታየው ስም · እስከ ${ALIAS_MAX} ፊደል`,
+        errEmpty: 'መጀመሪያ ስም ይጻፉ',
+        errTaken: 'ይህ ስም ተይዟል። ሌላ ይሞክሩ።',
+        errLong: `${ALIAS_MAX} ፊደል ብቻ`,
+        sent: 'የተላኩ',
+        inReview: 'በግምገማ',
+        saved: 'የተቀመጡ',
+        activityGroup: 'እንቅስቃሴና ግብዣ',
+        prefsGroup: 'ምርጫዎች',
+        safetyGroup: 'ግላዊነትና ደህንነት',
+        myConfessions: 'የእኔ ኑዛዜዎች',
+        myConfessionsSub: 'ሁኔታና የአስተያየት ክሮች',
+        invite: 'ጓደኞችን ጋብዝ',
+        invitePaused: 'በአስተዳዳሪ ተቆሟል',
+        inviteMeta: `${referral.points} ነጥብ · ${referral.confirmed.length} ተቀላቅለዋል`,
+        language: 'ቋንቋ',
+        languageSub: 'የመተግበሪያው ቋንቋ',
+        languageVal: 'አማርኛ',
+        alerts: 'የምላሽ ማሳወቂያ',
+        alertsSub: 'አዲስ ምላሾች ሲኖሩ ማሳወቂያ',
+        privacy: 'ማንነትና ግላዊነት',
+        privacySub: 'ስምዎና ፎቶዎ በጭራሽ አይታተሙም',
+        privacyVal: 'ተጠብቋል',
+        rules: 'የማህበረሰብ ደንቦች',
+        rulesSub: 'ምን ይታተማል፣ ምን አይታተምም',
+        admin: 'የግምገማ ወረፋ',
+        adminSub: 'የተላኩ ኑዛዜዎችን ገምግም',
+        footer: 'DBU Secret · @dbusecretbot · ደብረ ብርሃን ዩኒቨርሲቲ',
+      }
+    : {
+        protected: 'Identity protected',
+        joined: 'Joined Dec 2026',
+        editName: 'Rename',
+        shuffle: 'Shuffle',
+        studio: 'Avatar Studio',
+        save: 'Save',
+        cancel: 'Cancel',
+        randomName: 'Random name',
+        nameLabel: 'Anonymous name',
+        namePlaceholder: 'e.g. Amber Falcon',
+        nameHint: `Shown in threads instead of your Telegram name · max ${ALIAS_MAX} chars`,
+        errEmpty: 'Pick a name first',
+        errTaken: 'That name is already taken. Try another.',
+        errLong: `Keep it under ${ALIAS_MAX} characters`,
+        sent: 'Sent',
+        inReview: 'In review',
+        saved: 'Saved',
+        activityGroup: 'Activity & invites',
+        prefsGroup: 'Preferences',
+        safetyGroup: 'Privacy & safety',
+        myConfessions: 'My confessions',
+        myConfessionsSub: 'Review status and comment threads',
+        invite: 'Invite friends',
+        invitePaused: 'Paused by moderators',
+        inviteMeta: `${referral.points} points · ${referral.confirmed.length} joined`,
+        language: 'Language',
+        languageSub: 'App reading language',
+        languageVal: 'English',
+        alerts: 'Reply alerts',
+        alertsSub: 'Notify when someone replies to your thread',
+        privacy: 'Anonymity & privacy',
+        privacySub: 'Your Telegram name and photo stay hidden',
+        privacyVal: 'Protected',
+        rules: 'Community rules',
+        rulesSub: 'What gets published and what does not',
+        admin: 'Moderation queue',
+        adminSub: 'Review incoming confessions',
+        footer: 'DBU Secret · @dbusecretbot · Debre Birhan University',
+      };
+
+  function startNameEdit() {
+    haptic('tap');
+    setDraft(alias ?? '');
+    setNameError(null);
+    setEditingName(true);
+  }
+
+  function saveName() {
+    const result = validateAlias(draft);
+    if (result.error) {
+      setNameError(result.error);
+      haptic('error');
+      return;
+    }
+    if (!result.value) {
+      setNameError('empty');
+      haptic('error');
+      return;
+    }
+    const current = (alias ?? '').toLowerCase();
+    if (result.value.toLowerCase() !== current && aliasTaken(result.value) && !aliasOwned(result.value)) {
+      setNameError('taken');
+      haptic('error');
+      return;
+    }
+    setAlias(result.value);
+    setEditingName(false);
+    onToast(lang === 'am' ? 'ስምዎ ተቀይሯል' : 'Anonymous name updated');
+    haptic('success');
+  }
+
+  function rollNewName() {
+    const fresh = generateAnonName();
+    setDraft(fresh);
+    setNameError(null);
+    haptic('tap');
+  }
+
+  function shuffleIdentity() {
+    haptic('success');
+    const next = randomizeLook(look);
+    setLook(next);
+    onToast(lang === 'am' ? 'አዲስ ምስል ተመርጧል' : 'New avatar look applied');
+  }
+
+  function saveLook(next: AvatarLook) {
+    setLook(next);
+    setStudioOpen(false);
+    onToast(lang === 'am' ? 'ምስልና ቀለም ተቀምጠዋል' : 'Avatar saved');
+  }
+
+  const copyHandle = async () => {
+    try {
+      await navigator.clipboard.writeText(name);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+      onToast(lang === 'am' ? 'ስም ተቀድቷል' : 'Anonymous name copied');
+      haptic('success');
+    } catch {
+      onToast(lang === 'am' ? 'መቅዳት አልተቻለም' : 'Could not copy');
+      haptic('error');
+    }
+  };
+
+  const toggleAlerts = () => {
+    const next = !alertsOn;
+    setAlertsOn(next);
+    try {
+      localStorage.setItem('dbu-mini:alerts', String(next));
+    } catch {
+      // ignore
+    }
+    haptic('tap');
+    onToast(
+      next
+        ? (lang === 'am' ? 'የምላሽ ማሳወቂያዎች በርተዋል' : 'Reply alerts enabled')
+        : (lang === 'am' ? 'የምላሽ ማሳወቂያዎች ጠፍተዋል' : 'Reply alerts muted'),
+    );
+  };
+
+  return (
+    <div className="you-root" style={lookVars}>
+      <section className="you-card" aria-label={name}>
+        <div className="you-card-aura" aria-hidden="true" />
+
+        <div className="you-card-top">
+          <span className="you-kicker">
+            <IconShield width={13} height={13} />
+            <span>{t.protected}</span>
+            <span className="meta-sep" aria-hidden="true">·</span>
+            <span>{lang === 'am' ? theme.am : theme.en}</span>
+          </span>
+        </div>
+
+        <div className="you-identity">
+          <div className="you-avatar-holder">
+            <button
+              type="button"
+              className="avatar-btn-trigger"
+              aria-label={t.studio}
+              onClick={() => {
+                haptic('tap');
+                setStudioOpen(true);
+              }}
+            >
+              <UserAvatar look={look} size="xl" animated />
+            </button>
+            <button
+              type="button"
+              className="you-avatar-badge"
+              aria-label={t.studio}
+              onClick={() => {
+                haptic('tap');
+                setStudioOpen(true);
+              }}
+            >
+              <IconSparkle width={13} height={13} />
+            </button>
+          </div>
+
+          {editingName ? (
+            <form
+              className="you-name-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveName();
+              }}
+            >
+              <label className="name-label" htmlFor="alias-input">
+                {t.nameLabel}
+              </label>
+              <div className="you-name-input-row">
+                <input
+                  id="alias-input"
+                  ref={nameRef}
+                  className="name-input"
+                  value={draft}
+                  maxLength={ALIAS_MAX}
+                  placeholder={t.namePlaceholder}
+                  aria-invalid={nameError ? true : undefined}
+                  aria-describedby={nameError ? 'alias-error' : 'alias-hint'}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    if (nameError) setNameError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setEditingName(false);
+                  }}
+                />
+                <button type="button" className="you-dice-btn" onClick={rollNewName} title={t.randomName} aria-label={t.randomName}>
+                  <IconSparkle width={15} height={15} />
+                </button>
+              </div>
+              {nameError ? (
+                <p className="name-hint name-error" id="alias-error" role="alert">
+                  {nameError === 'empty' ? t.errEmpty : nameError === 'taken' ? t.errTaken : t.errLong}
+                </p>
+              ) : (
+                <p className="name-hint" id="alias-hint">
+                  {t.nameHint}
+                </p>
+              )}
+              <div className="you-name-actions">
+                <button type="button" className="you-btn-ghost" onClick={() => setEditingName(false)}>
+                  {t.cancel}
+                </button>
+                <button type="submit" className="you-btn-primary">
+                  <IconCheck width={14} height={14} />
+                  <span>{t.save}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <h1 className="you-display-name">{name}</h1>
+              <button
+                type="button"
+                className="you-handle-btn"
+                onClick={() => void copyHandle()}
+                aria-label={`${handle} — ${lang === 'am' ? 'ቅዳ' : 'Copy'}`}
+              >
+                <code>{handle}</code>
+                {copied ? <IconCheck width={12} height={12} /> : <IconCopy width={12} height={12} />}
+              </button>
+              <p className="you-subline">
+                <span>{t.joined}</span>
+                {tgUser?.username && (
+                  <>
+                    <span className="meta-sep" aria-hidden="true">·</span>
+                    <span>@{tgUser.username} ({lang === 'am' ? 'ድብቅ' : 'private'})</span>
+                  </>
+                )}
+              </p>
+
+              <div className="you-toolbar" role="group" aria-label={t.nameLabel}>
+                <button type="button" className="you-tool-btn" onClick={startNameEdit}>
+                  <IconPencil width={14} height={14} />
+                  <span>{t.editName}</span>
+                </button>
+                <button type="button" className="you-tool-btn" onClick={shuffleIdentity}>
+                  <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="16 3 21 3 21 8" />
+                    <line x1="4" y1="20" x2="21" y2="3" />
+                    <polyline points="21 16 21 21 16 21" />
+                    <line x1="15" y1="15" x2="21" y2="21" />
+                    <line x1="4" y1="4" x2="9" y2="9" />
+                  </svg>
+                  <span>{t.shuffle}</span>
+                </button>
+                <button
+                  type="button"
+                  className="you-tool-btn you-tool-btn-accent"
+                  onClick={() => {
+                    haptic('tap');
+                    setStudioOpen(true);
+                  }}
+                >
+                  <IconSparkle width={14} height={14} />
+                  <span>{t.studio}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      <div className="you-metrics">
+        <button
+          type="button"
+          className="you-metric"
+          onClick={() => {
+            haptic('tap');
+            setMyPosts(readOwnConfessions());
+            setMineOpen(true);
+          }}
+        >
+          <b>{myPosts.length}</b>
+          <span>{t.sent}</span>
+        </button>
+        <button
+          type="button"
+          className="you-metric"
+          onClick={() => {
+            haptic('tap');
+            setMyPosts(readOwnConfessions());
+            setMineOpen(true);
+          }}
+        >
+          <b>{pendingCount}</b>
+          <span>{t.inReview}</span>
+        </button>
+        <div className="you-metric">
+          <b>{savedCount}</b>
+          <span>{t.saved}</span>
+        </div>
+      </div>
+
+      <section className="you-group">
+        <h2 className="you-group-title">{t.activityGroup}</h2>
+        <div className="you-list">
+          <button
+            type="button"
+            className="you-row"
+            onClick={() => {
+              haptic('tap');
+              setMyPosts(readOwnConfessions());
+              setMineOpen(true);
+            }}
+          >
+            <span className="you-row-icon"><IconComment width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.myConfessions}</strong>
+              <small>{t.myConfessionsSub}</small>
+            </span>
+            <span className="you-row-val">{myPosts.length}</span>
+            <IconChevron width={16} height={16} />
+          </button>
+
+          <button
+            type="button"
+            className={`you-row${program.enabled ? '' : ' is-paused'}`}
+            onClick={() => {
+              haptic('tap');
+              setReferralOpen(true);
+            }}
+          >
+            <span className="you-row-icon you-row-icon-invite"><IconShare width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.invite}</strong>
+              <small>{program.enabled ? t.inviteMeta : t.invitePaused}</small>
+            </span>
+            <span className="you-row-val">
+              {program.enabled ? `${referral.points} pts` : (lang === 'am' ? 'ተቆሟል' : 'Paused')}
+            </span>
+            <IconChevron width={16} height={16} />
+          </button>
+        </div>
+      </section>
+
+      <section className="you-group">
+        <h2 className="you-group-title">{t.prefsGroup}</h2>
+        <div className="you-list">
+          <button
+            type="button"
+            className="you-row"
+            onClick={() => {
+              haptic('tap');
+              onLang(lang === 'en' ? 'am' : 'en');
+            }}
+          >
+            <span className="you-row-icon"><IconGlobe width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.language}</strong>
+              <small>{t.languageSub}</small>
+            </span>
+            <span className="you-row-val">{t.languageVal}</span>
+            <IconChevron width={16} height={16} />
+          </button>
+
+          <button
+            type="button"
+            className="you-row"
+            role="switch"
+            aria-checked={alertsOn}
+            onClick={toggleAlerts}
+          >
+            <span className="you-row-icon"><IconBell width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.alerts}</strong>
+              <small>{t.alertsSub}</small>
+            </span>
+            <span className="you-switch" data-on={alertsOn || undefined} aria-hidden="true">
+              <span className="you-switch-thumb" />
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <section className="you-group">
+        <h2 className="you-group-title">{t.safetyGroup}</h2>
+        <div className="you-list">
+          <button
+            type="button"
+            className="you-row"
+            onClick={() => {
+              haptic('tap');
+              setPrivacyTab('identity');
+            }}
+          >
+            <span className="you-row-icon"><IconLock width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.privacy}</strong>
+              <small>{t.privacySub}</small>
+            </span>
+            <span className="you-row-val">{t.privacyVal}</span>
+            <IconChevron width={16} height={16} />
+          </button>
+
+          <button
+            type="button"
+            className="you-row"
+            onClick={() => {
+              haptic('tap');
+              setPrivacyTab('rules');
+            }}
+          >
+            <span className="you-row-icon"><IconShield width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.rules}</strong>
+              <small>{t.rulesSub}</small>
+            </span>
+            <IconChevron width={16} height={16} />
+          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              className="you-row you-row-admin"
+              onClick={() => {
+                haptic('tap');
+                onOpenAdmin();
+              }}
+            >
+              <span className="you-row-icon you-row-icon-admin"><IconShield width={17} height={17} /></span>
+              <span className="you-row-copy">
+                <strong>{t.admin}</strong>
+                <small>{t.adminSub}</small>
+              </span>
+              <span className="you-row-val">Admin</span>
+              <IconChevron width={16} height={16} />
+            </button>
+          )}
+        </div>
+      </section>
+
+      <p className="you-footer">{t.footer}</p>
+
+      {referralOpen && (
+        <ReferralSheet
+          lang={lang}
+          onClose={() => {
+            setReferralOpen(false);
+            setReferral(readReferral());
+          }}
+          onToast={onToast}
+          onProgramChange={(next) => setProgram(next)}
+        />
+      )}
+
+      {privacyTab && (
+        <PrivacySheet
+          lang={lang}
+          initialTab={privacyTab}
+          onClose={() => setPrivacyTab(null)}
+          onCleared={() => {
+            const nextAlias = ensureAlias();
+            setAlias(nextAlias);
+            setLook(ensureAvatarLook(nextAlias));
+            setSavedCount(readSavedIds().length);
+            setPrivacyTab(null);
+            onToast(lang === 'am' ? 'የአካባቢ ውሂብ ጸድቷል' : 'Local data cleared');
+          }}
+        />
+      )}
+
+      {studioOpen && (
+        <AvatarStudio
+          lang={lang}
+          look={look}
+          name={name}
+          onClose={() => setStudioOpen(false)}
+          onSave={saveLook}
+        />
+      )}
+
+      {mineOpen && (
+        <MyConfessions
+          lang={lang}
+          onClose={() => {
+            setMyPosts(readOwnConfessions());
+            setMineOpen(false);
+          }}
+          onCompose={() => {
+            setMineOpen(false);
+            onCompose();
+          }}
+        />
+      )}
+    </div>
+  );
+}

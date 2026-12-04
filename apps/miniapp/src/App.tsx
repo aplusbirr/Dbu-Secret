@@ -1,0 +1,298 @@
+import { useEffect, useRef, useState } from 'react';
+import './styles.css';
+import './refresh.css';
+import { Feed } from './components/Feed';
+import { Explore } from './components/Explore';
+import { Profile } from './components/Profile';
+import { Composer } from './components/Composer';
+import { Admin } from './components/Admin';
+import { TabBar, type Tab } from './components/TabBar';
+import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
+import { applyTelegramTheme, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
+import { readJson, writeJson, ensureAlias } from './storage';
+import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
+import { captureIncomingReferral } from './referral';
+
+function parseDeepLinkedPost(): number | null {
+  const candidates = [
+    webApp?.initDataUnsafe?.start_param,
+    new URLSearchParams(window.location.search).get('startapp'),
+    new URLSearchParams(window.location.search).get('post'),
+    window.location.hash.replace(/^#/, ''),
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const match = /^(?:p_)?(\d+)$/.exec(raw.trim());
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return null;
+}
+
+export default function App() {
+  const [focusNumber, setFocusNumber] = useState<number | null>(() => parseDeepLinkedPost());
+  const [tab, setTab] = useState<Tab>(() => {
+    if (parseDeepLinkedPost() !== null) return 'feed';
+    const param = webApp?.initDataUnsafe?.start_param ?? new URLSearchParams(window.location.search).get('tab');
+    if (param === 'browse') return 'explore';
+    if (param === 'profile') return 'profile';
+    return 'feed';
+  });
+  const [composing, setComposing] = useState(() => {
+    const param = webApp?.initDataUnsafe?.start_param ?? new URLSearchParams(window.location.search).get('compose');
+    return param === 'write' || param === '1';
+  });
+  const [composeCategory, setComposeCategory] = useState<string | null>(null);
+  const [lang, setLang] = useState<'en' | 'am'>(() => readJson<'en' | 'am'>('lang', 'en'));
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = readJson<'light' | 'dark' | null>('theme', null);
+    if (saved === 'light' || saved === 'dark') return saved;
+    return 'light';
+  });
+  const [initialAlias] = useState(() => ensureAlias());
+  const [myLook, setMyLook] = useState<AvatarLook>(() =>
+    ensureAvatarLook(tgUser?.id ? String(tgUser.id) : initialAlias),
+  );
+  useEffect(() => subscribeAvatarLook(setMyLook), []);
+  useEffect(() => {
+    captureIncomingReferral();
+  }, []);
+  const [toast, setToast] = useState<string | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [feedNonce, setFeedNonce] = useState(0);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const cleanup = initTelegram();
+    const t = window.setTimeout(() => applyTelegramTheme(), 250);
+    const onTheme = () => applyTelegramTheme();
+    window.addEventListener('focus', onTheme);
+    return () => {
+      cleanup();
+      window.clearTimeout(t);
+      window.removeEventListener('focus', onTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => setScrolled(el.scrollTop > 8);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    writeJson('lang', lang);
+    document.documentElement.lang = lang === 'am' ? 'am' : 'en';
+  }, [lang]);
+
+  useEffect(() => {
+    writeJson('theme', theme);
+    setScheme(theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    haptic('tap');
+    setTheme((current) => (current === 'dark' ? 'light' : 'dark'));
+  };
+
+  const showToast = (message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2400);
+  };
+
+  const changeTab = (next: Tab) => {
+    haptic('tap');
+    setTab(next);
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useTelegramBack(tab !== 'feed' && !composing && !adminOpen, () => changeTab('feed'));
+
+  const openCompose = (initialCategory?: string | null) => {
+    haptic('tap');
+    setComposeCategory(initialCategory ?? null);
+    setComposing(true);
+  };
+
+  // Staff only: moderators are listed in VITE_ADMIN_IDS. Outside Telegram the
+  // panel is visible so the flow can be reviewed in a normal browser.
+  const adminIds = (import.meta.env.VITE_ADMIN_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const isAdmin = !inTelegram || adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
+
+  return (
+    <div className="app">
+      <header className="topbar" data-scrolled={scrolled || undefined}>
+        <div className="topbar-inner">
+          <a
+            href="#feed"
+            className="brand-lockup"
+            onClick={(e) => {
+              e.preventDefault();
+              changeTab('feed');
+            }}
+          >
+            <span className="brand-mark" aria-hidden="true">
+              <img src="/dbu-secret-logo.png" alt="" width={36} height={36} referrerPolicy="no-referrer" />
+            </span>
+            <span className="brand-title">DBU Secret</span>
+          </a>
+
+          <nav className="desktop-nav" aria-label={lang === 'am' ? 'ዋና መዳሰሻ' : 'Primary navigation'}>
+            <button
+              type="button"
+              className="desktop-nav-btn"
+              data-active={tab === 'feed'}
+              aria-current={tab === 'feed' ? 'page' : undefined}
+              onClick={() => changeTab('feed')}
+            >
+              <IconHome width={16} height={16} />
+              <span>{lang === 'am' ? 'ዜና' : 'Feed'}</span>
+            </button>
+            <button
+              type="button"
+              className="desktop-nav-btn"
+              data-active={tab === 'explore'}
+              aria-current={tab === 'explore' ? 'page' : undefined}
+              onClick={() => changeTab('explore')}
+            >
+              <IconGrid width={16} height={16} />
+              <span>{lang === 'am' ? 'ምድብ' : 'Browse'}</span>
+            </button>
+            <button
+              type="button"
+              className="desktop-nav-btn"
+              data-active={tab === 'profile'}
+              aria-current={tab === 'profile' ? 'page' : undefined}
+              onClick={() => changeTab('profile')}
+            >
+              <IconUser width={16} height={16} />
+              <span>{lang === 'am' ? 'እኔ' : 'You'}</span>
+            </button>
+            <button
+              type="button"
+              className="desktop-nav-cta"
+              onClick={() => openCompose()}
+            >
+              <IconPlus width={15} height={15} />
+              <span>{lang === 'am' ? 'ጻፍ' : 'Write'}</span>
+            </button>
+          </nav>
+
+          <div className="topbar-actions">
+            {isAdmin && (
+              <button
+                type="button"
+                className="ctrl-btn"
+                onClick={() => {
+                  haptic('tap');
+                  setAdminOpen(true);
+                }}
+                aria-label={lang === 'am' ? 'ግምገማ' : 'Moderation queue'}
+                title={lang === 'am' ? 'ግምገማ' : 'Moderation'}
+              >
+                <IconShield width={16} height={16} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="ctrl-btn theme-btn"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            >
+              {theme === 'dark' ? <IconSun width={17} height={17} aria-hidden="true" /> : <IconMoon width={17} height={17} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn lang-btn"
+              onClick={() => {
+                haptic('tap');
+                setLang(lang === 'en' ? 'am' : 'en');
+              }}
+              aria-label={lang === 'en' ? 'Switch language, currently English' : 'Switch language, currently Amharic'}
+            >
+              <IconGlobe width={15} height={15} aria-hidden="true" />
+              <span>{lang === 'en' ? 'EN' : 'አማ'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="screen" ref={scrollRef}>
+        <main className="main-container">
+          {tab === 'feed' && (
+            <Feed
+              lang={lang}
+              refreshKey={feedNonce}
+              focusNumber={focusNumber}
+              onFocusHandled={() => setFocusNumber(null)}
+              onCompose={openCompose}
+              onOpenExplore={() => changeTab('explore')}
+              onToast={showToast}
+            />
+          )}
+          {tab === 'explore' && (
+            <Explore
+              lang={lang}
+              refreshKey={feedNonce}
+              onCompose={openCompose}
+              onToast={showToast}
+            />
+          )}
+          {tab === 'profile' && (
+            <Profile
+              lang={lang}
+              onLang={setLang}
+              onToast={showToast}
+              onCompose={() => openCompose()}
+              isAdmin={isAdmin}
+              onOpenAdmin={() => setAdminOpen(true)}
+            />
+          )}
+        </main>
+      </div>
+
+      <TabBar tab={tab} onChange={changeTab} onCompose={() => openCompose()} lang={lang} avatarLook={myLook} />
+
+      {composing && (
+        <Composer
+          lang={lang}
+          initialCategory={composeCategory}
+          onClose={() => {
+            setComposing(false);
+            setComposeCategory(null);
+          }}
+          onSent={() => {
+            setFeedNonce((n) => n + 1);
+          }}
+        />
+      )}
+
+      {adminOpen && (
+        <Admin
+          lang={lang}
+          onClose={() => setAdminOpen(false)}
+          onToast={showToast}
+          onFeedChange={() => setFeedNonce((n) => n + 1)}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

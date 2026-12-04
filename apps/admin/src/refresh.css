@@ -1,0 +1,1102 @@
+/*
+ * Staff Console refresh.
+ * Loaded after styles.css so equal-specificity rules here win without !important.
+ * Mirrors the Mini App refresh (apps/miniapp/src/refresh.css): warm page background,
+ * white surfaces with soft elevation, brand-green hero, category-tinted tags.
+ */
+
+/* ---------- tokens ---------- */
+
+:root {
+  --page-bg: #f3f2ee;
+  --surface: #ffffff;
+  --surface-sunk: #f7f6f2;
+  --hairline: rgba(28, 25, 20, 0.08);
+  --hairline-strong: rgba(28, 25, 20, 0.16);
+  --elev-1: 0 1px 2px rgba(28, 25, 20, 0.04), 0 3px 10px rgba(28, 25, 20, 0.035);
+  --elev-2: 0 12px 32px rgba(22, 57, 42, 0.18), 0 2px 6px rgba(22, 57, 42, 0.1);
+  --brand-900: #143626;
+  --brand-700: #245d43;
+  --brand-600: #2b6c4d;
+  --brand-mint: #a9dfc3;
+  --danger-ink: #ffffff;
+  --tg-card: var(--surface);
+
+  /* Same category palette as the Mini App, so a topic reads the same in both apps. */
+  --cat-school: #2b5eb3;
+  --cat-love: #b83d63;
+  --cat-friendship: #237a57;
+  --cat-personal: #6f49b8;
+  --cat-career: #9e6514;
+  --cat-funny: #c45c1c;
+  --cat-other: #6b6457;
+  --cat-crush: #e0607e;
+  --cat-sex: #b23a4d;
+  --cat-family: #c07a3e;
+  --cat-money: #b08d1f;
+  --cat-faith: #7a6bb5;
+
+  /* Workflow states. */
+  --st-new: #2b5eb3;
+  --st-review: #9e6514;
+  --st-revise: #6f49b8;
+  --st-done: #245d43;
+  --st-bad: #b43c35;
+  --st-muted: #6b6457;
+}
+
+html[data-scheme='dark'] {
+  --page-bg: #0f0e0c;
+  --surface: #1b1a17;
+  --surface-sunk: #23211d;
+  --hairline: rgba(235, 229, 216, 0.08);
+  --hairline-strong: rgba(235, 229, 216, 0.16);
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --elev-2: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(110, 193, 153, 0.12);
+  --danger-ink: #2a0f0c;
+
+  --cat-school: #7ca7ef;
+  --cat-love: #ee89a5;
+  --cat-friendship: #6ec199;
+  --cat-personal: #b499ec;
+  --cat-career: #e2b165;
+  --cat-funny: #f09e67;
+  --cat-other: #a29a8a;
+  --cat-crush: #f191a6;
+  --cat-sex: #ef7d8f;
+  --cat-family: #e0a570;
+  --cat-money: #ddbd5c;
+  --cat-faith: #a99be0;
+
+  --st-new: #7ca7ef;
+  --st-review: #e2b165;
+  --st-revise: #b499ec;
+  --st-done: #6ec199;
+  --st-bad: #f08b7e;
+  --st-muted: #a29a8a;
+}
+
+[data-cat='school'] { --cat: var(--cat-school); }
+[data-cat='love'],
+[data-cat='love-relationships'] { --cat: var(--cat-love); }
+[data-cat='friendship'] { --cat: var(--cat-friendship); }
+[data-cat='personal'] { --cat: var(--cat-personal); }
+[data-cat='career'] { --cat: var(--cat-career); }
+[data-cat='funny'] { --cat: var(--cat-funny); }
+[data-cat='other'] { --cat: var(--cat-other); }
+[data-cat='crush'] { --cat: var(--cat-crush); }
+[data-cat='sex'] { --cat: var(--cat-sex); }
+[data-cat='family'] { --cat: var(--cat-family); }
+[data-cat='money'] { --cat: var(--cat-money); }
+[data-cat='faith'] { --cat: var(--cat-faith); }
+
+/* ---------- shell ---------- */
+
+body,
+.admin-shell {
+  background: var(--page-bg);
+}
+
+.admin-topbar {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border-bottom-color: var(--hairline);
+}
+
+.admin-topbar-inner > a.icon-btn {
+  border-color: transparent;
+  background: transparent;
+}
+
+/*
+ * The header wraps by content, not by breakpoint: the controls drop to a second row only
+ * when they no longer fit beside a 160px title. That depends on language, username length
+ * and screen width, which no single breakpoint covers.
+ */
+.admin-topbar-inner {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.admin-head-text {
+  flex: 1 1 160px;
+}
+
+.admin-head-text h1,
+.admin-head-text span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-head-text h1 {
+  font-weight: 650;
+}
+
+/* App.tsx measures the header into --admin-header-h, so this bar always clears it. */
+.mod-bulk {
+  top: calc(var(--admin-header-h, 64px) + 8px);
+}
+
+.admin-nav-wrap {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border-bottom-color: var(--hairline);
+}
+
+.admin-nav-btn {
+  height: 34px;
+}
+
+.admin-nav-btn[aria-current='page'] {
+  background: var(--tg-button);
+  color: var(--tg-button-text);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tg-button) 30%, transparent);
+}
+
+.icon-btn,
+.pill-btn,
+.live-pill {
+  border-color: var(--hairline);
+  background: var(--surface);
+}
+
+.icon-btn:hover,
+.pill-btn:hover:not(:disabled) {
+  background: var(--surface-sunk);
+}
+
+.pill-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/*
+ * Alert panel: anchored to the header row's right edge instead of the bell. The bell's
+ * position depends on screen width, username length and language, and a panel pinned
+ * to it could open partly off-screen.
+ */
+.admin-topbar-inner {
+  position: relative;
+}
+
+.bell-wrap {
+  position: static;
+}
+
+.notif-popover {
+  top: calc(100% + 4px);
+  right: 12px;
+  /* 100% is the header row, which excludes a desktop scrollbar; 100vw would not. */
+  width: min(390px, calc(100% - 24px));
+}
+
+.admin-body {
+  padding-top: 22px;
+  gap: 16px;
+}
+
+/* ---------- overview hero ---------- */
+
+.ov-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px 24px;
+  padding: 24px 24px 22px;
+  border-radius: 22px;
+  color: #eef6f1;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(169, 223, 195, 0.22) 0%, transparent 55%),
+    linear-gradient(150deg, var(--brand-900) 0%, var(--brand-700) 62%, var(--brand-600) 100%);
+  box-shadow: var(--elev-2);
+}
+
+html[data-scheme='dark'] .ov-hero {
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(110, 193, 153, 0.16) 0%, transparent 55%),
+    linear-gradient(150deg, #0f261b 0%, #183f2e 62%, #1d4a36 100%);
+}
+
+/* Faint concentric rings, same as the Mini App hero. */
+.ov-hero::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -120px;
+  right: -80px;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 0 0 36px rgba(255, 255, 255, 0.03),
+    0 0 0 72px rgba(255, 255, 255, 0.02);
+  pointer-events: none;
+}
+
+.ov-hero :focus-visible {
+  outline-color: #ffffff;
+}
+
+.ov-hero-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ov-hero-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  /* A shade lighter than --brand-mint so 11px text clears 4.5:1 across the gradient. */
+  color: #c6ecd8;
+}
+
+.ov-hero-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3.4vw, 32px);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.ov-hero-title em {
+  display: block;
+  font-style: italic;
+  font-weight: 500;
+  color: var(--brand-mint);
+}
+
+.ov-hero-sub {
+  margin: 6px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: rgba(238, 246, 241, 0.9);
+}
+
+.ov-hero-sub::before {
+  content: '';
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-mint);
+  box-shadow: 0 0 0 3px rgba(169, 223, 195, 0.2);
+}
+
+.ov-hero-sub[data-stale='true'] {
+  color: #ffd9d3;
+}
+
+.ov-hero-sub[data-stale='true']::before {
+  background: #ff9d8f;
+  box-shadow: 0 0 0 3px rgba(255, 157, 143, 0.22);
+}
+
+.ov-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ov-hero-cta,
+.ov-hero-ghost {
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 13px;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.15s;
+}
+
+.ov-hero-cta {
+  border: 0;
+  background: #ffffff;
+  color: var(--brand-900);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.ov-hero-cta:hover {
+  background: #f1f8f4;
+}
+
+.ov-hero-ghost {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.ov-hero-ghost:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ---------- stats & cards ---------- */
+
+.admin-stat {
+  border-color: var(--hairline);
+  border-radius: 18px;
+  padding: 16px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  gap: 2px;
+}
+
+.admin-stat-btn:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--tg-button) 35%, var(--hairline));
+  background: var(--surface);
+}
+
+.admin-stat b {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.admin-stat span {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.admin-stat[data-warn='true'] {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--hairline));
+}
+
+.admin-health-strip {
+  border-color: var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+}
+
+.admin-health-strip > div + div {
+  border-left-color: var(--hairline);
+}
+
+.admin-health-strip b {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.admin-card {
+  /* minmax(0, 1fr): one-line truncated rows must not widen the card past its edge. */
+  grid-template-columns: minmax(0, 1fr);
+  border-color: var(--hairline);
+  border-radius: 20px;
+  padding: 18px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  gap: 14px;
+}
+
+.admin-card-head h2 {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.admin-card-value {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--chip);
+  font-size: 13px;
+}
+
+.admin-bar-track {
+  background: var(--surface-sunk);
+}
+
+.admin-day-readout {
+  border-top-color: var(--hairline);
+}
+
+/* Topic mix: each bar takes its category colour. */
+.admin-cat-row {
+  padding: 5px 0;
+}
+
+.admin-cat-name::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--cat, var(--tg-button));
+}
+
+.admin-cat-row:hover .admin-cat-name {
+  color: var(--tg-heading);
+}
+
+.admin-cat-bar {
+  height: 10px;
+  background: var(--surface-sunk);
+}
+
+.admin-cat-bar i {
+  background: var(--cat, var(--tg-button));
+}
+
+.admin-list,
+.admin-list-row {
+  border-color: var(--hairline);
+}
+
+.admin-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.admin-list-row {
+  border-radius: 10px;
+}
+
+/* Red is reserved for overdue items elsewhere; a fresh "11m" should not look urgent. */
+.admin-list-meta {
+  color: var(--tg-hint);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.num-badge {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--chip);
+  font-size: 11.5px;
+}
+
+/* Kind icons (new confession vs report) in "Needs attention" and the alert list. */
+.attn-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  color: var(--tg-button);
+  background: var(--accent-soft);
+}
+
+.attn-icon[data-kind='report'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+
+.notif-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 650;
+  color: var(--tg-button);
+}
+
+.notif-kind[data-kind='report'] {
+  color: var(--danger);
+}
+
+.admin-cta {
+  height: 42px;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tg-button) 26%, transparent);
+  transition: filter 0.15s;
+}
+
+.admin-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.admin-cta:disabled {
+  opacity: 0.5;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.admin-cta-ghost {
+  background: var(--surface);
+  border-color: var(--hairline-strong);
+  box-shadow: none;
+}
+
+.admin-cta-ghost:hover:not(:disabled) {
+  background: var(--surface-sunk);
+  filter: none;
+}
+
+/* ---------- segmented controls & toolbar ---------- */
+
+.admin-seg {
+  border-color: var(--hairline);
+  border-radius: 14px;
+}
+
+.admin-seg-btn[aria-selected='true'],
+.mod-sort button[aria-pressed='true'] {
+  background: var(--surface);
+  box-shadow: var(--elev-1), 0 0 0 1px var(--hairline);
+}
+
+.admin-sla {
+  padding: 0 2px;
+}
+
+.mod-search {
+  height: 46px;
+  border-color: var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+}
+
+.mod-filters select {
+  border-color: var(--hairline);
+  background: var(--surface);
+}
+
+.mod-sort {
+  border-color: var(--hairline);
+}
+
+.mod-selectall {
+  background: var(--surface);
+}
+
+.mod-selectall:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mod-bulk {
+  border-radius: 14px;
+  box-shadow: var(--elev-1);
+}
+
+/* ---------- queue cards ---------- */
+
+.mod-card {
+  border-color: var(--hairline);
+  border-radius: 20px;
+  padding: 16px 18px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  gap: 12px;
+}
+
+.mod-card[data-selected='true'] {
+  background: color-mix(in srgb, var(--tg-button) 5%, var(--surface));
+}
+
+.mod-card-top {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.mod-avatar {
+  width: 36px;
+  height: 36px;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--hairline);
+}
+
+.mod-author-name {
+  font-size: 13.5px;
+}
+
+.mod-author-sub {
+  font-size: 11.5px;
+}
+
+.mod-tags {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mod-status,
+.mod-topic-pill,
+.report-reason,
+.mod-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+/* Status: a coloured dot plus tinted pill. Light mode deepens the hue for 4.5:1 text. */
+.mod-status {
+  --st: var(--st-muted);
+  padding-left: 8px;
+  color: color-mix(in srgb, var(--st) 62%, #14120e);
+  background: color-mix(in srgb, var(--st) 12%, transparent);
+}
+
+.mod-status::before,
+.mod-outcome::before {
+  content: '';
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mod-status[data-status='pending'] { --st: var(--st-new); }
+.mod-status[data-status='under_review'] { --st: var(--st-review); }
+.mod-status[data-status='revision_requested'] { --st: var(--st-revise); }
+.mod-status[data-status='approved'],
+.mod-status[data-status='published'] { --st: var(--st-done); }
+.mod-status[data-status='rejected'],
+.mod-status[data-status='removed'] { --st: var(--st-bad); }
+
+.mod-topic-pill {
+  color: color-mix(in srgb, var(--cat, var(--tg-hint)) 62%, #14120e);
+  background: color-mix(in srgb, var(--cat, var(--tg-hint)) 12%, transparent);
+}
+
+html[data-scheme='dark'] .mod-status {
+  color: var(--st);
+}
+
+html[data-scheme='dark'] .mod-topic-pill {
+  color: var(--cat, var(--tg-hint));
+}
+
+.mod-text {
+  font-size: 15px;
+  line-height: 1.62;
+}
+
+.mod-media-bar {
+  border-radius: 12px;
+  background: var(--surface-sunk);
+}
+
+.mod-media-preview {
+  border-color: var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-sunk);
+}
+
+.mod-flag {
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+
+/* Compact, right-aligned actions on wide screens; full-width on phones (below). */
+.mod-actions {
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top-color: var(--hairline);
+}
+
+.mod-btn {
+  flex: 0 0 auto;
+  min-width: 112px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 12px;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, filter 0.15s;
+}
+
+.mod-btn-reject {
+  border-color: var(--hairline-strong);
+  background: var(--surface);
+  color: var(--tg-heading);
+}
+
+/* The review dialog keeps its original split, full-width buttons. */
+.review-actions .mod-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* "Review confession" opens the full post; it sits apart from the two decisions. */
+.mod-btn-review {
+  margin-right: auto;
+  border: 1px solid transparent;
+  background: var(--chip);
+  color: var(--tg-heading);
+}
+
+.mod-btn-review:hover {
+  background: var(--accent-soft);
+  color: var(--tg-button);
+}
+
+.mod-btn-approve {
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tg-button) 28%, transparent);
+}
+
+.mod-btn-approve:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.mod-btn-danger {
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  color: var(--danger);
+}
+
+.mod-btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+
+/* ---------- reports & history ---------- */
+
+.report-row {
+  gap: 10px;
+  padding: 16px 0;
+  border-bottom-color: var(--hairline);
+}
+
+.report-top,
+.mod-decided-head {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.report-reason {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+
+.report-reason[data-reason='other'] {
+  color: var(--tg-hint);
+  background: var(--chip);
+}
+
+.report-text {
+  padding-left: 12px;
+  border-left: 3px solid var(--hairline-strong);
+  font-size: 14px;
+  line-height: 1.58;
+}
+
+.mod-decided {
+  border-color: var(--hairline);
+  border-radius: 16px;
+  background: var(--surface-sunk);
+}
+
+.mod-outcome-approved {
+  color: var(--tg-button);
+  background: var(--accent-soft);
+}
+
+.mod-outcome-rejected {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+
+/* ---------- users, staff, broadcast ---------- */
+
+.field > span:first-child {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--tg-hint);
+}
+
+.field-input,
+.broadcast-textarea {
+  border-color: var(--hairline-strong);
+  background: var(--surface);
+}
+
+.user-toolbar {
+  padding-bottom: 4px;
+}
+
+.managed-user-row,
+.staff-account-row,
+.staff-activity-row,
+.user-pagination {
+  border-top-color: var(--hairline);
+}
+
+.managed-user-main > strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.managed-user-state,
+.staff-account-state,
+.staff-protected {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.managed-user-state::before,
+.staff-account-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.staff-protected {
+  color: var(--tg-hint);
+  background: var(--chip);
+}
+
+.managed-user-row .mod-btn {
+  min-width: 96px;
+}
+
+/* Each row is its own grid; fixed action columns keep the rows lined up. */
+@media (min-width: 721px) {
+  .managed-user-row {
+    grid-template-columns: minmax(150px, 0.8fr) minmax(0, 2fr) 116px;
+  }
+
+  .staff-account-row {
+    grid-template-columns: minmax(180px, 1fr) 200px 116px;
+  }
+
+  .managed-user-row > .mod-btn,
+  .staff-account-row > .pill-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.staff-role-fixed {
+  display: flex;
+  align-items: center;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--hairline-strong);
+  background: var(--surface-sunk);
+  color: var(--tg-heading);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.staff-activity h3 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+/* Activity rows now read as sentences ("Staff role changed"), not title-cased codes. */
+.staff-activity-row strong {
+  text-transform: none;
+  font-weight: 650;
+  color: var(--tg-heading);
+}
+
+.staff-activity-row time {
+  white-space: nowrap;
+}
+
+/* Broadcast preview looks like the Telegram message students will get. */
+.broadcast-preview article {
+  max-width: 460px;
+  border-color: var(--hairline);
+  border-radius: 18px 18px 18px 6px;
+  background: var(--surface-sunk);
+}
+
+.broadcast-preview article span {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  text-align: center;
+}
+
+.broadcast-result {
+  border-radius: 14px;
+}
+
+.broadcast-progress-track {
+  background: var(--surface-sunk);
+}
+
+/* ---------- sign-in, sheets, popovers ---------- */
+
+.auth-shell {
+  background:
+    radial-gradient(680px 300px at 50% 0%, var(--accent-soft), transparent 72%),
+    var(--page-bg);
+}
+
+.auth-card {
+  border-color: var(--hairline);
+  border-radius: 22px;
+  background: var(--surface);
+}
+
+.notif-popover {
+  border-color: var(--hairline-strong);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.reject-sheet {
+  backdrop-filter: blur(3px);
+}
+
+.reject-card {
+  border-color: var(--hairline);
+  border-radius: 22px;
+  background: var(--surface);
+}
+
+.reject-option {
+  border-color: var(--hairline);
+  border-radius: 12px;
+}
+
+/* ---------- small screens ---------- */
+
+@media (max-width: 720px) {
+  .admin-body {
+    padding-top: 16px;
+  }
+
+  .admin-stat b {
+    font-size: 24px;
+  }
+}
+
+/*
+ * Below laptop width the sync time and the role pill are dropped so the controls fit
+ * beside the title on one row; the overview hero already names who is signed in.
+ */
+@media (max-width: 860px) {
+  .live-pill > span:nth-child(3),
+  .admin-role {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .admin-topbar-right {
+    gap: 5px;
+  }
+
+  .admin-topbar-right .pill-btn,
+  .admin-topbar-right .live-pill {
+    height: 34px;
+    padding: 0 10px;
+  }
+
+  .admin-topbar-right .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (max-width: 560px) {
+  .ov-hero {
+    padding: 20px 18px 18px;
+    border-radius: 20px;
+  }
+
+  .ov-hero-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .ov-hero-cta,
+  .ov-hero-ghost {
+    width: 100%;
+  }
+
+  .mod-card {
+    padding: 14px;
+  }
+
+  /* Tags drop under the author line instead of squeezing it. */
+  .mod-tags {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .mod-actions {
+    flex-wrap: wrap;
+  }
+
+  .mod-actions .mod-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .mod-actions .mod-btn-review {
+    flex-basis: 100%;
+    margin-right: 0;
+  }
+
+  .admin-health-strip > div {
+    padding: 11px 6px;
+  }
+}
+
+/* Small phones: the selected count takes its own line and both decisions share the row below. */
+@media (max-width: 420px) {
+  .mod-bulk {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .mod-bulk > span {
+    flex-basis: 100%;
+  }
+
+  .mod-bulk .mod-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .admin-topbar-inner {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .admin-topbar-right {
+    gap: 4px;
+  }
+
+  .admin-topbar-right .pill-btn,
+  .admin-topbar-right .live-pill {
+    padding: 0 8px;
+  }
+}

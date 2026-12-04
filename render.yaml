@@ -1,0 +1,64 @@
+services:
+  - type: web
+    name: dbu-secret-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: npm run start --workspace=apps/api
+    healthCheckPath: /health
+    preDeployCommand: npx prisma db push --schema prisma/schema.prisma && npm run db:seed
+    disk:
+      name: confession-media
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SEED_ADMIN_USERNAME
+        value: admin
+      - key: SEED_ADMIN_PASSWORD
+        generateValue: true
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: ADMIN_URL
+        value: https://dbu-secret-bot.vercel.app/admin/
+      - key: MINIAPP_URL
+        value: https://dbu-secret-bot.vercel.app
+      - key: APP_ORIGINS
+        value: https://dbu-secret-bot.vercel.app,http://localhost:3000,http://localhost:5173
+      - key: MEDIA_DIR
+        value: /var/data/confession-media
+
+  - type: worker
+    name: dbu-secret-bot
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: npm run start --workspace=apps/bot
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: ADMIN_URL
+        value: https://dbu-secret-bot.vercel.app/admin/
+      - key: MINIAPP_URL
+        value: https://dbu-secret-bot.vercel.app
+      - key: BOT_MODE
+        value: polling
+      - key: TELEGRAM_CHANNEL_URL
+        value: https://t.me/dbuconfessions

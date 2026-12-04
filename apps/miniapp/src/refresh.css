@@ -1,0 +1,629 @@
+/* ============================================================
+   Design refresh — loaded after styles.css (see App.tsx).
+
+   One coherent layer for the shell, feed, confession cards,
+   browse results and tab bar. Rules are scoped under `.app` so
+   they win over the older layers in styles.css without !important.
+   ============================================================ */
+
+:root {
+  --page-bg: #f3f2ee;
+  --surface: #ffffff;
+  --surface-sunk: #f7f6f2;
+  --hairline: rgba(28, 25, 20, 0.08);
+  --elev-1: 0 1px 2px rgba(28, 25, 20, 0.04), 0 3px 10px rgba(28, 25, 20, 0.035);
+  --elev-2: 0 12px 32px rgba(22, 57, 42, 0.18), 0 2px 6px rgba(22, 57, 42, 0.1);
+  --brand-900: #143626;
+  --brand-700: #245d43;
+  --brand-600: #2b6c4d;
+  --brand-mint: #a9dfc3;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-scheme='dark'],
+html.dark {
+  --page-bg: #0f0e0c;
+  --surface: #1b1a17;
+  --surface-sunk: #23211d;
+  --hairline: rgba(235, 229, 216, 0.08);
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --elev-2: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(110, 193, 153, 0.12);
+}
+
+/* ---------- shell ---------- */
+
+body,
+.app,
+.app .screen {
+  background: var(--page-bg);
+}
+
+.app .screen {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tg-line-strong) transparent;
+}
+
+/* Phone widths: no scrollbar chrome anywhere (sheets render in a portal, so this is body-wide). */
+@media (max-width: 619px) {
+  body,
+  body *,
+  .app .screen {
+    scrollbar-width: none;
+  }
+
+  body *::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.app .topbar {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+}
+
+.app .topbar[data-scrolled] {
+  border-bottom-color: var(--hairline);
+}
+
+/* ---------- tab bar ---------- */
+
+.app .tabbar {
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  border-top-color: var(--hairline);
+}
+
+.app .tab {
+  position: relative;
+  isolation: isolate;
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+}
+
+.app .tab[data-active='true']::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 2px;
+  left: 50%;
+  width: 52px;
+  height: 28px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  animation: tab-pill-in 220ms var(--ease-out);
+}
+
+@keyframes tab-pill-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scaleX(0.6);
+  }
+}
+
+.app .tab-compose-mark {
+  width: 40px;
+  height: 28px;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--tg-button) 35%, transparent);
+}
+
+/* ---------- hero banner ---------- */
+
+.app .hero {
+  isolation: isolate;
+  border: 0;
+  border-radius: 22px;
+  color: #eef6f1;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(169, 223, 195, 0.22) 0%, transparent 55%),
+    linear-gradient(150deg, var(--brand-900) 0%, var(--brand-700) 62%, var(--brand-600) 100%);
+  box-shadow: var(--elev-2);
+}
+
+html[data-scheme='dark'] .app .hero,
+html.dark .app .hero {
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(110, 193, 153, 0.16) 0%, transparent 55%),
+    linear-gradient(150deg, #0f261b 0%, #183f2e 62%, #1d4a36 100%);
+}
+
+/* Faint concentric rings: depth without a stock image. */
+.app .hero::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -110px;
+  right: -90px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 0 0 34px rgba(255, 255, 255, 0.03),
+    0 0 0 68px rgba(255, 255, 255, 0.02);
+  pointer-events: none;
+}
+
+.app .hero :focus-visible {
+  outline-color: #ffffff;
+}
+
+.app .hero-crest {
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
+}
+
+.app .hero-eyebrow {
+  color: var(--brand-mint);
+  letter-spacing: 0.02em;
+}
+
+.app .hero-title {
+  color: #ffffff;
+}
+
+.app .hero-title em {
+  color: var(--brand-mint);
+}
+
+.app .hero-copy {
+  color: rgba(238, 246, 241, 0.8);
+}
+
+.app .hero-cta {
+  background: #ffffff;
+  color: var(--brand-900);
+  border-radius: 14px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.app .hero-cta:hover {
+  filter: none;
+  background: #f1f8f4;
+}
+
+.app .hero-assure {
+  color: rgba(238, 246, 241, 0.72);
+}
+
+.app .hero-stats {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.app .hero-stats > div {
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+.app .hero-stats dd {
+  color: #ffffff;
+}
+
+.app .hero-stats dt {
+  color: rgba(238, 246, 241, 0.66);
+}
+
+/* Phones: a compact banner, so the first confession is on screen. */
+@media (max-width: 559px) {
+  .app .hero {
+    padding: 18px 18px 18px;
+  }
+
+  .app .hero-top {
+    margin-bottom: 10px;
+  }
+
+  .app .hero-crest {
+    width: 32px;
+    height: 32px;
+  }
+
+  .app .hero-title {
+    margin-bottom: 14px;
+    font-size: 25px;
+    line-height: 1.1;
+  }
+
+  .app .hero-copy,
+  .app .hero-stats,
+  .app .mini-prompts {
+    display: none;
+  }
+
+  .app .hero-actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 0;
+  }
+
+  .app .hero-cta {
+    min-height: 42px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
+  .app .hero-assure {
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+}
+
+/* ---------- filters, notice, search ---------- */
+
+.app .chip {
+  border-color: var(--hairline);
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.app .chip[data-active='true'] {
+  border-color: transparent;
+  background: var(--tg-button);
+  color: var(--tg-button-text);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--tg-button) 28%, transparent);
+}
+
+.app .state-banner {
+  border: 0;
+  border-radius: 12px;
+  padding: 9px 12px;
+  background: var(--accent-soft);
+  color: var(--tg-button);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.app .feed-search-field,
+.app .browse-search .search-field {
+  border-color: var(--hairline);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+}
+
+/* ---------- section header + sort ---------- */
+
+.app .section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+.app .section-lead {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.app .section-title {
+  font-size: 19px;
+  letter-spacing: -0.015em;
+}
+
+.app .section-meta {
+  font-size: 12px;
+  color: var(--tg-hint);
+  white-space: nowrap;
+}
+
+.app .section-head .sort {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+  gap: 2px;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tg-text) 6%, transparent);
+}
+
+.app .section-head .sort button {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tg-hint);
+  white-space: nowrap;
+  box-shadow: none;
+  background: transparent;
+}
+
+.app .section-head .sort button[data-active='true'] {
+  background: var(--surface);
+  color: var(--tg-heading);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+
+@media (min-width: 620px) {
+  .app .section-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .app .section-lead {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .app .section-head .sort {
+    width: auto;
+  }
+}
+
+/* ---------- confession card ---------- */
+
+.app .feed {
+  gap: 12px;
+}
+
+.app .card {
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  padding: 16px 16px 4px;
+}
+
+.app .card-top,
+.app .result-top {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.app .card-ident {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.app .card-ident .card-author {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.app .card-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--tg-hint);
+}
+
+.app .card-sub .card-num {
+  padding: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--tg-hint);
+}
+
+.app .card-sub .time,
+.app .card-sub .result-time {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tg-hint);
+}
+
+.app .card-sub .meta-sep {
+  margin: 0;
+  opacity: 0.55;
+}
+
+.app .card-tags {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 48%;
+  margin-left: auto;
+}
+
+.app .card-tags .card-cat {
+  display: inline-block;
+  min-width: 0;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 24px;
+  letter-spacing: 0.01em;
+  /* Light mode: deepen the category hue so small text clears 4.5:1. */
+  color: color-mix(in srgb, var(--cat, var(--tg-hint)) 62%, #14120e);
+  background: color-mix(in srgb, var(--cat, var(--tg-hint)) 12%, transparent);
+}
+
+html[data-scheme='dark'] .app .card-tags .card-cat,
+html.dark .app .card-tags .card-cat {
+  color: var(--cat, var(--tg-hint));
+}
+
+.app .card-tags .card-mature {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.app .card-body {
+  margin-top: 12px;
+  font-size: 15.5px;
+  line-height: 1.62;
+  letter-spacing: -0.003em;
+  color: var(--tg-text);
+}
+
+.app .more-btn {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--tg-button);
+}
+
+.app .card-latest {
+  margin-top: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-sunk);
+}
+
+/* Reactions: light outline pills; empty ones show only the face. */
+.app .react-row {
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.app .react {
+  height: 32px;
+  gap: 5px;
+  padding: 0 10px 0 6px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  box-shadow: none;
+}
+
+.app .react .rbadge {
+  width: 20px;
+  height: 20px;
+}
+
+.app .react-count {
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--tg-hint);
+}
+
+.app .react[data-zero='true'] {
+  padding-right: 6px;
+}
+
+.app .react[data-zero='true'] .react-count {
+  display: none;
+}
+
+.app .react:hover {
+  background: var(--chip);
+}
+
+.app .react[data-active='true'] {
+  border-color: color-mix(in srgb, var(--tg-button) 45%, transparent);
+  background: var(--accent-soft);
+}
+
+.app .react[data-active='true'] .react-count {
+  color: var(--tg-button);
+}
+
+/* Actions: content-sized and spread evenly under a hairline, so longer
+   Amharic labels keep their full width instead of being clipped. */
+.app .card-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 0;
+  margin: 12px -6px 0;
+  padding: 2px 0 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.app .card-actions .act {
+  flex: 0 0 auto;
+  justify-content: center;
+  height: 42px;
+  padding: 0 6px;
+  gap: 6px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tg-hint);
+}
+
+/* Labels are short: never ellipsize them (sub-pixel text widths would
+   clip "Save" to "Sa…"). Below 390px the row cannot hold four labels,
+   so Save / Report / Share go icon-only; each button keeps its aria-label. */
+.app .card-actions .act span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+@media (max-width: 389px) {
+  .app .card-actions .act:not(:first-child) span {
+    display: none;
+  }
+
+  .app .card-actions .act:not(:first-child) {
+    padding: 0 12px;
+  }
+}
+
+.app .card-actions .act:hover {
+  background: var(--chip);
+  color: var(--tg-text);
+}
+
+.app .card-actions .act[data-saved='true'] {
+  color: var(--tg-button);
+}
+
+/* ---------- floating jump button ---------- */
+
+.app .jump {
+  min-height: 40px;
+  padding: 0 14px 0 10px;
+  border-color: transparent;
+  box-shadow: 0 10px 24px rgba(20, 18, 14, 0.22);
+}
+
+/* ---------- desktop rail ---------- */
+
+.app .rail-card {
+  border-color: var(--hairline);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+}
+
+/* ---------- browse results ---------- */
+
+.app .result-row {
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+}
+
+.app .result-top {
+  margin-bottom: 8px;
+}
+
+.app .result-text {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--tg-text);
+}

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DBU Secret">
+  <title>DBU Secret — Debre Birhan University</title>
+  <defs>
+    <radialGradient id="navy" cx="50%" cy="40%" r="60%">
+      <stop offset="0" stop-color="#173a7a" />
+      <stop offset="1" stop-color="#0a1f4a" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f2d680" />
+      <stop offset="0.5" stop-color="#d4a948" />
+      <stop offset="1" stop-color="#b88928" />
+    </linearGradient>
+    <radialGradient id="glow" cx="46%" cy="46%" r="36%">
+      <stop offset="0" stop-color="#faf3e3" stop-opacity="0.96" />
+      <stop offset="0.7" stop-color="#f0e4ca" stop-opacity="0.72" />
+      <stop offset="1" stop-color="#0d2552" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <circle cx="256" cy="256" r="248" fill="url(#navy)" stroke="url(#gold)" stroke-width="16" />
+  <circle cx="256" cy="256" r="218" fill="none" stroke="url(#gold)" stroke-width="4" stroke-opacity="0.85" />
+  <circle cx="242" cy="240" r="150" fill="url(#glow)" />
+
+  <!-- Whisperer silhouette -->
+  <path d="M98 346c4-46 18-76 42-92-12-14-18-32-16-50 3-26 24-44 48-44 26 0 44 18 46 44 1 12-3 24-10 34l18 14c6 5 5 15-3 17l-16 3c12 18 16 42 14 74Z" fill="#0b214f" />
+
+  <!-- Hooded anonymous silhouette -->
+  <path d="M168 378c6-52 24-82 54-98-14-16-20-40-16-66 5-32 28-56 56-56s51 24 56 56c4 26-2 50-16 66 30 16 48 46 54 98Z" fill="#091b42" />
+
+  <!-- Question mark -->
+  <path d="M244 236c0-18 12-28 28-28 16 0 26 10 26 24 0 11-6 18-15 24-7 5-9 9-9 17v4h-18v-5c0-13 5-20 15-26 6-4 10-8 10-14 0-6-5-10-11-10-7 0-11 4-12 12h-14Zm11 54h18v18h-18v-18Z" fill="#faf5e8" />
+
+  <!-- Gold accent stars -->
+  <path d="M128 388l6 14 15 2-11 10 3 15-13-7-13 7 3-15-11-10 15-2Z" fill="url(#gold)" />
+  <path d="M384 388l6 14 15 2-11 10 3 15-13-7-13 7 3-15-11-10 15-2Z" fill="url(#gold)" />
+</svg>

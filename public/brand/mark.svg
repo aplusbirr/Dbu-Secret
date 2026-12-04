@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DBU Confessions">
+  <title>DBU Confessions — sealed confession mark</title>
+  <defs>
+    <linearGradient id="seal" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#37795A"/>
+      <stop offset="0.62" stop-color="#2F6B4F"/>
+      <stop offset="1" stop-color="#24543E"/>
+    </linearGradient>
+    <clipPath id="disc">
+      <circle cx="256" cy="256" r="256"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#disc)">
+    <rect width="512" height="512" fill="url(#seal)"/>
+    <circle cx="256" cy="256" r="214" fill="none" stroke="#F6F1E8" stroke-opacity="0.18" stroke-width="2.5"/>
+  </g>
+
+  <!-- keyhole: sealed confession -->
+  <g fill="#F8F3E9">
+    <circle cx="256" cy="206" r="78"/>
+    <rect x="212" y="230" width="88" height="52" rx="6"/>
+    <path d="M 212 266 C 205 300 199 326 199 352 a 26 26 0 0 0 26 26 h 62 a 26 26 0 0 0 26 -26 c 0 -26 -6 -52 -13 -86 Z"/>
+  </g>
+</svg>

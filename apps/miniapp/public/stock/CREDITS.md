@@ -1,0 +1,4 @@
+- demo-library.jpg: Photo by WOKANDAPIX on Pixabay (https://pixabay.com/photos/books-student-studying-learn-read-927394/)
+- demo-campus.jpg: Photo by 16081684 on Pixabay (https://pixabay.com/photos/online-learning-e-learning-education-5082472/)
+- demo-canteen.jpg: Photo by DanielaElenaTentis on Pixabay
+- demo-campus-clip.mp4: built from demo-campus.jpg with ffmpeg (slow zoom), same Pixabay credit as demo-campus.jpg

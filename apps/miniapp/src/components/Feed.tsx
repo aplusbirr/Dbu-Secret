@@ -1,0 +1,628 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { loadFeed } from '../api';
+import { categories, type Confession } from '../data';
+import { ConfessionCard } from './ConfessionCard';
+import { IconBookmark, IconChevron, IconClose, IconLock, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
+import { FeedSkeleton } from './Skeletons';
+import { readHeroConfig, subscribeHeroConfig, type HeroConfig } from '../heroConfig';
+import { haptic } from '../telegram';
+import { readSavedIds } from '../storage';
+
+const JUMP_THRESHOLD = 50;
+
+function totalReactions(c: Confession): number {
+  const r = c.reactions;
+  return (r?.like ?? 0) + (r?.dislike ?? 0) + (r?.haha ?? 0) + (r?.sad ?? 0) + (r?.cry ?? 0);
+}
+
+interface Props {
+  lang: 'en' | 'am';
+  refreshKey?: number;
+  focusNumber?: number | null;
+  onFocusHandled?: () => void;
+  onCompose: (initialCategory?: string | null) => void;
+  onOpenExplore?: () => void;
+  onToast: (message: string) => void;
+}
+
+export function Feed({
+  lang,
+  refreshKey = 0,
+  focusNumber = null,
+  onFocusHandled,
+  onCompose,
+  onOpenExplore,
+  onToast,
+}: Props) {
+  const [active, setActive] = useState<string | null>(null);
+  const [items, setItems] = useState<Confession[]>([]);
+  const [source, setSource] = useState<'live' | 'demo' | 'preview' | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [nonce, setNonce] = useState(0);
+  const [atTop, setAtTop] = useState(true);
+  const [sort, setSort] = useState<'new' | 'loved' | 'saved'>('new');
+  const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
+  const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => subscribeHeroConfig(setHero), []);
+  useEffect(() => {
+    setHero(readHeroConfig());
+  }, [refreshKey]);
+
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const started = performance.now();
+    setLoading(true);
+    void loadFeed(active ?? undefined).then((page) => {
+      const elapsed = performance.now() - started;
+      const wait = Math.max(0, 260 - elapsed);
+      const commit = () => {
+        if (!alive) return;
+        setItems(page.items);
+        setSource(page.source);
+        setLoading(false);
+      };
+      if (wait > 16) timer = window.setTimeout(commit, wait);
+      else commit();
+    });
+    return () => {
+      alive = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [active, nonce, refreshKey]);
+
+  const syncSaved = () => setSavedIds(readSavedIds());
+  const trimmedQuery = searchQuery.trim();
+
+  const filtered = useMemo(() => {
+    const byCat = active ? items.filter((c) => slugFor(c.category) === active) : items;
+    const bySaved = sort === 'saved' ? byCat.filter((c) => savedIds.includes(c.id)) : byCat;
+    if (!trimmedQuery) return bySaved;
+    const terms = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    return bySaved.filter((c) => {
+      const padded = `#${String(c.number).padStart(4, '0')}`;
+      const haystack = `${c.content} ${c.category} ${c.categoryAm} ${c.number} ${padded}`.toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [items, active, sort, savedIds, trimmedQuery]);
+
+  const ordered = useMemo(() => {
+    if (sort === 'loved') {
+      return [...filtered].sort((a, b) => totalReactions(b) - totalReactions(a));
+    }
+    return filtered;
+  }, [filtered, sort]);
+
+  const totals = useMemo(() => {
+    let comments = 0;
+    for (const c of filtered) comments += c.comments ?? 0;
+    return { comments };
+  }, [filtered]);
+
+  const hottest = useMemo(() => {
+    let best: { confession: Confession; total: number } | null = null;
+    for (const c of items) {
+      const total = totalReactions(c);
+      if (!best || total > best.total) best = { confession: c, total };
+    }
+    return best && best.total >= JUMP_THRESHOLD ? best : null;
+  }, [items]);
+
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>('.screen');
+    const read = () => {
+      const y = scroller ? scroller.scrollTop : window.scrollY;
+      setAtTop(y < 320);
+    };
+    read();
+    const target: EventTarget = scroller ?? window;
+    target.addEventListener('scroll', read, { passive: true });
+    return () => target.removeEventListener('scroll', read);
+  }, [loading]);
+
+  useEffect(() => {
+    if (loading || focusNumber === null) return;
+    const match = items.find((c) => c.number === focusNumber);
+    if (!match) {
+      onFocusHandled?.();
+      return;
+    }
+    if (active !== null) setActive(null);
+    if (sort === 'saved') setSort('new');
+    if (searchQuery) setSearchQuery('');
+    const scrollTimer = window.setTimeout(() => {
+      document.getElementById(`confession-${match.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedId(match.id);
+    }, 80);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedId(null);
+      onFocusHandled?.();
+    }, 2600);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [loading, focusNumber, items, active, sort, searchQuery, onFocusHandled]);
+
+  useEffect(() => {
+    const onSlash = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, []);
+
+  const categoryCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of items) {
+      const slug = slugFor(item.category);
+      map[slug] = (map[slug] ?? 0) + 1;
+    }
+    return map;
+  }, [items]);
+
+  function jump() {
+    haptic('tap');
+    if (atTop && hottest) {
+      if (active !== null || sort === 'saved') {
+        setActive(null);
+        setSort('new');
+        window.setTimeout(() => {
+          document.getElementById(`confession-${hottest.confession.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      } else {
+        document.getElementById(`confession-${hottest.confession.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } else {
+      const scroller = document.querySelector<HTMLElement>('.screen');
+      if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  const heroCopy = hero[lang];
+
+  return (
+    <div className="feed-layout">
+      <div className="feed-primary">
+      {hero.visible && (
+        <section className="hero">
+          <div className="hero-top">
+            <span className="hero-crest" aria-hidden="true">
+              <img src="/dbu-secret-logo.png" alt="" width={40} height={40} referrerPolicy="no-referrer" />
+            </span>
+            <span className="hero-eyebrow">{heroCopy.eyebrow}</span>
+          </div>
+
+          <h1 className="hero-title">
+            {heroCopy.headline}
+            <em>{heroCopy.emphasis}</em>
+          </h1>
+
+          <p className="hero-copy">{heroCopy.body}</p>
+
+          <div className="hero-actions">
+            <button type="button" className="hero-cta" onClick={() => onCompose(active)}>
+              <IconSend width={17} height={17} />
+              <span>{heroCopy.cta}</span>
+            </button>
+            <p className="hero-assure">{heroCopy.assure}</p>
+          </div>
+
+          {hero.showStats && (
+            <dl className="hero-stats">
+              <div>
+                <dt>{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</dt>
+                <dd>{loading ? <span className="skel skel-stat" aria-hidden="true" /> : items.length}</dd>
+              </div>
+              <div>
+                <dt>{lang === 'am' ? 'ምላሾች' : 'Replies'}</dt>
+                <dd>{loading ? <span className="skel skel-stat" aria-hidden="true" /> : totals.comments}</dd>
+              </div>
+              <div>
+                <dt>{lang === 'am' ? 'ምድቦች' : 'Boards'}</dt>
+                <dd>{categories.length}</dd>
+              </div>
+            </dl>
+          )}
+        </section>
+      )}
+
+      {hero.showPrompts && hero.prompts.length > 0 && (
+        <div className="mini-prompts" role="group" aria-label={lang === 'am' ? 'መነሻ ሀሳቦች' : 'Quick prompts'}>
+          {hero.prompts.map((p, idx) => (
+            <button
+              type="button"
+              key={`${p.slug}-${idx}`}
+              className="mini-prompt-btn"
+              onClick={() => onCompose(p.slug)}
+            >
+              <span>{lang === 'am' ? p.am : p.en}</span>
+              <IconChevron width={13} height={13} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="chips" role="tablist" aria-label="Categories">
+        <button
+          type="button"
+          className="chip"
+          role="tab"
+          aria-selected={active === null}
+          data-active={active === null}
+          onClick={() => {
+            haptic('tap');
+            setActive(null);
+          }}
+        >
+          {lang === 'am' ? 'ሁሉም' : 'All'}
+        </button>
+        {categories.map((c) => (
+          <button
+            type="button"
+            key={c.slug}
+            className="chip"
+            role="tab"
+            aria-selected={active === c.slug}
+            data-active={active === c.slug}
+            onClick={() => {
+              haptic('tap');
+              setActive(active === c.slug ? null : c.slug);
+            }}
+          >
+            {lang === 'am' ? c.am : c.en}
+          </button>
+        ))}
+      </div>
+
+      {source === 'demo' && !loading && (
+        <div className="state-banner">
+          <IconSparkle width={15} height={15} />
+          <span>
+            {lang === 'am'
+              ? 'የናሙና ይዘት — ከቀጥታ አገልግሎቱ ጋር አልተገናኘም።'
+              : 'Showing sample confessions while the live service is offline.'}
+          </span>
+          <button
+            type="button"
+            className="state-retry"
+            onClick={() => {
+              haptic('tap');
+              setNonce((n) => n + 1);
+            }}
+          >
+            {lang === 'am' ? 'እንደገና' : 'Retry'}
+          </button>
+        </div>
+      )}
+
+      {source === 'preview' && !loading && (
+        <div className="state-banner">
+          <IconSparkle width={15} height={15} />
+          <span>
+            {lang === 'am'
+              ? 'የቅድመ-እይታ ሁኔታ — በቴሌግራም ሲከፈት ቀጥታ ወደ ቻናሉ ይገናኛል።'
+              : 'Preview mode — posts you write stay on this device.'}
+          </span>
+        </div>
+      )}
+
+      <div className="feed-search-wrap">
+        <div className="search-field feed-search-field">
+          <IconSearch width={17} height={17} aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && searchQuery) {
+                event.preventDefault();
+                setSearchQuery('');
+              }
+            }}
+            placeholder={
+              lang === 'am'
+                ? 'በቃል ወይም በቁጥር ፈልግ…'
+                : 'Search words or #number'
+            }
+            aria-label={lang === 'am' ? 'በዜናው ውስጥ ፈልግ' : 'Search loaded confessions'}
+            enterKeyHint="search"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="search-clear feed-search-clear"
+              onClick={() => {
+                haptic('tap');
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label={lang === 'am' ? 'ፍለጋውን አጽዳ' : 'Clear search'}
+            >
+              <IconClose width={15} height={15} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="section-head">
+        <div className="section-lead">
+          <h2 className="section-title">
+            {trimmedQuery
+              ? lang === 'am'
+                ? `«${trimmedQuery}»`
+                : `Matches for “${trimmedQuery}”`
+              : sort === 'saved'
+                ? lang === 'am'
+                  ? 'የተቀመጡ'
+                  : 'Saved confessions'
+                : active
+                  ? lang === 'am'
+                    ? (categories.find((c) => c.slug === active)?.am ?? 'በዚህ ምድብ')
+                    : (categories.find((c) => c.slug === active)?.en ?? 'This category')
+                  : lang === 'am'
+                    ? 'የቅርብ ጊዜ'
+                    : 'Fresh confessions'}
+          </h2>
+          <span className="section-meta">
+            {loading ? (
+              <span className="skel skel-inline" aria-hidden="true" />
+            ) : lang === 'am' ? (
+              `${filtered.length} ልጥፎች · ${totals.comments} አስተያየቶች`
+            ) : (
+              `${filtered.length} ${filtered.length === 1 ? 'post' : 'posts'} · ${totals.comments} ${totals.comments === 1 ? 'comment' : 'comments'}`
+            )}
+          </span>
+        </div>
+        <div className="sort" role="group" aria-label={lang === 'am' ? 'ደረጃ' : 'Sort feed'}>
+          <button
+            type="button"
+            data-active={sort === 'new'}
+            aria-pressed={sort === 'new'}
+            onClick={() => {
+              haptic('tap');
+              setSort('new');
+            }}
+          >
+            {lang === 'am' ? 'አዲስ' : 'Newest'}
+          </button>
+          <button
+            type="button"
+            data-active={sort === 'loved'}
+            aria-pressed={sort === 'loved'}
+            onClick={() => {
+              haptic('tap');
+              setSort('loved');
+            }}
+          >
+            {lang === 'am' ? 'ተወዳጅ' : 'Most loved'}
+          </button>
+          <button
+            type="button"
+            data-active={sort === 'saved'}
+            aria-pressed={sort === 'saved'}
+            onClick={() => {
+              haptic('tap');
+              setSort('saved');
+            }}
+          >
+            {lang === 'am' ? `የተቀመጡ (${savedIds.length})` : `Saved (${savedIds.length})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="feed">
+        {loading && (
+          <FeedSkeleton
+            count={3}
+            label={lang === 'am' ? 'ማሳወቂያዎች በመጫን ላይ…' : 'Loading confessions…'}
+          />
+        )}
+
+        {!loading && ordered.length === 0 && (
+          <div className="empty">
+            <span className="empty-mark" aria-hidden="true">
+              {trimmedQuery ? (
+                <IconSearch width={22} height={22} />
+              ) : sort === 'saved' ? (
+                <IconBookmark width={22} height={22} />
+              ) : (
+                <IconSparkle width={22} height={22} />
+              )}
+            </span>
+            <p className="empty-title">
+              {trimmedQuery
+                ? lang === 'am'
+                  ? 'የሚዛመድ ኑዛዜ አልተገኘም።'
+                  : 'No matching confessions.'
+                : sort === 'saved'
+                  ? lang === 'am'
+                    ? 'እስካሁን የተቀመጠ ልጥፍ የለም።'
+                    : 'No saved confessions yet.'
+                  : lang === 'am'
+                    ? 'እስካሁን በዚህ ምድብ ምንም የለም።'
+                    : 'Nothing here yet.'}
+            </p>
+            <p className="empty-copy">
+              {trimmedQuery
+                ? lang === 'am'
+                  ? `በተጫኑት ልጥፎች ውስጥ ለ«${trimmedQuery}» ውጤት አልተገኘም።`
+                  : `Nothing in the currently loaded posts matched “${trimmedQuery}”.`
+                : sort === 'saved'
+                  ? lang === 'am'
+                    ? 'በማንኛውም ልጥፍ ላይ «አስቀምጥ» የሚለውን ይንኩ።'
+                    : 'Tap Save on any confession to keep it in your reading list.'
+                  : lang === 'am'
+                    ? 'የመጀመሪያው ሁን።'
+                    : 'Be the first to say something real.'}
+            </p>
+            <div className="empty-actions">
+              {trimmedQuery ? (
+                <button
+                  type="button"
+                  className="empty-cta"
+                  onClick={() => {
+                    haptic('tap');
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  {lang === 'am' ? 'ፍለጋውን አጽዳ' : 'Clear search'}
+                </button>
+              ) : sort === 'saved' ? (
+                <button
+                  type="button"
+                  className="empty-cta"
+                  onClick={() => {
+                    haptic('tap');
+                    setSort('new');
+                  }}
+                >
+                  {lang === 'am' ? 'ወደ ዜና ተመለስ' : 'Browse fresh feed'}
+                </button>
+              ) : (
+                <button type="button" className="empty-cta" onClick={() => onCompose(active)}>
+                  <IconSend width={16} height={16} />
+                  <span>{lang === 'am' ? 'ማሳወቂያ ጻፍ' : 'Write a confession'}</span>
+                </button>
+              )}
+              {active && (
+                <button
+                  type="button"
+                  className="empty-clear"
+                  onClick={() => {
+                    haptic('tap');
+                    setActive(null);
+                  }}
+                >
+                  {lang === 'am' ? 'ሁሉንም አሳይ' : 'Show all confessions'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!loading &&
+          ordered.map((c) => (
+            <ConfessionCard
+              key={c.id}
+              confession={c}
+              lang={lang}
+              onToast={onToast}
+              onSavedChange={syncSaved}
+              anchorId={`confession-${c.id}`}
+              highlighted={highlightedId === c.id}
+              highlightQuery={trimmedQuery}
+            />
+          ))}
+
+        {!loading && ordered.length > 2 && (
+          <p className="feed-end">
+            <span aria-hidden="true" />
+            {lang === 'am' ? 'ሁሉንም አይተዋል' : "You're all caught up"}
+            <span aria-hidden="true" />
+          </p>
+        )}
+      </div>
+      </div>
+
+      <aside className="feed-rail" aria-label={lang === 'am' ? 'የግቢ መረጃ' : 'Campus boards and rules'}>
+        <section className="rail-card">
+          <div className="rail-head">
+            <h2>{lang === 'am' ? 'ምድቦች' : 'Campus boards'}</h2>
+            {onOpenExplore && (
+              <button type="button" className="rail-link" onClick={onOpenExplore}>
+                {lang === 'am' ? 'ፍለጋ' : 'Search all'}
+              </button>
+            )}
+          </div>
+          <div className="rail-boards">
+            <button
+              type="button"
+              className="rail-board-row"
+              data-active={active === null}
+              onClick={() => {
+                haptic('tap');
+                setActive(null);
+              }}
+            >
+              <span>{lang === 'am' ? 'ሁሉም ልጥፎች' : 'All confessions'}</span>
+              <b>{loading ? '·' : items.length}</b>
+            </button>
+            {categories.slice(0, 8).map((c) => (
+              <button
+                type="button"
+                key={c.slug}
+                className="rail-board-row"
+                data-active={active === c.slug}
+                onClick={() => {
+                  haptic('tap');
+                  setActive(active === c.slug ? null : c.slug);
+                }}
+              >
+                <span>{lang === 'am' ? c.am : c.en}</span>
+                <b>{loading ? '·' : (categoryCounts[c.slug] ?? 0)}</b>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="rail-card">
+          <div className="rail-safety-head">
+            <IconShield width={16} height={16} />
+            <h2>{lang === 'am' ? 'ስም-አልባ መድረክ' : 'Safe & anonymous'}</h2>
+          </div>
+          <p className="rail-copy">
+            {lang === 'am'
+              ? 'ሁሉም ማሳወቂያዎች ከመታተማቸው በፊት ይገመገማሉ። ስም፣ የዶርም ቁጥር ወይም ማስፈራሪያ አይታተምም።'
+              : 'Every confession is moderated before it appears on the channel. No names, dorm numbers, or harassment.'}
+          </p>
+          <div className="rail-meta">
+            <IconLock width={14} height={14} />
+            <span>{lang === 'am' ? 'ማንነትዎ ሚስጥር ነው' : 'Zero identity stored on posts'}</span>
+          </div>
+          <button type="button" className="rail-compose-btn" onClick={() => onCompose(active)}>
+            <IconSend width={15} height={15} />
+            <span>{lang === 'am' ? 'ማሳወቂያ ጻፍ' : 'Write anonymously'}</span>
+          </button>
+        </section>
+      </aside>
+
+      {!loading && hottest && (
+        <button
+          type="button"
+          className="jump"
+          onClick={jump}
+          aria-label={
+            atTop
+              ? lang === 'am'
+                ? `ወደ ትልቁ ማሳወቂያ ውረድ (#${hottest.confession.number})`
+                : `Jump to the most-reacted confession (#${hottest.confession.number})`
+              : lang === 'am'
+                ? 'ወደ ላይ ተመለስ'
+                : 'Back to the top'
+          }
+        >
+          <IconChevron width={15} height={15} className={atTop ? 'jump-arrow jump-down' : 'jump-arrow jump-up'} />
+          <span>{atTop ? (lang === 'am' ? 'ተወዳጅ' : 'Most loved') : lang === 'am' ? 'ወደ ላይ' : 'Back to top'}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function slugFor(category: string): string {
+  const match = categories.find((c) => c.en === category || c.am === category);
+  return match?.slug ?? 'other';
+}

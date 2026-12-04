@@ -1,0 +1,188 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  student
+  moderator
+  admin
+  super_admin
+}
+
+enum ConfessionStatus {
+  pending
+  under_review
+  revision_requested
+  approved
+  rejected
+  published
+  removed
+}
+
+enum ReportStatus {
+  open
+  reviewing
+  resolved
+  dismissed
+}
+
+model User {
+  id            String    @id @default(uuid())
+  telegramId    BigInt    @unique @map("telegram_id")
+  language      String    @default("en")
+  role          UserRole  @default(student)
+  isBanned      Boolean   @default(false) @map("is_banned")
+  submissions   Int       @default(0)
+  lastSubmitAt  DateTime? @map("last_submit_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  confessions   Confession[]
+  comments      Comment[]
+  reports       Report[]     @relation("Reporter")
+  reportsAction Report[]     @relation("ReporterActioned")
+
+  @@map("users")
+}
+
+model Category {
+  id         String       @id @default(uuid())
+  slug       String       @unique
+  nameEn     String       @map("name_en")
+  nameAm     String       @map("name_am")
+  sortOrder  Int          @default(0) @map("sort_order")
+  confessions Confession[]
+
+  @@map("categories")
+}
+
+model Confession {
+  id               String           @id @default(uuid())
+  confessionNumber Int?             @unique @map("confession_number")
+  content          String
+  language         String           @default("en")
+  status           ConfessionStatus @default(pending)
+  categoryId       String?          @map("category_id")
+  authorId         String?          @map("author_id")
+  moderatorNote    String?          @map("moderator_note")
+  rejectionReason  String?          @map("rejection_reason")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  category    Category?     @relation(fields: [categoryId], references: [id])
+  author      User?         @relation(fields: [authorId], references: [id])
+  publications Publication[]
+  reactions   Reaction[]
+  comments    Comment[]
+  reports     Report[]
+
+  @@index([status, createdAt])
+  @@map("confessions")
+}
+
+model Admin {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(moderator)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  auditLogs     AuditLog[]
+  modActions    ModerationAction[]
+
+  @@map("admins")
+}
+
+model Report {
+  id           String       @id @default(uuid())
+  confessionId String       @map("confession_id")
+  reporterId   String?      @map("reporter_id")
+  reporterActionedId String? @map("reporter_actioned_id")
+  reason       String
+  details      String?
+  status       ReportStatus @default(open)
+  resolvedAt   DateTime?    @map("resolved_at")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  confession      Confession @relation(fields: [confessionId], references: [id])
+  reporter        User?      @relation("Reporter", fields: [reporterId], references: [id])
+  reporterActioned User?     @relation("ReporterActioned", fields: [reporterActionedId], references: [id])
+
+  @@index([status])
+  @@map("reports")
+}
+
+model Reaction {
+  id           String   @id @default(uuid())
+  confessionId String   @map("confession_id")
+  telegramId   BigInt   @map("telegram_id")
+  kind         String   @default("like")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  confession Confession @relation(fields: [confessionId], references: [id])
+
+  @@unique([confessionId, telegramId, kind])
+  @@map("reactions")
+}
+
+model Comment {
+  id           String   @id @default(uuid())
+  confessionId String   @map("confession_id")
+  authorId     String?  @map("author_id")
+  content      String
+  status       String   @default("published")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  confession Confession @relation(fields: [confessionId], references: [id], onDelete: Cascade)
+  author     User?      @relation(fields: [authorId], references: [id])
+
+  @@index([confessionId, createdAt])
+  @@map("comments")
+}
+
+model Publication {
+  id               String    @id @default(uuid())
+  confessionId     String    @unique @map("confession_id")
+  telegramMessageId BigInt?  @map("telegram_message_id")
+  publishedAt      DateTime? @map("published_at")
+  status           String    @default("queued")
+  attempts         Int       @default(0)
+  lastError        String?   @map("last_error")
+
+  confession Confession @relation(fields: [confessionId], references: [id])
+
+  @@map("publications")
+}
+
+model ModerationAction {
+  id           String   @id @default(uuid())
+  confessionId String   @map("confession_id")
+  adminId      String   @map("admin_id")
+  action       String
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  admin Admin @relation(fields: [adminId], references: [id])
+
+  @@map("moderation_actions")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  adminId   String?  @map("admin_id")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  admin Admin? @relation(fields: [adminId], references: [id])
+
+  @@map("audit_logs")
+}

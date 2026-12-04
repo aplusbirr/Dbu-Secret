@@ -1,0 +1,2750 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+type Lang = 'en' | 'am';
+type Section = 'overview' | 'queue' | 'reports' | 'history' | 'users' | 'staff' | 'broadcast';
+type QueueFilter = 'queue' | 'reported';
+type ReportsFilter = 'open' | 'resolved';
+type BroadcastAudience = 'all' | 'en' | 'am';
+
+interface BroadcastCounts {
+  all: number;
+  en: number;
+  am: number;
+}
+
+interface BroadcastResult {
+  targeted: number;
+  sent: number;
+  failed: number;
+}
+
+interface BroadcastProgress extends BroadcastResult {
+  processed: number;
+}
+
+interface BroadcastBatchResponse extends BroadcastProgress {
+  ok: boolean;
+  nextCursor: string | null;
+  done: boolean;
+  error?: { message?: string };
+}
+
+interface AdminProfile {
+  id: string;
+  username: string;
+  role: string;
+}
+
+interface ManagedUser {
+  id: string;
+  telegramId: string;
+  language: string;
+  isBanned: boolean;
+  createdAt: string;
+  lastSubmitAt: string | null;
+  submissions: number;
+}
+
+interface StaffAccount {
+  id: string;
+  username: string;
+  role: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+interface StaffActivity {
+  id: string;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  createdAt: string;
+  admin: { username: string } | null;
+}
+
+interface ActivityDay {
+  day: string;
+  dayAm: string;
+  value: number;
+  approved: number;
+  rejected: number;
+}
+
+interface TopicMixItem {
+  slug: string;
+  nameEn: string;
+  nameAm: string;
+  count: number;
+}
+
+interface Summary {
+  users: number;
+  confessions: number;
+  published: number;
+  pending: number;
+  rejected: number;
+  openReports: number;
+  submissions24h: number;
+  activity7d?: ActivityDay[];
+  topicMix?: TopicMixItem[];
+}
+
+interface CategoryRef {
+  slug: string;
+  nameEn: string;
+  nameAm: string;
+}
+
+interface QueueItem {
+  id: string;
+  confessionNumber?: number | null;
+  content: string;
+  language: string;
+  status: string;
+  moderatorNote?: string | null;
+  createdAt: string;
+  openReports?: number;
+  media?: { type: 'image' | 'video'; mime: string } | null;
+  category?: CategoryRef | null;
+}
+
+interface ReportItem {
+  id: string;
+  confessionId: string;
+  reason: string;
+  details?: string | null;
+  status: string;
+  createdAt: string;
+  resolvedAt?: string | null;
+  confession?: {
+    id: string;
+    confessionNumber: number | null;
+    content: string;
+    status: string;
+    category?: CategoryRef | null;
+  } | null;
+}
+
+interface HistoryItem {
+  id: string;
+  confessionNumber: number | null;
+  content: string;
+  status: string;
+  moderatorNote?: string | null;
+  rejectionReason?: string | null;
+  updatedAt: string;
+  category?: CategoryRef | null;
+}
+
+interface AdminNotification {
+  id: string;
+  kind: 'submission' | 'report';
+  targetId: string;
+  title: string;
+  body: string;
+  at: string;
+  unread: boolean;
+}
+
+const API = '/api/v1';
+const TOKEN_KEY = 'dbu-admin-jwt';
+const THEME_KEY = 'dbu-admin-theme';
+const LANG_KEY = 'dbu-admin-lang';
+const READ_KEY = 'dbu-admin-notif-read';
+const SOUND_KEY = 'dbu-admin-sound';
+const POLL_MS = 15000;
+
+const REJECT_REASONS = [
+  { id: 'identifies', en: 'Identifies someone', am: 'ማንነት ይገልጻል' },
+  { id: 'harmful', en: 'Harmful or abusive', am: 'ጎጂ ወይም ስድብ' },
+  { id: 'spam', en: 'Spam or advertising', am: 'ስፓም ወይም ማስታወቂያ' },
+  { id: 'offtopic', en: 'Off-topic', am: 'ከርዕስ ውጪ' },
+  { id: 'duplicate', en: 'Duplicate submission', am: 'ተደጋጋሚ ልጥፍ' },
+];
+
+const ADJECTIVES = ['Quiet', 'Amber', 'Gentle', 'Brave', 'Golden', 'Curious', 'Steady', 'Patient', 'Solar', 'Lunar'];
+const NOUNS = ['Cedar', 'Lark', 'River', 'Owl', 'Falcon', 'Meadow', 'Acacia', 'Lantern', 'Fox', 'Dove'];
+const AVATAR_TONES = ['#245d43', '#2b5eb3', '#b83d63', '#6f49b8', '#9e6514', '#2f7d6e', '#4b6cb7'];
+
+function personaFor(id: string) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const adj = ADJECTIVES[Math.abs(h) % ADJECTIVES.length] ?? 'Quiet';
+  const noun = NOUNS[Math.abs(h >> 8) % NOUNS.length] ?? 'Cedar';
+  const color = AVATAR_TONES[Math.abs(h >> 16) % AVATAR_TONES.length] ?? '#245d43';
+  return { name: `${adj} ${noun}`, initials: `${adj[0]}${noun[0]}`, color };
+}
+
+function relTime(iso: string, am: boolean): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const mins = Math.max(0, Math.floor((Date.now() - then) / 60000));
+  if (mins < 1) return am ? 'አሁን' : 'now';
+  if (mins < 60) return am ? `${mins} ደቂቃ` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return am ? `${hrs} ሰዓት` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return am ? `${days} ቀን` : `${days}d`;
+}
+
+/* Rejected and pending posts have no public number; callers hide the badge for those. */
+function padNum(n: number | null | undefined): string {
+  return n && n > 0 ? `#${String(n).padStart(4, '0')}` : '—';
+}
+
+/* Day-month-year with a named month, so 4 Dec is never misread as 12 April. */
+function shortDate(iso: string, am: boolean): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(am ? 'am-ET' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function fullDateTime(iso: string, am: boolean): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(am ? 'am-ET' : 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/* Relative time for the last week, a plain date after that. */
+function whenLabel(iso: string, am: boolean): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '—';
+  return Date.now() - then < 7 * 24 * 60 * 60 * 1000 ? relTime(iso, am) : shortDate(iso, am);
+}
+
+/* Served from the admin public dir, so it resolves under /admin/ in dev and production. */
+const LOGO_SRC = `${import.meta.env.BASE_URL}brand/dbu-secret-logo.png`;
+
+const STATUS_LABELS: Record<string, { en: string; am: string }> = {
+  pending: { en: 'New', am: 'አዲስ' },
+  under_review: { en: 'In review', am: 'በግምገማ ላይ' },
+  revision_requested: { en: 'Revision requested', am: 'ማስተካከያ ተጠይቋል' },
+  approved: { en: 'Approved', am: 'ጸድቋል' },
+  published: { en: 'Published', am: 'ታትሟል' },
+  rejected: { en: 'Rejected', am: 'ውድቅ' },
+  removed: { en: 'Removed', am: 'ተወግዷል' },
+  open: { en: 'Open', am: 'ክፍት' },
+  reviewing: { en: 'Reviewing', am: 'በግምገማ ላይ' },
+  resolved: { en: 'Resolved', am: 'ተፈቷል' },
+  dismissed: { en: 'Dismissed', am: 'ተሰናብቷል' },
+};
+
+const REPORT_REASON_LABELS: Record<string, { en: string; am: string }> = {
+  harassment: { en: 'Harassment', am: 'ትንኮሳ' },
+  hate_speech: { en: 'Hate speech', am: 'የጥላቻ ንግግር' },
+  privacy_violation: { en: 'Identifies someone', am: 'ማንነት ይገልጻል' },
+  impersonation: { en: 'Impersonation', am: 'ማስመሰል' },
+  self_harm: { en: 'Self-harm risk', am: 'ራስን የመጉዳት ስጋት' },
+  other: { en: 'Other', am: 'ሌላ' },
+};
+
+function statusLabel(status: string, am: boolean): string {
+  const entry = STATUS_LABELS[status];
+  return entry ? (am ? entry.am : entry.en) : status.replace(/_/g, ' ');
+}
+
+function reasonLabel(reason: string, am: boolean): string {
+  const entry = REPORT_REASON_LABELS[reason];
+  return entry ? (am ? entry.am : entry.en) : reason.replace(/_/g, ' ');
+}
+
+/* Audit-log action codes written by apps/api (auditLog.action), in plain words. */
+const ACTION_LABELS: Record<string, { en: string; am: string }> = {
+  publish: { en: 'Confession published', am: 'ኑዛዜ ታትሟል' },
+  publish_confession: { en: 'Confession published', am: 'ኑዛዜ ታትሟል' },
+  reject: { en: 'Confession rejected', am: 'ኑዛዜ ውድቅ ተደርጓል' },
+  reject_confession: { en: 'Confession rejected', am: 'ኑዛዜ ውድቅ ተደርጓል' },
+  request_revision: { en: 'Revision requested', am: 'ማስተካከያ ተጠይቋል' },
+  request_confession_revision: { en: 'Revision requested', am: 'ማስተካከያ ተጠይቋል' },
+  dismiss_report: { en: 'Report dismissed', am: 'ሪፖርት ተዘግቷል' },
+  remove_reported_confession: { en: 'Reported post removed', am: 'ሪፖርት የተደረገ ልጥፍ ተወግዷል' },
+  ban_user: { en: 'User banned', am: 'ተጠቃሚ ታግዷል' },
+  unban_user: { en: 'Ban lifted', am: 'እገዳ ተነስቷል' },
+  create_admin: { en: 'Staff account created', am: 'የሰራተኛ አካውንት ተፈጥሯል' },
+  activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
+  deactivate_admin: { en: 'Staff account deactivated', am: 'የሰራተኛ አካውንት ቦዝኗል' },
+  change_admin_role: { en: 'Staff role changed', am: 'የሰራተኛ ሚና ተቀይሯል' },
+};
+
+function actionLabel(action: string, am: boolean): string {
+  const entry = ACTION_LABELS[action];
+  if (entry) return am ? entry.am : entry.en;
+  const words = action.replace(/_/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const ROLE_LABELS: Record<string, { en: string; am: string }> = {
+  super_admin: { en: 'Super admin', am: 'ዋና አስተዳዳሪ' },
+  admin: { en: 'Admin', am: 'አስተዳዳሪ' },
+  moderator: { en: 'Moderator', am: 'ገምጋሚ' },
+};
+
+function roleLabel(role: string, am: boolean): string {
+  const entry = ROLE_LABELS[role];
+  return entry ? (am ? entry.am : entry.en) : role.replace(/_/g, ' ');
+}
+
+/* Replaces the 🚩 / 🛎️ emoji, which render inconsistently across systems. */
+function KindIcon({ kind }: { kind: 'report' | 'submission' }) {
+  return kind === 'report' ? (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 21V4" />
+      <path d="M5 4h12l-2.5 4.5L17 13H5" />
+    </svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 13l2.6-7.2A1.5 1.5 0 0 1 7 4.8h10a1.5 1.5 0 0 1 1.4 1L21 13v5.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z" />
+      <path d="M3 13h5l1.5 2.5h5L16 13h5" />
+    </svg>
+  );
+}
+
+function ThemeIcon({ theme }: { theme: 'light' | 'dark' }) {
+  return theme === 'light' ? (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
+    </svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </svg>
+  );
+}
+
+function playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.11);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.23);
+  } catch {
+    // Ignore autoplay blocks
+  }
+}
+
+function MediaInspector({ id, type, token, lang }: { id: string; type: 'image' | 'video'; token: string; lang: Lang }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [url]);
+
+  const toggle = async () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    if (url) {
+      setOpen(true);
+      return;
+    }
+    setLoading(true);
+    setErr(null);
+    try {
+      const res = await fetch(`${API}/confessions/${encodeURIComponent(id)}/media`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      setUrl(URL.createObjectURL(blob));
+      setOpen(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to load attachment');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <div className="mod-media-bar">
+        <span>
+          {type === 'image'
+            ? lang === 'am' ? 'ፎቶ ተያይዟል' : 'Photo attached'
+            : lang === 'am' ? 'ቪዲዮ ተያይዟል' : 'Video attached'}
+        </span>
+        <button type="button" className="mod-media-toggle" onClick={() => void toggle()} disabled={loading}>
+          {loading
+            ? lang === 'am' ? 'በመጫን ላይ…' : 'Loading…'
+            : open
+              ? lang === 'am' ? 'ደብቅ' : 'Hide media'
+              : lang === 'am' ? 'ሚዲያ ተመልከት' : 'Inspect media'}
+        </button>
+      </div>
+      {open && url && (
+        <div className="mod-media-preview">
+          {type === 'image' ? <img src={url} alt="Confession attachment" /> : <video src={url} controls />}
+        </div>
+      )}
+      {err && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{err}</span>}
+    </div>
+  );
+}
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light',
+  );
+  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem(LANG_KEY) === 'am' ? 'am' : 'en'));
+  /* Memoized handlers read the current language from here, so their toasts follow a language switch. */
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const [section, setSection] = useState<Section>('overview');
+  const [sectionRefresh, setSectionRefresh] = useState(0);
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('queue');
+  const [reportsFilter, setReportsFilter] = useState<ReportsFilter>('open');
+  const [selectedDay, setSelectedDay] = useState(6);
+
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [openReports, setOpenReports] = useState<ReportItem[]>([]);
+  const [resolvedReports, setResolvedReports] = useState<ReportItem[]>([]);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
+  const [managedUsers, setManagedUsers] = useState<ManagedUser[]>([]);
+  const [managedUsersTotal, setManagedUsersTotal] = useState(0);
+  const [usersSearch, setUsersSearch] = useState('');
+  const [usersStatus, setUsersStatus] = useState<'all' | 'active' | 'banned'>('all');
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [staffActivity, setStaffActivity] = useState<StaffActivity[]>([]);
+  const [staffLoading, setStaffLoading] = useState(false);
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffRole, setStaffRole] = useState<'moderator' | 'admin'>('moderator');
+  const [staffSaving, setStaffSaving] = useState(false);
+  const [staffBusyId, setStaffBusyId] = useState<string | null>(null);
+  const [broadcastCounts, setBroadcastCounts] = useState<BroadcastCounts | null>(null);
+  const [broadcastAudience, setBroadcastAudience] = useState<BroadcastAudience>('all');
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [broadcastConfirmed, setBroadcastConfirmed] = useState(false);
+  const [broadcastLoading, setBroadcastLoading] = useState(false);
+  const [broadcastSending, setBroadcastSending] = useState(false);
+  const [broadcastResult, setBroadcastResult] = useState<BroadcastResult | null>(null);
+  const [broadcastProgress, setBroadcastProgress] = useState<BroadcastProgress | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<'oldest' | 'reported'>('oldest');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expandedText, setExpandedText] = useState<Record<string, boolean>>({});
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<QueueItem | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<QueueItem[] | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [liveSync, setLiveSync] = useState(true);
+  const [lastSync, setLastSync] = useState<Date | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState<boolean>(() => localStorage.getItem(SOUND_KEY) !== '0');
+  const [desktopPerm, setDesktopPerm] = useState<NotificationPermission>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'denied',
+  );
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(READ_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const seenQueueRef = useRef<Set<string> | null>(null);
+  const seenReportsRef = useRef<Set<string> | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  const notifBoxRef = useRef<HTMLDivElement>(null);
+  const broadcastAbortRef = useRef<AbortController | null>(null);
+  const pendingReviewIdRef = useRef<string | null>(new URLSearchParams(window.location.search).get('review'));
+  const headerObserverRef = useRef<ResizeObserver | null>(null);
+
+  // The header grows when its controls wrap onto a second row. The sticky bulk-action bar
+  // reads --admin-header-h so it always sits just below the header instead of under it.
+  const headerRef = useCallback((el: HTMLElement | null) => {
+    headerObserverRef.current?.disconnect();
+    headerObserverRef.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--admin-header-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    });
+    observer.observe(el);
+    headerObserverRef.current = observer;
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.scheme = theme;
+    localStorage.setItem(THEME_KEY, theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(LANG_KEY, lang);
+  }, [lang]);
+
+  useEffect(() => {
+    localStorage.setItem(SOUND_KEY, soundOn ? '1' : '0');
+  }, [soundOn]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(READ_KEY, JSON.stringify(readIds.slice(-200)));
+    } catch {
+      // Ignore
+    }
+  }, [readIds]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  const signOut = useCallback(() => {
+    broadcastAbortRef.current?.abort();
+    broadcastAbortRef.current = null;
+    sessionStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    setAdminProfile(null);
+    setSummary(null);
+    setQueue([]);
+    setOpenReports([]);
+    setResolvedReports([]);
+    setHistory([]);
+    setManagedUsers([]);
+    setManagedUsersTotal(0);
+    setStaffAccounts([]);
+    setStaffActivity([]);
+    setBroadcastCounts(null);
+    setBroadcastProgress(null);
+    setBroadcastResult(null);
+    setSection('overview');
+    seenQueueRef.current = null;
+    seenReportsRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          if (!active) return;
+          signOut();
+          return;
+        }
+        if (!res.ok) throw new Error(body?.error?.message ?? `Could not load admin profile (${res.status})`);
+        if (active) setAdminProfile(body as AdminProfile);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load admin profile.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, signOut]);
+
+  const loadAll = useCallback(
+    async (authToken: string, isPoll = false) => {
+      if (!isPoll) setError(null);
+      const headers = { Authorization: `Bearer ${authToken}` };
+      try {
+        const [sRes, qRes, rOpenRes, rResolvedRes, hRes] = await Promise.all([
+          fetch(`${API}/analytics/summary`, { headers }),
+          fetch(`${API}/moderation/queue`, { headers }),
+          fetch(`${API}/reports?status=open`, { headers }),
+          fetch(`${API}/reports?status=resolved`, { headers }),
+          fetch(`${API}/moderation/history`, { headers }),
+        ]);
+        if ([sRes, qRes, rOpenRes, rResolvedRes, hRes].some((r) => r.status === 401)) {
+          signOut();
+          setLoginError(
+            langRef.current === 'am' ? 'ክፍለ ጊዜው አልቋል። እባክዎ እንደገና ይግቡ።' : 'Session expired. Please sign in again.',
+          );
+          return;
+        }
+        if (!sRes.ok || !qRes.ok || !rOpenRes.ok || !rResolvedRes.ok || !hRes.ok) {
+          throw new Error(`API error (${sRes.status}/${qRes.status}/${rOpenRes.status})`);
+        }
+        const [sData, qData, rOpenData, rResolvedData, hData] = await Promise.all([
+          sRes.json(),
+          qRes.json(),
+          rOpenRes.json(),
+          rResolvedRes.json(),
+          hRes.json(),
+        ]);
+
+        const nextQueue: QueueItem[] = Array.isArray(qData) ? qData : [];
+        const nextReports: ReportItem[] = Array.isArray(rOpenData) ? rOpenData : [];
+
+        if (seenQueueRef.current && seenReportsRef.current) {
+          const newSubs = nextQueue.filter((item) => !seenQueueRef.current!.has(item.id));
+          const newReps = nextReports.filter((item) => !seenReportsRef.current!.has(item.id));
+          if (newSubs.length > 0 || newReps.length > 0) {
+            const parts: string[] = [];
+            const amNow = langRef.current === 'am';
+            if (newSubs.length > 0) {
+              parts.push(
+                amNow
+                  ? `${newSubs.length} አዲስ ኑዛዜ${newSubs.length > 1 ? 'ዎች' : ''}`
+                  : `${newSubs.length} new confession${newSubs.length > 1 ? 's' : ''}`,
+              );
+            }
+            if (newReps.length > 0) {
+              parts.push(
+                amNow
+                  ? `${newReps.length} አዲስ ሪፖርት${newReps.length > 1 ? 'ዎች' : ''}`
+                  : `${newReps.length} new report${newReps.length > 1 ? 's' : ''}`,
+              );
+            }
+            const msg = amNow ? `አዲስ ማሳወቂያ፦ ${parts.join('፣ ')}` : `Live alert: ${parts.join(', ')}`;
+            showToast(msg);
+            if (soundOn) playAlertChime();
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+              new Notification('DBU Secret — Staff Alert', { body: msg, icon: '/favicon-32.png' });
+            }
+          }
+        }
+        seenQueueRef.current = new Set(nextQueue.map((i) => i.id));
+        seenReportsRef.current = new Set(nextReports.map((i) => i.id));
+
+        setSummary(sData);
+        setQueue(nextQueue);
+        setOpenReports(nextReports);
+        setResolvedReports(Array.isArray(rResolvedData) ? rResolvedData : []);
+        setHistory(Array.isArray(hData) ? hData : []);
+        setLastSync(new Date());
+      } catch (err) {
+        if (!isPoll) {
+          setError(err instanceof Error ? err.message : 'Failed to load moderation data.');
+        }
+      }
+    },
+    [signOut, showToast, soundOn],
+  );
+
+  useEffect(() => {
+    if (token) void loadAll(token, false);
+  }, [token, loadAll]);
+
+  useEffect(() => {
+    if (!token || !liveSync) return;
+    const timer = window.setInterval(() => void loadAll(token, true), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [token, liveSync, loadAll]);
+
+  useEffect(() => {
+    const id = pendingReviewIdRef.current;
+    if (!token || !id || !lastSync) return;
+
+    pendingReviewIdRef.current = null;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('review');
+    window.history.replaceState({}, '', url);
+
+    const target = queue.find((item) => item.id === id);
+    setSection('queue');
+    setQueueFilter('queue');
+    if (target) {
+      setReviewTarget(target);
+    } else {
+      showToast(lang === 'am' ? 'ይህ ምስጢር ከአሁን በኋላ በግምገማ ሰልፍ ውስጥ የለም።' : 'This confession is no longer waiting in the review queue.');
+    }
+  }, [token, lastSync, queue, showToast, lang]);
+
+  useEffect(() => {
+    if (!token || section !== 'broadcast') return;
+    let active = true;
+    setBroadcastLoading(true);
+    fetch(`${API}/moderation/broadcast/audience`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          signOut();
+          return;
+        }
+        if (!res.ok) throw new Error(body?.error?.message ?? `Could not load recipients (${res.status})`);
+        if (active) setBroadcastCounts(body as BroadcastCounts);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load broadcast recipients.');
+      })
+      .finally(() => {
+        if (active) setBroadcastLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, section, sectionRefresh, signOut]);
+
+  useEffect(() => {
+    if (!token || section !== 'users') return;
+    let active = true;
+    setUsersLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          search: usersSearch.trim(),
+          status: usersStatus,
+          page: String(usersPage),
+        });
+        const res = await fetch(`${API}/staff/users?${params}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          signOut();
+          return;
+        }
+        if (!res.ok) throw new Error(body?.error?.message ?? `Could not load users (${res.status})`);
+        if (active) {
+          setManagedUsers(Array.isArray(body?.items) ? body.items : []);
+          setManagedUsersTotal(Number(body?.total) || 0);
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load users.');
+      } finally {
+        if (active) setUsersLoading(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [token, section, sectionRefresh, usersSearch, usersStatus, usersPage, signOut]);
+
+  useEffect(() => {
+    if (!token || section !== 'staff' || adminProfile?.role !== 'super_admin') return;
+    let active = true;
+    setStaffLoading(true);
+    const headers = { Authorization: `Bearer ${token}` };
+    Promise.all([fetch(`${API}/staff/admins`, { headers }), fetch(`${API}/staff/activity`, { headers })])
+      .then(async ([adminsRes, activityRes]) => {
+        const [adminsBody, activityBody] = await Promise.all([
+          adminsRes.json().catch(() => null),
+          activityRes.json().catch(() => null),
+        ]);
+        if (adminsRes.status === 401 || activityRes.status === 401) {
+          if (active) signOut();
+          return;
+        }
+        if (!adminsRes.ok || !activityRes.ok) {
+          throw new Error(adminsBody?.error?.message ?? activityBody?.error?.message ?? 'Could not load staff tools.');
+        }
+        if (active) {
+          setStaffAccounts(Array.isArray(adminsBody) ? adminsBody : []);
+          setStaffActivity(Array.isArray(activityBody) ? activityBody : []);
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load staff.');
+      })
+      .finally(() => {
+        if (active) setStaffLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, section, sectionRefresh, adminProfile?.role, signOut]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (notifOpen && notifBoxRef.current && !notifBoxRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [notifOpen]);
+
+  const notifications: AdminNotification[] = useMemo(() => {
+    const readSet = new Set(readIds);
+    const list: AdminNotification[] = [
+      ...queue.map((q) => ({
+        id: `q-${q.id}`,
+        kind: 'submission' as const,
+        targetId: q.id,
+        title: lang === 'am' ? `አዲስ ኑዛዜ · ${q.category?.nameAm ?? 'ሌላ'}` : `Pending confession · ${q.category?.nameEn ?? 'Other'}`,
+        body: q.content,
+        at: q.createdAt,
+        unread: !readSet.has(`q-${q.id}`),
+      })),
+      ...openReports.map((r) => ({
+        id: `r-${r.id}`,
+        kind: 'report' as const,
+        targetId: r.id,
+        title:
+          lang === 'am'
+            ? `አዲስ ሪፖርት ${padNum(r.confession?.confessionNumber)} · ${reasonLabel(r.reason, true)}`
+            : `Report on ${padNum(r.confession?.confessionNumber)} · ${reasonLabel(r.reason, false)}`,
+        body: r.details || r.confession?.content || reasonLabel(r.reason, lang === 'am'),
+        at: r.createdAt,
+        unread: !readSet.has(`r-${r.id}`),
+      })),
+    ];
+    return list.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  }, [queue, openReports, readIds, lang]);
+
+  const unreadCount = useMemo(() => notifications.filter((n) => n.unread).length, [notifications]);
+
+  useEffect(() => {
+    const base = 'DBU Secret — Staff Console';
+    document.title = token && unreadCount > 0 ? `(${unreadCount}) ${base}` : base;
+  }, [token, unreadCount]);
+
+  const markAllRead = () => {
+    setReadIds((prev) => Array.from(new Set([...prev, ...notifications.map((n) => n.id)])));
+  };
+
+  const openNotification = (n: AdminNotification) => {
+    setReadIds((prev) => (prev.includes(n.id) ? prev : [...prev, n.id]));
+    setNotifOpen(false);
+    if (n.kind === 'submission') {
+      setSection('queue');
+      setQueueFilter('queue');
+      setFocusId(n.targetId);
+    } else {
+      setSection('reports');
+      setReportsFilter('open');
+    }
+  };
+
+  const enableDesktopAlerts = async () => {
+    if (typeof Notification === 'undefined') return;
+    const perm = await Notification.requestPermission();
+    setDesktopPerm(perm);
+    const amNow = langRef.current === 'am';
+    showToast(
+      perm === 'granted'
+        ? amNow ? 'የዴስክቶፕ ማሳወቂያዎች በርተዋል' : 'Desktop notifications enabled'
+        : amNow ? 'የዴስክቶፕ ማሳወቂያዎች ታግደዋል' : 'Desktop notifications blocked',
+    );
+  };
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoggingIn(true);
+    try {
+      const res = await fetch(`${API}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.token) {
+        throw new Error(body?.error?.message ?? `Sign in failed (${res.status})`);
+      }
+      sessionStorage.setItem(TOKEN_KEY, body.token);
+      setToken(body.token);
+      setAdminProfile(body.admin as AdminProfile);
+      setPassword('');
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Sign in failed.');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const changeUserBan = async (user: ManagedUser) => {
+    if (!token) return;
+    const banned = !user.isBanned;
+    const prompt = banned ? copy.confirmBan(user.telegramId) : copy.confirmUnban(user.telegramId);
+    if (!window.confirm(prompt)) return;
+    setError(null);
+    try {
+      const res = await fetch(`${API}/staff/users/${encodeURIComponent(user.id)}/ban`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ banned }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok) throw new Error(body?.error?.message ?? `User update failed (${res.status})`);
+      setManagedUsers((prev) => prev.map((item) => item.id === user.id ? { ...item, isBanned: banned } : item));
+      const amNow = langRef.current === 'am';
+      showToast(banned ? (amNow ? 'ተጠቃሚው ታግዷል' : 'User banned') : amNow ? 'እገዳው ተነስቷል' : 'Ban lifted');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update user.');
+    }
+  };
+
+  const createStaffAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || staffSaving) return;
+    setStaffSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/staff/admins`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ username: staffUsername.trim(), password: staffPassword, role: staffRole }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok) throw new Error(body?.error?.message ?? `Could not create account (${res.status})`);
+      setStaffAccounts((prev) => [...prev, body]);
+      setStaffActivity((prev) => [{
+        id: `local-${Date.now()}`,
+        action: 'create_admin',
+        entity: 'admin',
+        entityId: body.id,
+        createdAt: new Date().toISOString(),
+        admin: { username: adminProfile?.username ?? 'admin' },
+      }, ...prev]);
+      setStaffUsername('');
+      setStaffPassword('');
+      showToast(langRef.current === 'am' ? 'የሰራተኛ አካውንት ተፈጥሯል' : 'Staff account created');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create staff account.');
+    } finally {
+      setStaffSaving(false);
+    }
+  };
+
+  const updateStaffAccount = async (staff: StaffAccount, changes: { isActive?: boolean; role?: 'moderator' | 'admin' }) => {
+    if (!token || staffBusyId) return;
+    const confirmed = changes.isActive === false
+      ? window.confirm(copy.confirmDeactivate(staff.username))
+      : changes.role
+        ? window.confirm(copy.confirmRoleChange(staff.username, changes.role))
+        : true;
+    if (!confirmed) return;
+    setStaffBusyId(staff.id);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/staff/admins/${encodeURIComponent(staff.id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(changes),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok) throw new Error(body?.error?.message ?? `Could not update account (${res.status})`);
+      setStaffAccounts((prev) => prev.map((item) => item.id === staff.id ? body : item));
+      setStaffActivity((prev) => [{
+        id: `local-${Date.now()}`,
+        action: changes.isActive !== undefined
+          ? (changes.isActive ? 'activate_admin' : 'deactivate_admin')
+          : 'change_admin_role',
+        entity: 'admin',
+        entityId: staff.id,
+        createdAt: new Date().toISOString(),
+        admin: { username: adminProfile?.username ?? 'admin' },
+      }, ...prev]);
+      showToast(langRef.current === 'am' ? 'የሰራተኛ አካውንት ተዘምኗል' : 'Staff account updated');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update staff account.');
+    } finally {
+      setStaffBusyId(null);
+    }
+  };
+
+  const sendBroadcast = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || !broadcastConfirmed || broadcastSending) return;
+    const controller = new AbortController();
+    broadcastAbortRef.current = controller;
+    setBroadcastSending(true);
+    setBroadcastResult(null);
+    setError(null);
+    let cursor: string | null = null;
+    let done = false;
+    const progress: BroadcastProgress = {
+      targeted: broadcastCounts?.[broadcastAudience] ?? 0,
+      processed: 0,
+      sent: 0,
+      failed: 0,
+    };
+    setBroadcastProgress(progress);
+    try {
+      while (!done) {
+        const res: Response = await fetch(`${API}/moderation/broadcast`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            title: broadcastTitle.trim(),
+            message: broadcastMessage.trim(),
+            audience: broadcastAudience,
+            cursor,
+          }),
+          signal: controller.signal,
+        });
+        const body: BroadcastBatchResponse | null = await res.json().catch(() => null);
+        if (res.status === 401) {
+          signOut();
+          return;
+        }
+        if (controller.signal.aborted) return;
+        if (!res.ok || !body) throw new Error(body?.error?.message ?? `Broadcast failed (${res.status})`);
+        progress.targeted = body.targeted;
+        progress.processed += body.processed;
+        progress.sent += body.sent;
+        progress.failed += body.failed;
+        cursor = body.nextCursor;
+        done = body.done;
+        setBroadcastProgress({ ...progress });
+      }
+      setBroadcastResult({ targeted: progress.targeted, sent: progress.sent, failed: progress.failed });
+      setBroadcastConfirmed(false);
+      showToast(
+        langRef.current === 'am'
+          ? `መልእክቱ ከ${progress.targeted} ተጠቃሚዎች ለ${progress.sent} ደርሷል`
+          : `Message sent to ${progress.sent} of ${progress.targeted} users`,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Broadcast failed.');
+      }
+    } finally {
+      if (broadcastAbortRef.current === controller) broadcastAbortRef.current = null;
+      setBroadcastSending(false);
+    }
+  };
+
+  const decideMany = useCallback(
+    async (items: QueueItem[], action: 'publish' | 'reject' | 'revise', reason?: string, note?: string) => {
+      if (!token || items.length === 0 || busyId) return;
+      setBusyId(items[0]!.id);
+      setError(null);
+      try {
+        const results = await Promise.all(
+          items.map(async (item) => {
+            const res = await fetch(`${API}/moderation/${encodeURIComponent(item.id)}/decision`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ action, reason, note }),
+            });
+            const body = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(body?.error?.message ?? `Failed (${res.status})`);
+            return body;
+          }),
+        );
+        setSelectedIds((prev) => prev.filter((id) => !items.some((i) => i.id === id)));
+        setRejectTarget(null);
+        setRejectNote('');
+        if (items.length === 1 && action === 'publish') {
+          showToast(
+            langRef.current === 'am'
+              ? `${padNum(results[0]?.number)} ሆኖ ታትሟል`
+              : `Published as ${padNum(results[0]?.number)}`,
+          );
+        } else if (action === 'publish') {
+          showToast(langRef.current === 'am' ? `${items.length} ኑዛዜዎች ታትመዋል` : `${items.length} confessions published`);
+        } else if (action === 'revise') {
+          showToast(langRef.current === 'am' ? 'ለማስተካከያ ተመልሷል' : 'Returned for revision');
+        } else {
+          const amNow = langRef.current === 'am';
+          showToast(
+            items.length === 1
+              ? amNow ? 'ኑዛዜው ውድቅ ተደርጓል' : 'Confession rejected'
+              : amNow ? `${items.length} ኑዛዜዎች ውድቅ ተደርገዋል` : `${items.length} confessions rejected`,
+          );
+        }
+        await loadAll(token, false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Moderation action failed.');
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [token, busyId, loadAll, showToast],
+  );
+
+  const resolveReport = async (reportId: string, action: 'dismiss' | 'remove') => {
+    if (!token || busyId) return;
+    setBusyId(reportId);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/moderation/reports/${encodeURIComponent(reportId)}/resolve`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? `Resolve failed (${res.status})`);
+      const amNow = langRef.current === 'am';
+      showToast(
+        action === 'remove'
+          ? amNow ? 'ልጥፉ ተወግዶ ሪፖርቱ ተፈቷል' : 'Post removed and report resolved'
+          : amNow ? 'ሪፖርቱ ተዘግቷል' : 'Report dismissed',
+      );
+      await loadAll(token, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resolve report.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reportedQueue = useMemo(() => queue.filter((q) => (q.openReports ?? 0) > 0), [queue]);
+  const scopedQueue = queueFilter === 'reported' ? reportedQueue : queue;
+
+  const categories = useMemo(() => {
+    const map = new Map<string, CategoryRef>();
+    for (const q of queue) {
+      if (q.category) map.set(q.category.slug, q.category);
+    }
+    return [...map.values()];
+  }, [queue]);
+
+  const visibleQueue = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return scopedQueue
+      .filter((item) => catFilter === 'all' || item.category?.slug === catFilter)
+      .filter((item) => {
+        if (!needle) return true;
+        return (
+          item.content.toLowerCase().includes(needle) ||
+          (item.category?.nameEn ?? '').toLowerCase().includes(needle) ||
+          (item.category?.nameAm ?? '').includes(needle) ||
+          personaFor(item.id).name.toLowerCase().includes(needle)
+        );
+      })
+      .sort((a, b) =>
+        sortBy === 'reported'
+          ? (b.openReports ?? 0) - (a.openReports ?? 0) || new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+          : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+  }, [scopedQueue, catFilter, search, sortBy]);
+
+  useEffect(() => {
+    if (!token || section !== 'queue' || rejectTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || visibleQueue.length === 0) return;
+      const idx = visibleQueue.findIndex((item) => item.id === focusId);
+      const at = idx >= 0 ? idx : 0;
+      const key = e.key.toLowerCase();
+      if (key === 'j' || key === 'arrowdown') {
+        e.preventDefault();
+        setFocusId(visibleQueue[Math.min(at + 1, visibleQueue.length - 1)]!.id);
+      } else if (key === 'k' || key === 'arrowup') {
+        e.preventDefault();
+        setFocusId(visibleQueue[Math.max(at - 1, 0)]!.id);
+      } else if (key === 'a') {
+        e.preventDefault();
+        void decideMany([visibleQueue[at]!], 'publish');
+      } else if (key === 'r') {
+        e.preventDefault();
+        setRejectTarget([visibleQueue[at]!]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [token, section, rejectTarget, visibleQueue, focusId, decideMany]);
+
+  useEffect(() => {
+    if (!reviewTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setReviewTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [reviewTarget]);
+
+  const weekData: ActivityDay[] = useMemo(() => {
+    if (summary?.activity7d && summary.activity7d.length === 7) return summary.activity7d;
+    return [
+      { day: 'Mon', dayAm: 'ሰኞ', value: 0, approved: 0, rejected: 0 },
+      { day: 'Tue', dayAm: 'ማክ', value: 0, approved: 0, rejected: 0 },
+      { day: 'Wed', dayAm: 'ረቡ', value: 0, approved: 0, rejected: 0 },
+      { day: 'Thu', dayAm: 'ሐሙ', value: 0, approved: 0, rejected: 0 },
+      { day: 'Fri', dayAm: 'ዓር', value: 0, approved: 0, rejected: 0 },
+      { day: 'Sat', dayAm: 'ቅዳ', value: 0, approved: 0, rejected: 0 },
+      { day: 'Sun', dayAm: 'እሑ', value: 0, approved: 0, rejected: 0 },
+    ];
+  }, [summary]);
+
+  const weekMax = Math.max(1, ...weekData.map((d) => d.value));
+  const weekTotal = weekData.reduce((acc, d) => acc + d.value, 0);
+  const activeDay = weekData[selectedDay] ?? weekData[weekData.length - 1]!;
+  const topicMix = summary?.topicMix ?? [];
+  const topicMax = Math.max(1, ...topicMix.map((t) => t.count));
+
+  const decidedTotal = (summary?.published ?? 0) + (summary?.rejected ?? 0);
+  const approvalRate = decidedTotal > 0 ? Math.round(((summary?.published ?? 0) / decidedTotal) * 100) : 100;
+  const oldest = queue[0];
+  const oldestWaitLabel = oldest ? relTime(oldest.createdAt, lang === 'am') : '—';
+  const oldestStale = oldest ? Date.now() - new Date(oldest.createdAt).getTime() > 60 * 60 * 1000 : false;
+
+  const am = lang === 'am';
+  const copy = am
+    ? {
+        title: 'የአስተዳደር ገጽ',
+        sub: 'DBU Secret · የግምገማ እና የማሳወቂያ ማዕከል',
+        signInTitle: 'የአስተዳደር መግቢያ',
+        signInSub: 'ኑዛዜዎችን ለመገምገም እና ማሳወቂያዎችን ለመከታተል ይግቡ።',
+        username: 'የተጠቃሚ ስም',
+        password: 'የይለፍ ቃል',
+        signIn: 'ግባ',
+        signingIn: 'በመግባት ላይ…',
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ' },
+        pending: 'በመጠበቅ ላይ',
+        published: 'የታተሙ',
+        reports: 'ሪፖርቶች',
+        last24h: 'ባለፉት 24 ሰዓት',
+        approvalRate: 'የተፈቀደ መጠን',
+        oldestWaiting: 'ረጅም ቆይታ',
+        slaTarget: 'የምላሽ ግብ',
+        weekTitle: 'የዚህ ሳምንት ኑዛዜዎች',
+        weekSub: 'ዝርዝር ለማየት ቀን ይንኩ',
+        topicTitle: 'የርዕስ ስርጭት',
+        topicSub: 'የሁሉም ኑዛዜዎች የርዕስ ድርሻ',
+        attention: 'ትኩረት የሚፈልጉ',
+        attentionEmpty: 'በመጠበቅ ላይ ያለ ኑዛዜ ወይም ክፍት ሪፖርት የለም',
+        openQueue: 'ሰልፉን ክፈት',
+        openReports: 'ሪፖርቶችን ክፈት',
+        slaLine: (v: string) => `ረጅም ቆይታ ${v} · ግብ፦ ከ1 ሰዓት በታች`,
+        search: 'ጽሑፍ፣ ርዕስ ወይም ስም ፈልግ',
+        allTopics: 'ሁሉም ርዕሶች',
+        oldest: 'የቆዩ',
+        reported: 'ሪፖርት ያላቸው',
+        selectAll: 'ሁሉንም ምረጥ',
+        approve: 'አጽድቅና አትም',
+        reject: 'ውድቅ',
+        revise: 'ማስተካከያ ጠይቅ',
+        dismiss: 'ዝጋ',
+        remove: 'ልጥፉን አስወግድ',
+        reasonTitle: 'የውድቅ ምክንያት',
+        noteLabel: 'የገምጋሚ ማስታወሻ (አማራጭ)',
+        notePlaceholder: 'ለጸሐፊው ማስታወሻ ወይም ምክንያት…',
+        cancel: 'ሰርዝ',
+        notifications: 'ማሳወቂያዎች',
+        markRead: 'ሁሉንም አንብብ',
+        noNotifs: 'ሁሉም ታይቷል።',
+        refresh: 'አድስ',
+        signOut: 'ውጣ',
+        live: 'ቀጥታ',
+        paused: 'ቆሟል',
+        usersTitle: 'የተጠቃሚ አስተዳደር',
+        usersDescription: 'በቴሌግራም መለያ ፈልግ፣ የተሳትፎ ታሪክ ተመልከት እና የመለያ መዳረሻን ተቆጣጠር።',
+        userSearch: 'የቴሌግራም መለያ ቁጥር',
+        userFilter: 'የመለያ ሁኔታ',
+        allUsers: 'ሁሉም',
+        activeUsers: 'ንቁ',
+        bannedUsers: 'የታገዱ',
+        language: 'ቋንቋ',
+        submissions: 'ልጥፎች',
+        joined: 'የተቀላቀለበት',
+        lastPost: 'የመጨረሻ ልጥፍ',
+        banUser: 'አግድ',
+        unbanUser: 'እገዳ አንሳ',
+        confirmBan: (id: string) => `የቴሌግራም ተጠቃሚ ${id} ይታገድ? ኑዛዜ መላክ እና ምላሽ መስጠት አይችልም።`,
+        confirmUnban: (id: string) => `የቴሌግራም ተጠቃሚ ${id} እገዳ ይነሳ?`,
+        noUsers: 'ተጠቃሚ አልተገኘም።',
+        previous: 'የቀድሞ',
+        next: 'ቀጣይ',
+        staffTitle: 'የሰራተኞች መዳረሻ',
+        staffDescription: 'አዲስ አስተዳዳሪዎችን ይፍጠሩ፣ የሰራተኞችን ሚና እና መዳረሻ ያስተዳድሩ።',
+        staffPassword: 'የይለፍ ቃል (ቢያንስ 12)',
+        role: 'ሚና',
+        moderatorRole: 'ገምጋሚ',
+        adminRole: 'አስተዳዳሪ',
+        createStaff: 'አካውንት ፍጠር',
+        creatingStaff: 'በመፍጠር ላይ…',
+        enabled: 'ንቁ',
+        disabled: 'ተሰናክሏል',
+        enableAccount: 'አንቃ',
+        disableAccount: 'አቦዝን',
+        protectedAccount: 'የተጠበቀ',
+        noStaff: 'የሰራተኛ አካውንት የለም።',
+        reviewButton: 'ግምገማ ክፈት',
+        reviewTitle: 'ምስጢሩን ይገምግሙ',
+        originalText: 'የተላከው ጽሑፍ',
+        submittedAt: 'የተላከበት ጊዜ',
+        anonymousUser: 'ስም-አልባ ተጠቃሚ',
+        reportCount: 'ሪፖርቶች',
+        closeReview: 'ግምገማውን ዝጋ',
+        confirmDeactivate: (name: string) => `${name} አካውንት ይቦዝን? ወዲያውኑ የአስተዳደር መዳረሻውን ያጣል።`,
+        confirmRoleChange: (name: string, role: string) => `የ${name} ሚና ወደ ${role} ይቀየር?`,
+        activityTitle: 'የአስተዳደር ታሪክ',
+        noActivity: 'የአስተዳደር እንቅስቃሴ የለም።',
+        broadcastTitle: 'ለተጠቃሚዎች መልእክት ላክ',
+        broadcastDescription: 'ቴሌግራም ቦቱን የጀመሩ ተጠቃሚዎች መልእክቱን ይቀበላሉ።',
+        broadcastAudience: 'ተቀባዮች',
+        allTelegramUsers: 'ሁሉም የቴሌግራም ተጠቃሚዎች',
+        englishUsers: 'እንግሊዝኛ',
+        amharicUsers: 'አማርኛ',
+        messageTitle: 'ርዕስ',
+        messageBody: 'መልእክት',
+        confirmBroadcast: 'ለተመረጡት ተጠቃሚዎች መላክን አረጋግጣለሁ',
+        sendBroadcast: 'መልእክት ላክ',
+        sendingBroadcast: 'በመላክ ላይ…',
+        broadcastPreview: 'ቅድመ እይታ',
+        targeted: 'ተቀባዮች',
+        delivered: 'ደርሷል',
+        failed: 'አልተሳካም',
+        noRecipients: 'የተመረጠው ቋንቋ ተቀባይ የለውም።',
+        processed: 'ተሰርቷል',
+        kindReport: 'ሪፖርት',
+        kindSubmission: 'አዲስ ኑዛዜ',
+        desktopAlerts: 'የዴስክቶፕ ማሳወቂያ',
+        soundOn: 'ድምፅ፦ በርቷል',
+        soundOff: 'ድምፅ፦ ጠፍቷል',
+        autoSyncHint: 'በየ15 ሰከንዱ ራስ-ሰር ማደስን አብራ ወይም አጥፋ',
+        toggleTheme: 'ገጽታ ቀይር',
+        backToFeed: 'የሚኒ አፑን ገጽ ክፈት',
+        unreadAlerts: (n: number) => (n === 1 ? '1 ያልተነበበ ማሳወቂያ' : `${n} ያልተነበቡ ማሳወቂያዎች`),
+        noConfessionsYet: 'እስካሁን የገባ ኑዛዜ የለም።',
+        queueEmptyTitle: 'በመጠበቅ ላይ ያለ ኑዛዜ የለም',
+        queueEmptyBody: 'አዲስ የተማሪዎች ኑዛዜዎች እዚህ በራስ-ሰር ይታያሉ።',
+        showLess: 'ያነሰ አሳይ',
+        readMore: 'ሙሉውን አንብብ',
+        selectedCount: (n: number) => (n === 1 ? '1 ተመርጧል' : `${n} ተመርጠዋል`),
+        reportFlag: (n: number) => `${n} ሪፖርት`,
+        selectItem: (name: string) => `ምረጥ፦ ${name}`,
+        reportsTitle: 'የማህበረሰብ ሪፖርቶች',
+        reportsSub: 'ተማሪዎች በሚኒ አፑ ሪፖርት ያደረጓቸው ልጥፎች',
+        noOpenReports: 'ክፍት ሪፖርት የለም',
+        noResolvedReports: 'የተፈታ ሪፖርት የለም',
+        reportsEmptyBody: 'በሚኒ አፑ ሪፖርት የተደረጉ ኑዛዜዎች እዚህ ይታያሉ።',
+        detailsLabel: 'ዝርዝር',
+        historyTitle: 'የቅርብ ጊዜ ውሳኔዎች',
+        historySub: 'በቅርቡ የታተሙ፣ ውድቅ የተደረጉ እና የተወገዱ ኑዛዜዎች',
+        historyEmptyTitle: 'እስካሁን ውሳኔ የለም',
+        historyEmptyBody: 'የጸደቁ ወይም ውድቅ የተደረጉ ኑዛዜዎች እዚህ ይታያሉ።',
+        noteShort: 'ማስታወሻ',
+        loadingUsers: 'ተጠቃሚዎችን በመጫን ላይ…',
+        loadingStaff: 'ሰራተኞችን በመጫን ላይ…',
+        unknownAdmin: 'ያልታወቀ አስተዳዳሪ',
+        rejectRefOne: (name: string) => `${name} · ምክንያት ይምረጡ ወይም ለማስተካከያ ይመልሱ`,
+        rejectRefMany: (n: number) => `${n} የተመረጡ ኑዛዜዎች`,
+        slaTargetValue: '< 1 ሰዓት',
+        university: 'ደብረ ብርሃን ዩኒቨርሲቲ',
+        staffFallback: 'ሰራተኛ',
+      }
+    : {
+        title: 'Moderation',
+        sub: 'DBU Secret · Staff Console',
+        signInTitle: 'Staff Console',
+        signInSub: 'Sign in with your admin credentials to review incoming confessions.',
+        username: 'Username',
+        password: 'Password',
+        signIn: 'Sign in',
+        signingIn: 'Signing in…',
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast' },
+        pending: 'Pending',
+        published: 'Published',
+        reports: 'Reports',
+        last24h: 'Last 24h',
+        approvalRate: 'Approval rate',
+        oldestWaiting: 'Oldest waiting',
+        slaTarget: 'SLA target',
+        weekTitle: 'Submissions this week',
+        weekSub: 'Tap a day bar to inspect breakdown',
+        topicTitle: 'Topic distribution',
+        topicSub: 'Share of all confessions by topic',
+        attention: 'Needs attention',
+        attentionEmpty: 'No pending confessions or open reports',
+        openQueue: 'Open moderation queue',
+        openReports: 'Open reports',
+        slaLine: (v: string) => `Oldest waiting ${v} · SLA target < 1h`,
+        search: 'Search text, author or topic',
+        allTopics: 'All topics',
+        oldest: 'Oldest',
+        reported: 'Reports',
+        selectAll: 'Select all',
+        approve: 'Approve',
+        reject: 'Reject',
+        revise: 'Request revision',
+        dismiss: 'Dismiss',
+        remove: 'Remove post',
+        reasonTitle: 'Rejection reason',
+        noteLabel: 'Moderator note (optional)',
+        notePlaceholder: 'Add context for the author or audit log…',
+        cancel: 'Cancel',
+        notifications: 'Notifications',
+        markRead: 'Mark all read',
+        noNotifs: 'You are all caught up.',
+        refresh: 'Refresh',
+        signOut: 'Sign out',
+        live: 'Live',
+        paused: 'Paused',
+        usersTitle: 'User management',
+        usersDescription: 'Find users by Telegram ID, review account activity, and manage access.',
+        userSearch: 'Search Telegram ID',
+        userFilter: 'Account status',
+        allUsers: 'All users',
+        activeUsers: 'Active',
+        bannedUsers: 'Banned',
+        language: 'Language',
+        submissions: 'Submissions',
+        joined: 'Joined',
+        lastPost: 'Last submission',
+        banUser: 'Ban user',
+        unbanUser: 'Unban user',
+        confirmBan: (id: string) => `Ban Telegram user ${id}? They will no longer be able to submit or react.`,
+        confirmUnban: (id: string) => `Unban Telegram user ${id}?`,
+        noUsers: 'No users found.',
+        previous: 'Previous',
+        next: 'Next',
+        staffTitle: 'Staff access',
+        staffDescription: 'Create moderator/admin accounts and manage existing staff access.',
+        staffPassword: 'Password (12 characters minimum)',
+        role: 'Role',
+        moderatorRole: 'Moderator',
+        adminRole: 'Admin',
+        createStaff: 'Create account',
+        creatingStaff: 'Creating…',
+        enabled: 'Active',
+        disabled: 'Disabled',
+        enableAccount: 'Activate',
+        disableAccount: 'Deactivate',
+        protectedAccount: 'Protected',
+        noStaff: 'No staff accounts found.',
+        reviewButton: 'Review confession',
+        reviewTitle: 'Review this confession',
+        originalText: 'Submitted text',
+        submittedAt: 'Submitted',
+        anonymousUser: 'Anonymous user',
+        reportCount: 'Reports',
+        closeReview: 'Close review',
+        confirmDeactivate: (name: string) => `Deactivate ${name}? They will lose admin access immediately.`,
+        confirmRoleChange: (name: string, role: string) => `Change ${name}'s role to ${role}?`,
+        activityTitle: 'Recent admin activity',
+        noActivity: 'No admin activity yet.',
+        broadcastTitle: 'Send a message',
+        broadcastDescription: 'Only people who have started the Telegram bot can receive messages.',
+        broadcastAudience: 'Recipients',
+        allTelegramUsers: 'All Telegram users',
+        englishUsers: 'English users',
+        amharicUsers: 'Amharic users',
+        messageTitle: 'Title',
+        messageBody: 'Message',
+        confirmBroadcast: 'I confirm sending this message to the selected recipients',
+        sendBroadcast: 'Send broadcast',
+        sendingBroadcast: 'Sending…',
+        broadcastPreview: 'Preview',
+        targeted: 'Targeted',
+        delivered: 'Delivered',
+        failed: 'Failed',
+        noRecipients: 'There are no recipients in this language group.',
+        processed: 'Processed',
+        kindReport: 'Report',
+        kindSubmission: 'New confession',
+        desktopAlerts: 'Desktop alerts',
+        soundOn: 'Sound: on',
+        soundOff: 'Sound: off',
+        autoSyncHint: 'Turn 15-second auto-refresh on or off',
+        toggleTheme: 'Switch between light and dark theme',
+        backToFeed: 'Open the Mini App feed',
+        unreadAlerts: (n: number) => `${n} unread alert${n === 1 ? '' : 's'}`,
+        noConfessionsYet: 'No confessions submitted yet.',
+        queueEmptyTitle: 'No pending confessions',
+        queueEmptyBody: 'New student submissions will appear here automatically.',
+        showLess: 'Show less',
+        readMore: 'Read full post',
+        selectedCount: (n: number) => `${n} selected`,
+        reportFlag: (n: number) => `${n} report${n === 1 ? '' : 's'}`,
+        selectItem: (name: string) => `Select ${name}`,
+        reportsTitle: 'Community reports',
+        reportsSub: 'Posts students flagged in the Mini App',
+        noOpenReports: 'No open reports',
+        noResolvedReports: 'No resolved reports',
+        reportsEmptyBody: 'Flagged confessions from the Mini App will show here.',
+        detailsLabel: 'Details',
+        historyTitle: 'Recent decisions',
+        historySub: 'Latest published, rejected and removed confessions',
+        historyEmptyTitle: 'No decisions yet',
+        historyEmptyBody: 'Approved or rejected confessions appear here.',
+        noteShort: 'Note',
+        loadingUsers: 'Loading users…',
+        loadingStaff: 'Loading staff…',
+        unknownAdmin: 'Unknown admin',
+        rejectRefOne: (name: string) => `${name} · choose a reason or send back for revision`,
+        rejectRefMany: (n: number) => `${n} selected confessions`,
+        slaTargetValue: '< 1h',
+        university: 'Debre Birhan University',
+        staffFallback: 'Staff',
+      };
+
+  if (!token) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-top">
+            <div className="brand-lockup">
+              <img className="brand-logo" src={LOGO_SRC} alt="DBU Secret" />
+              <div>
+                <div className="brand-eyebrow">{copy.university}</div>
+                <div className="brand-title">DBU Secret</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="pill-btn" onClick={() => setLang(am ? 'en' : 'am')}>
+                {am ? 'EN' : 'አማ'}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                aria-label={copy.toggleTheme}
+              >
+                <ThemeIcon theme={theme} />
+              </button>
+            </div>
+          </div>
+
+          <h1 className="auth-title">
+            {copy.signInTitle}. <em>{am ? 'በሚስጥር' : 'Staff'}</em>
+          </h1>
+          <p className="auth-sub">{copy.signInSub}</p>
+
+          <form className="auth-form" onSubmit={handleLogin}>
+            <div className="field">
+              <label htmlFor="admin-username">{copy.username}</label>
+              <input
+                id="admin-username"
+                name="username"
+                className="field-input"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                autoComplete="username"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="admin-password">{copy.password}</label>
+              <input
+                id="admin-password"
+                name="password"
+                className="field-input"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                autoComplete="current-password"
+              />
+            </div>
+            {loginError && (
+              <div style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }} role="alert">
+                {loginError}
+              </div>
+            )}
+            <button type="submit" className="admin-cta" disabled={loggingIn}>
+              {loggingIn ? copy.signingIn : copy.signIn}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const selectedItems = visibleQueue.filter((item) => selectedIds.includes(item.id));
+  const shownReports = reportsFilter === 'open' ? openReports : resolvedReports;
+  const canManageStaff = adminProfile?.role === 'super_admin';
+  const canManageUsers = adminProfile?.role === 'admin' || canManageStaff;
+  const canBroadcast = canManageUsers;
+  const userPages = Math.max(1, Math.ceil(managedUsersTotal / 25));
+
+  return (
+    <div className="admin-shell">
+      <header className="admin-topbar" ref={headerRef}>
+        <div className="admin-topbar-inner">
+          <a href="/" className="icon-btn" aria-label={copy.backToFeed} title={copy.backToFeed}>
+            <img className="brand-logo" style={{ width: 28, height: 28 }} src={LOGO_SRC} alt="" />
+          </a>
+          <div className="admin-head-text">
+            <h1>{copy.title}</h1>
+            <span>{copy.sub}</span>
+          </div>
+
+          <div className="admin-topbar-right">
+            <button
+              type="button"
+              className="live-pill"
+              data-live={liveSync}
+              onClick={() => setLiveSync((v) => !v)}
+              title={copy.autoSyncHint}
+            >
+              <span className="live-dot" aria-hidden="true" />
+              <span>{liveSync ? copy.live : copy.paused}</span>
+              {lastSync && <span style={{ color: 'var(--tg-hint)' }}>{lastSync.toLocaleTimeString(am ? 'am-ET' : [], { hour: '2-digit', minute: '2-digit' })}</span>}
+            </button>
+
+            <div className="bell-wrap" ref={notifBoxRef}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={copy.notifications}
+                aria-expanded={notifOpen}
+                onClick={() => setNotifOpen((v) => !v)}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+                {unreadCount > 0 && <span className="bell-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>}
+              </button>
+
+              {notifOpen && (
+                <div className="notif-popover" role="region" aria-label={copy.notifications}>
+                  <div className="notif-head">
+                    <strong>{copy.notifications} ({unreadCount})</strong>
+                    {unreadCount > 0 && (
+                      <button type="button" className="pill-btn" style={{ height: 28, fontSize: 11.5 }} onClick={markAllRead}>
+                        {copy.markRead}
+                      </button>
+                    )}
+                  </div>
+                  <div className="notif-controls">
+                    {typeof Notification !== 'undefined' && desktopPerm !== 'granted' && (
+                      <button type="button" className="pill-btn" style={{ height: 28, fontSize: 11.5 }} onClick={() => void enableDesktopAlerts()}>
+                        {copy.desktopAlerts}
+                      </button>
+                    )}
+                    <button type="button" className="pill-btn" style={{ height: 28, fontSize: 11.5 }} onClick={() => setSoundOn((s) => !s)}>
+                      {soundOn ? copy.soundOn : copy.soundOff}
+                    </button>
+                  </div>
+                  <div className="notif-list">
+                    {notifications.length === 0 ? (
+                      <div style={{ padding: 20, textAlign: 'center', color: 'var(--tg-hint)', fontSize: 12.5 }}>{copy.noNotifs}</div>
+                    ) : (
+                      notifications.slice(0, 20).map((n) => (
+                        <button
+                          type="button"
+                          key={n.id}
+                          className="notif-item"
+                          data-unread={n.unread}
+                          onClick={() => openNotification(n)}
+                        >
+                          <div className="notif-item-top">
+                            <span className="notif-kind" data-kind={n.kind}>
+                              <KindIcon kind={n.kind} />
+                              {n.kind === 'report' ? copy.kindReport : copy.kindSubmission}
+                            </span>
+                            <span>{relTime(n.at, am)}</span>
+                          </div>
+                          <div className="notif-item-title">{n.title}</div>
+                          <div className="notif-item-body">{n.body}</div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={() => {
+                void loadAll(token, false);
+                setSectionRefresh((value) => value + 1);
+              }}
+            >
+              {copy.refresh}
+            </button>
+            <button type="button" className="pill-btn" onClick={() => setLang(am ? 'en' : 'am')}>
+              {am ? 'EN' : 'አማ'}
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label={copy.toggleTheme}>
+              <ThemeIcon theme={theme} />
+            </button>
+            <button type="button" className="pill-btn" onClick={signOut}>
+              {copy.signOut}
+            </button>
+            <span className="admin-role" title={adminProfile ? roleLabel(adminProfile.role, am) : copy.staffFallback}>
+              {adminProfile ? `${adminProfile.username} · ${roleLabel(adminProfile.role, am)}` : copy.staffFallback}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <div className="admin-nav-wrap">
+        <nav className="admin-nav" aria-label={copy.title}>
+          {(['overview', 'queue', 'reports', 'history', 'users', 'staff', 'broadcast'] as Section[])
+            .filter((key) =>
+              (key !== 'staff' || canManageStaff) &&
+              (key !== 'users' || canManageUsers) &&
+              (key !== 'broadcast' || canBroadcast),
+            )
+            .map((key) => {
+            const count = key === 'queue' ? queue.length : key === 'reports' ? openReports.length : key === 'history' ? history.length : 0;
+            return (
+              <button
+                type="button"
+                key={key}
+                className="admin-nav-btn"
+                aria-current={section === key ? 'page' : undefined}
+                onClick={() => setSection(key)}
+              >
+                <span>{copy.sections[key]}</span>
+                {count > 0 && <i>{count}</i>}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <main className="admin-body">
+        {error && (
+          <div className="admin-card" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }} role="alert">
+            {error}
+          </div>
+        )}
+
+        {section === 'users' && canManageUsers && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.usersTitle}</h2>
+                <span>{copy.usersDescription}</span>
+              </div>
+              <span className="admin-card-value">{managedUsersTotal}</span>
+            </div>
+
+            <div className="user-toolbar">
+              <label className="field user-search-field">
+                <span>{copy.userSearch}</span>
+                <input
+                  className="field-input"
+                  type="search"
+                  inputMode="numeric"
+                  value={usersSearch}
+                  maxLength={19}
+                  placeholder="123456789"
+                  onChange={(e) => {
+                    setUsersSearch(e.target.value.replace(/\D/g, '').slice(0, 19));
+                    setUsersPage(1);
+                  }}
+                />
+              </label>
+              <label className="field user-status-field">
+                <span>{copy.userFilter}</span>
+                <select
+                  className="field-input"
+                  value={usersStatus}
+                  onChange={(e) => {
+                    setUsersStatus(e.target.value as 'all' | 'active' | 'banned');
+                    setUsersPage(1);
+                  }}
+                >
+                  <option value="all">{copy.allUsers}</option>
+                  <option value="active">{copy.activeUsers}</option>
+                  <option value="banned">{copy.bannedUsers}</option>
+                </select>
+              </label>
+            </div>
+
+            {usersLoading ? (
+              <div className="admin-empty" role="status">{copy.loadingUsers}</div>
+            ) : managedUsers.length === 0 ? (
+              <div className="admin-empty">
+                <strong>{copy.noUsers}</strong>
+                {usersSearch ? copy.userSearch : copy.usersDescription}
+              </div>
+            ) : (
+              <div className="managed-user-list">
+                {managedUsers.map((user) => (
+                  <article className="managed-user-row" key={user.id}>
+                    <div className="managed-user-main">
+                      <strong>{user.telegramId}</strong>
+                      <span className="managed-user-state" data-banned={user.isBanned}>
+                        {user.isBanned ? copy.bannedUsers : copy.activeUsers}
+                      </span>
+                    </div>
+                    <div className="managed-user-meta">
+                      <span>{copy.language}: {user.language.toUpperCase()}</span>
+                      <span>{copy.submissions}: {user.submissions}</span>
+                      <span>{copy.joined}: {shortDate(user.createdAt, am)}</span>
+                      <span>{copy.lastPost}: {user.lastSubmitAt ? shortDate(user.lastSubmitAt, am) : '—'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`mod-btn ${user.isBanned ? 'mod-btn-approve' : 'mod-btn-reject'}`}
+                      onClick={() => void changeUserBan(user)}
+                    >
+                      {user.isBanned ? copy.unbanUser : copy.banUser}
+                    </button>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            <div className="user-pagination">
+              <span>{managedUsersTotal} · {usersPage}/{userPages}</span>
+              <div>
+                <button type="button" className="pill-btn" disabled={usersPage <= 1 || usersLoading} onClick={() => setUsersPage((page) => page - 1)}>
+                  {copy.previous}
+                </button>
+                <button type="button" className="pill-btn" disabled={usersPage >= userPages || usersLoading} onClick={() => setUsersPage((page) => page + 1)}>
+                  {copy.next}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {section === 'staff' && canManageStaff && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.staffTitle}</h2>
+                <span>{copy.staffDescription}</span>
+              </div>
+              <span className="admin-card-value">{staffAccounts.length}</span>
+            </div>
+
+            <form className="staff-create-form" onSubmit={(e) => void createStaffAccount(e)}>
+              <label className="field">
+                <span>{copy.username}</span>
+                <input
+                  className="field-input"
+                  value={staffUsername}
+                  minLength={3}
+                  maxLength={32}
+                  onChange={(e) => setStaffUsername(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>{copy.staffPassword}</span>
+                <input
+                  className="field-input"
+                  type="password"
+                  value={staffPassword}
+                  minLength={12}
+                  maxLength={128}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>{copy.role}</span>
+                <select className="field-input" value={staffRole} onChange={(e) => setStaffRole(e.target.value as 'moderator' | 'admin')}>
+                  <option value="moderator">{copy.moderatorRole}</option>
+                  <option value="admin">{copy.adminRole}</option>
+                </select>
+              </label>
+              <button type="submit" className="admin-cta" disabled={staffSaving}>
+                {staffSaving ? copy.creatingStaff : copy.createStaff}
+              </button>
+            </form>
+
+            <div className="staff-account-list">
+              {staffLoading ? (
+                <div className="admin-empty" role="status">{copy.loadingStaff}</div>
+              ) : staffAccounts.length === 0 ? (
+                <div className="admin-empty">
+                  <strong>{copy.noStaff}</strong>
+                  {copy.staffDescription}
+                </div>
+              ) : staffAccounts.map((staff) => {
+                const protectedAccount = staff.role === 'super_admin';
+                return (
+                  <article className="staff-account-row" key={staff.id}>
+                    <div className="staff-account-main">
+                      <strong>{staff.username}</strong>
+                      <span className="staff-account-state" data-active={staff.isActive}>
+                        {staff.isActive ? copy.enabled : copy.disabled}
+                      </span>
+                      {protectedAccount && <span className="staff-protected">{copy.protectedAccount}</span>}
+                    </div>
+                    {protectedAccount ? (
+                      <div className="field staff-role-select">
+                        <span>{copy.role}</span>
+                        <span className="staff-role-fixed">{am ? 'ዋና አስተዳዳሪ' : 'Super admin'}</span>
+                      </div>
+                    ) : (
+                      <label className="field staff-role-select">
+                        <span>{copy.role}</span>
+                        <select
+                          className="field-input"
+                          value={staff.role === 'admin' ? 'admin' : 'moderator'}
+                          disabled={staffBusyId === staff.id}
+                          onChange={(e) => void updateStaffAccount(staff, { role: e.target.value as 'moderator' | 'admin' })}
+                        >
+                          <option value="moderator">{copy.moderatorRole}</option>
+                          <option value="admin">{copy.adminRole}</option>
+                        </select>
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      disabled={protectedAccount || staffBusyId === staff.id}
+                      onClick={() => void updateStaffAccount(staff, { isActive: !staff.isActive })}
+                    >
+                      {staffBusyId === staff.id ? '…' : staff.isActive ? copy.disableAccount : copy.enableAccount}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="staff-activity">
+              <h3>{copy.activityTitle}</h3>
+              {staffActivity.length === 0 ? (
+                <p className="admin-empty">{copy.noActivity}</p>
+              ) : (
+                staffActivity.map((item) => (
+                  <div
+                    className="staff-activity-row"
+                    key={item.id}
+                    /* The record reference stays available on hover for audits, without cluttering the row. */
+                    title={[item.entity, item.entityId].filter(Boolean).join(' ') || undefined}
+                  >
+                    <strong>{actionLabel(item.action, am)}</strong>
+                    <span>{item.admin?.username ?? copy.unknownAdmin}</span>
+                    <time dateTime={item.createdAt} title={fullDateTime(item.createdAt, am)}>
+                      {whenLabel(item.createdAt, am)}
+                    </time>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+
+        {section === 'broadcast' && canBroadcast && (
+          <section className="admin-card broadcast-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.broadcastTitle}</h2>
+                <span>{copy.broadcastDescription}</span>
+              </div>
+              <span className="admin-card-value">
+                {broadcastLoading ? '…' : (broadcastCounts?.[broadcastAudience] ?? 0)}
+              </span>
+            </div>
+
+            <form className="broadcast-form" onSubmit={(e) => void sendBroadcast(e)}>
+              <label className="field">
+                <span>{copy.broadcastAudience}</span>
+                <select
+                  className="field-input"
+                  value={broadcastAudience}
+                  onChange={(e) => {
+                    setBroadcastAudience(e.target.value as BroadcastAudience);
+                    setBroadcastConfirmed(false);
+                    setBroadcastResult(null);
+                  }}
+                >
+                  <option value="all">{copy.allTelegramUsers}</option>
+                  <option value="en">{copy.englishUsers}</option>
+                  <option value="am">{copy.amharicUsers}</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>{copy.messageTitle}</span>
+                <input
+                  className="field-input"
+                  value={broadcastTitle}
+                  maxLength={100}
+                  onChange={(e) => {
+                    setBroadcastTitle(e.target.value);
+                    setBroadcastConfirmed(false);
+                    setBroadcastResult(null);
+                  }}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>{copy.messageBody}</span>
+                <textarea
+                  className="broadcast-textarea"
+                  value={broadcastMessage}
+                  maxLength={3900}
+                  rows={7}
+                  onChange={(e) => {
+                    setBroadcastMessage(e.target.value);
+                    setBroadcastConfirmed(false);
+                    setBroadcastResult(null);
+                  }}
+                  required
+                />
+                <small className="broadcast-count">{broadcastMessage.length}/3900</small>
+              </label>
+
+              <div className="broadcast-preview">
+                <strong>{copy.broadcastPreview}</strong>
+                <article>
+                  <b>{broadcastTitle.trim() || copy.messageTitle}</b>
+                  <p>{broadcastMessage.trim() || copy.messageBody}</p>
+                  <span>✨ Open DBU Secret</span>
+                </article>
+              </div>
+
+              <label className="broadcast-confirm">
+                <input
+                  type="checkbox"
+                  checked={broadcastConfirmed}
+                  onChange={(e) => setBroadcastConfirmed(e.target.checked)}
+                />
+                <span>{copy.confirmBroadcast}</span>
+              </label>
+
+              {broadcastCounts?.[broadcastAudience] === 0 && !broadcastLoading && (
+                <p className="broadcast-empty">{copy.noRecipients}</p>
+              )}
+
+              {broadcastSending && broadcastProgress && (
+                <div className="broadcast-live-progress" role="status" aria-live="polite">
+                  <div className="broadcast-progress-label">
+                    <strong>{copy.sendingBroadcast}</strong>
+                    <span>{broadcastProgress.processed}/{broadcastProgress.targeted}</span>
+                  </div>
+                  <div
+                    className="broadcast-progress-track"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={broadcastProgress.targeted}
+                    aria-valuenow={broadcastProgress.processed}
+                  >
+                    <i
+                      style={{
+                        width: `${broadcastProgress.targeted
+                          ? Math.min(100, (broadcastProgress.processed / broadcastProgress.targeted) * 100)
+                          : 100}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="broadcast-result">
+                    <span>{copy.processed}: {broadcastProgress.processed}</span>
+                    <span>{copy.delivered}: {broadcastProgress.sent}</span>
+                    <span data-failed={broadcastProgress.failed > 0}>{copy.failed}: {broadcastProgress.failed}</span>
+                  </div>
+                </div>
+              )}
+
+              <button
+                className="admin-cta"
+                type="submit"
+                disabled={
+                  broadcastSending ||
+                  broadcastLoading ||
+                  !broadcastConfirmed ||
+                  !broadcastTitle.trim() ||
+                  !broadcastMessage.trim() ||
+                  (broadcastCounts?.[broadcastAudience] ?? 0) === 0
+                }
+              >
+                {broadcastSending ? copy.sendingBroadcast : `${copy.sendBroadcast} (${broadcastCounts?.[broadcastAudience] ?? 0})`}
+              </button>
+            </form>
+
+            {broadcastResult && (
+              <div className="broadcast-result" role="status">
+                <b>{copy.targeted}: {broadcastResult.targeted}</b>
+                <span>{copy.delivered}: {broadcastResult.sent}</span>
+                <span data-failed={broadcastResult.failed > 0}>{copy.failed}: {broadcastResult.failed}</span>
+              </div>
+            )}
+          </section>
+        )}
+
+        {section === 'overview' && (
+          <>
+            <section className="ov-hero" aria-label={am ? 'የዛሬ ሁኔታ' : 'Today at a glance'}>
+              <div className="ov-hero-text">
+                <span className="ov-hero-eyebrow">
+                  {am ? 'የሰራተኞች ኮንሶል' : 'Staff Console'}
+                  {adminProfile ? ` · ${adminProfile.username}` : ''}
+                </span>
+                <h2 className="ov-hero-title">
+                  {queue.length === 0 ? (
+                    <>
+                      {am ? 'ሰልፉ ባዶ ነው።' : 'The queue is clear.'}
+                      <em>{am ? 'ጥሩ ስራ።' : 'Nice work.'}</em>
+                    </>
+                  ) : (
+                    <>
+                      {am
+                        ? `${queue.length} ኑዛዜ${queue.length === 1 ? '' : 'ዎች'}`
+                        : `${queue.length} confession${queue.length === 1 ? '' : 's'}`}
+                      <em>
+                        {am
+                          ? queue.length === 1 ? 'ግምገማ እየጠበቀ ነው።' : 'ግምገማ እየጠበቁ ነው።'
+                          : 'waiting for review.'}
+                      </em>
+                    </>
+                  )}
+                </h2>
+                {queue.length > 0 && (
+                  <p className="ov-hero-sub" data-stale={oldestStale}>
+                    {copy.slaLine(oldestWaitLabel)}
+                  </p>
+                )}
+              </div>
+              <div className="ov-hero-actions">
+                <button type="button" className="ov-hero-cta" onClick={() => setSection('queue')}>
+                  {copy.openQueue} ({queue.length})
+                </button>
+                <button type="button" className="ov-hero-ghost" onClick={() => setSection('reports')}>
+                  {copy.openReports} ({openReports.length})
+                </button>
+              </div>
+            </section>
+
+            <div className="admin-stats">
+              <button type="button" className="admin-stat admin-stat-btn" onClick={() => setSection('queue')}>
+                <b>{queue.length}</b>
+                <span>{copy.pending}</span>
+              </button>
+              <button type="button" className="admin-stat admin-stat-btn" onClick={() => setSection('history')}>
+                <b>{summary?.published ?? 0}</b>
+                <span>{copy.published}</span>
+              </button>
+              <button
+                type="button"
+                className="admin-stat admin-stat-btn"
+                data-warn={openReports.length > 0}
+                onClick={() => setSection('reports')}
+              >
+                <b>{openReports.length}</b>
+                <span>{copy.reports}</span>
+              </button>
+              <div className="admin-stat">
+                <b>{summary?.submissions24h ?? 0}</b>
+                <span>{copy.last24h}</span>
+              </div>
+            </div>
+
+            <div className="admin-health-strip">
+              <div>
+                <span>{copy.approvalRate}</span>
+                <b>{approvalRate}%</b>
+              </div>
+              <div>
+                <span>{copy.oldestWaiting}</span>
+                <b>{oldestWaitLabel}</b>
+              </div>
+              <div>
+                <span>{copy.slaTarget}</span>
+                <b>{copy.slaTargetValue}</b>
+              </div>
+            </div>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>{copy.weekTitle}</h2>
+                  <span>{copy.weekSub}</span>
+                </div>
+                <span className="admin-card-value">{weekTotal}</span>
+              </div>
+              <div className="admin-chart">
+                {weekData.map((d, idx) => (
+                  <button
+                    type="button"
+                    key={d.day}
+                    className="admin-bar-col"
+                    aria-pressed={selectedDay === idx}
+                    onClick={() => setSelectedDay(idx)}
+                  >
+                    <span className="admin-bar-num">{d.value}</span>
+                    <div className="admin-bar-track">
+                      <div className="admin-bar" style={{ height: `${Math.round((d.value / weekMax) * 100)}%` }} />
+                    </div>
+                    <span>{am ? d.dayAm : d.day}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="admin-day-readout">
+                {am
+                  ? `${activeDay.dayAm}: ${activeDay.value} ጠቅላላ · ${activeDay.approved} የጸደቀ · ${activeDay.rejected} ውድቅ`
+                  : `${activeDay.day}: ${activeDay.value} total · ${activeDay.approved} published · ${activeDay.rejected} rejected`}
+              </p>
+            </section>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>{copy.topicTitle}</h2>
+                  <span>{copy.topicSub}</span>
+                </div>
+                <span className="admin-card-value">{summary?.confessions ?? 0}</span>
+              </div>
+              {topicMix.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--tg-hint)' }}>{copy.noConfessionsYet}</div>
+              ) : (
+                <div className="admin-cat-mix">
+                  {topicMix.slice(0, 6).map((entry) => (
+                    <button
+                      type="button"
+                      key={entry.slug}
+                      className="admin-cat-row"
+                      data-cat={entry.slug}
+                      onClick={() => {
+                        setCatFilter(entry.slug);
+                        setSection('queue');
+                      }}
+                    >
+                      <span className="admin-cat-name">{am ? entry.nameAm : entry.nameEn}</span>
+                      <span className="admin-cat-bar">
+                        <i style={{ width: `${Math.round((entry.count / topicMax) * 100)}%` }} />
+                      </span>
+                      <b className="admin-cat-count">{entry.count}</b>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>{copy.attention}</h2>
+                  <span>{notifications.length > 0 ? copy.unreadAlerts(unreadCount) : copy.attentionEmpty}</span>
+                </div>
+              </div>
+              {notifications.length > 0 && (
+                <div className="admin-list">
+                  {notifications.slice(0, 5).map((n) => (
+                    <button type="button" key={n.id} className="admin-list-row" onClick={() => openNotification(n)}>
+                      <span className="attn-icon" data-kind={n.kind}>
+                        <KindIcon kind={n.kind} />
+                      </span>
+                      <span className="admin-list-text">{n.body}</span>
+                      <span className="admin-list-meta">{relTime(n.at, am)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="admin-cta" style={{ flex: 1 }} onClick={() => setSection('queue')}>
+                  {copy.openQueue} ({queue.length})
+                </button>
+                <button type="button" className="admin-cta admin-cta-ghost" style={{ flex: 1 }} onClick={() => setSection('reports')}>
+                  {copy.openReports} ({openReports.length})
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {section === 'queue' && (
+          <>
+            <div className="admin-stats admin-stats-3">
+              <div className="admin-stat">
+                <b>{queue.length}</b>
+                <span>{copy.pending}</span>
+              </div>
+              <div className="admin-stat">
+                <b>{summary?.published ?? 0}</b>
+                <span>{copy.published}</span>
+              </div>
+              <div className="admin-stat" data-warn={reportedQueue.length > 0}>
+                <b>{reportedQueue.length}</b>
+                <span>{copy.reported}</span>
+              </div>
+            </div>
+
+            <p className="admin-sla" data-stale={oldestStale}>
+              {copy.slaLine(oldestWaitLabel)}
+            </p>
+
+            <div className="admin-seg" role="tablist">
+              {(['queue', 'reported'] as QueueFilter[]).map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  role="tab"
+                  aria-selected={queueFilter === key}
+                  className="admin-seg-btn"
+                  onClick={() => {
+                    setQueueFilter(key);
+                    setSelectedIds([]);
+                  }}
+                >
+                  <span>{key === 'queue' ? copy.sections.queue : copy.reported}</span>
+                  <span className="admin-seg-count">{key === 'queue' ? queue.length : reportedQueue.length}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mod-toolbar">
+              <div className="mod-search">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <input
+                  id="queue-search"
+                  name="queueSearch"
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={copy.search}
+                />
+              </div>
+              <div className="mod-filters">
+                <select aria-label={copy.allTopics} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+                  <option value="all">{copy.allTopics}</option>
+                  {categories.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {am ? c.nameAm : c.nameEn}
+                    </option>
+                  ))}
+                </select>
+                <div className="mod-sort">
+                  <button type="button" aria-pressed={sortBy === 'oldest'} onClick={() => setSortBy('oldest')}>
+                    {copy.oldest}
+                  </button>
+                  <button type="button" aria-pressed={sortBy === 'reported'} onClick={() => setSortBy('reported')}>
+                    {copy.reported}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="mod-selectall"
+                  disabled={visibleQueue.length === 0}
+                  onClick={() => {
+                    if (visibleQueue.length > 0 && visibleQueue.every((item) => selectedIds.includes(item.id))) setSelectedIds([]);
+                    else setSelectedIds(visibleQueue.map((i) => i.id));
+                  }}
+                >
+                  {copy.selectAll}
+                </button>
+              </div>
+            </div>
+
+            {selectedItems.length > 0 && (
+              <div className="mod-bulk">
+                <span>{copy.selectedCount(selectedItems.length)}</span>
+                <button
+                  type="button"
+                  className="mod-btn mod-btn-reject"
+                  style={{ minHeight: 34 }}
+                  onClick={() => setRejectTarget(selectedItems)}
+                >
+                  {copy.reject} ({selectedItems.length})
+                </button>
+                <button
+                  type="button"
+                  className="mod-btn mod-btn-approve"
+                  style={{ minHeight: 34 }}
+                  onClick={() => void decideMany(selectedItems, 'publish')}
+                >
+                  {copy.approve} ({selectedItems.length})
+                </button>
+              </div>
+            )}
+
+            {visibleQueue.length === 0 ? (
+              <div className="admin-empty">
+                <strong>{copy.queueEmptyTitle}</strong>
+                {copy.queueEmptyBody}
+              </div>
+            ) : (
+              visibleQueue.map((item) => {
+                const persona = personaFor(item.id);
+                const checked = selectedIds.includes(item.id);
+                const isLong = item.content.length > 220;
+                const expanded = Boolean(expandedText[item.id]);
+                const stale = Date.now() - new Date(item.createdAt).getTime() >= 60 * 60 * 1000;
+                return (
+                  <article
+                    key={item.id}
+                    className="mod-card"
+                    data-flagged={(item.openReports ?? 0) > 0}
+                    data-selected={checked}
+                    data-focused={focusId === item.id}
+                    onClick={() => setFocusId(item.id)}
+                  >
+                    <div className="mod-card-top">
+                      <input
+                        type="checkbox"
+                        className="mod-check"
+                        aria-label={copy.selectItem(persona.name)}
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id],
+                          )
+                        }
+                      />
+                      <span className="mod-avatar" style={{ background: persona.color }} aria-hidden="true">
+                        {persona.initials}
+                      </span>
+                      <div className="mod-author-meta">
+                        <span className="mod-author-name">{persona.name}</span>
+                        <span className="mod-author-sub">
+                          <span data-stale={stale}>{relTime(item.createdAt, am)}</span> · {item.language.toUpperCase()}
+                        </span>
+                      </div>
+                      <span className="mod-tags">
+                        <span className="mod-status" data-status={item.status}>
+                          {statusLabel(item.status, am)}
+                        </span>
+                        <span className="mod-topic-pill" data-cat={item.category?.slug ?? 'other'}>
+                          {am ? item.category?.nameAm ?? 'ሌላ' : item.category?.nameEn ?? 'Other'}
+                        </span>
+                      </span>
+                    </div>
+
+                    <p className={`mod-text${isLong && !expanded ? ' mod-text-clamped' : ''}`}>{item.content}</p>
+                    {isLong && (
+                      <button
+                        type="button"
+                        className="mod-expand-btn"
+                        onClick={() => setExpandedText((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                      >
+                        {expanded ? copy.showLess : copy.readMore}
+                      </button>
+                    )}
+
+                    {item.media && <MediaInspector id={item.id} type={item.media.type} token={token} lang={lang} />}
+
+                    {(item.openReports ?? 0) > 0 && (
+                      <div className="mod-flags">
+                        <span className="mod-flag mod-flag-warn">{copy.reportFlag(item.openReports ?? 0)}</span>
+                      </div>
+                    )}
+
+                    <div className="mod-actions">
+                      <button
+                        type="button"
+                        className="mod-btn mod-btn-review"
+                        onClick={() => setReviewTarget(item)}
+                      >
+                        {copy.reviewButton}
+                      </button>
+                      <button
+                        type="button"
+                        className="mod-btn mod-btn-reject"
+                        disabled={busyId === item.id}
+                        onClick={() => setRejectTarget([item])}
+                      >
+                        {copy.reject}
+                      </button>
+                      <button
+                        type="button"
+                        className="mod-btn mod-btn-approve"
+                        disabled={busyId === item.id}
+                        onClick={() => void decideMany([item], 'publish')}
+                      >
+                        ✓ {copy.approve}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {section === 'reports' && (
+          <>
+            <div className="admin-seg" role="tablist">
+              {(['open', 'resolved'] as ReportsFilter[]).map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  role="tab"
+                  aria-selected={reportsFilter === key}
+                  className="admin-seg-btn"
+                  onClick={() => setReportsFilter(key)}
+                >
+                  <span>{statusLabel(key === 'open' ? 'open' : 'resolved', am)}</span>
+                  <span className="admin-seg-count">{key === 'open' ? openReports.length : resolvedReports.length}</span>
+                </button>
+              ))}
+            </div>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>{copy.reportsTitle}</h2>
+                  <span>{copy.reportsSub}</span>
+                </div>
+                <span className="admin-card-value">{shownReports.length}</span>
+              </div>
+
+              {shownReports.length === 0 ? (
+                <div className="admin-empty">
+                  <strong>{reportsFilter === 'open' ? copy.noOpenReports : copy.noResolvedReports}</strong>
+                  {copy.reportsEmptyBody}
+                </div>
+              ) : (
+                shownReports.map((report) => (
+                  <div className="report-row" key={report.id}>
+                    <div className="report-top">
+                      {report.confession?.confessionNumber ? (
+                        <span className="num-badge">{padNum(report.confession.confessionNumber)}</span>
+                      ) : null}
+                      <span className="report-reason" data-reason={report.reason}>{reasonLabel(report.reason, am)}</span>
+                      <span className="report-time">{relTime(report.createdAt, am)}</span>
+                    </div>
+                    {report.confession?.content && <p className="report-text">{report.confession.content}</p>}
+                    {report.details && (
+                      <div className="report-meta">
+                        {copy.detailsLabel}
+                        {am ? '፦ ' : ': '}
+                        {report.details}
+                      </div>
+                    )}
+                    <div className="report-meta">
+                      {am ? report.confession?.category?.nameAm ?? 'ሌላ' : report.confession?.category?.nameEn ?? 'Other'} ·{' '}
+                      {statusLabel(report.status, am)}
+                    </div>
+                    {reportsFilter === 'open' && (
+                      <div className="mod-actions">
+                        <button
+                          type="button"
+                          className="mod-btn mod-btn-reject"
+                          disabled={busyId === report.id}
+                          onClick={() => void resolveReport(report.id, 'dismiss')}
+                        >
+                          {copy.dismiss}
+                        </button>
+                        <button
+                          type="button"
+                          className="mod-btn mod-btn-danger"
+                          disabled={busyId === report.id}
+                          onClick={() => void resolveReport(report.id, 'remove')}
+                        >
+                          {copy.remove}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </section>
+          </>
+        )}
+
+        {section === 'history' && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.historyTitle}</h2>
+                <span>{copy.historySub}</span>
+              </div>
+              <span className="admin-card-value">{history.length}</span>
+            </div>
+            {history.length === 0 ? (
+              <div className="admin-empty">
+                <strong>{copy.historyEmptyTitle}</strong>
+                {copy.historyEmptyBody}
+              </div>
+            ) : (
+              history.map((item) => (
+                <article className="mod-decided" key={item.id}>
+                  <div className="mod-decided-head">
+                    <span className={`mod-outcome ${item.status === 'published' ? 'mod-outcome-approved' : 'mod-outcome-rejected'}`}>
+                      {statusLabel(item.status, am)}
+                    </span>
+                    {item.confessionNumber ? <span className="num-badge">{padNum(item.confessionNumber)}</span> : null}
+                    <span style={{ fontSize: 12, color: 'var(--tg-hint)' }}>
+                      {am ? item.category?.nameAm ?? 'ሌላ' : item.category?.nameEn ?? 'Other'}
+                    </span>
+                    <span className="report-time">{relTime(item.updatedAt, am)}</span>
+                  </div>
+                  <p className="report-text">{item.content}</p>
+                  {(item.rejectionReason || item.moderatorNote) && (
+                    <div className="report-meta">
+                      {copy.noteShort}
+                      {am ? '፦ ' : ': '}
+                      {item.rejectionReason || item.moderatorNote}
+                    </div>
+                  )}
+                </article>
+              ))
+            )}
+          </section>
+        )}
+      </main>
+
+      {reviewTarget && (
+        <div
+          className="review-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setReviewTarget(null);
+          }}
+        >
+          <section className="review-card">
+            <header className="review-head">
+              <div>
+                <span className="review-eyebrow">{copy.reviewTitle}</span>
+                <h2 id="review-title">{personaFor(reviewTarget.id).name} · {copy.anonymousUser}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setReviewTarget(null)}
+                aria-label={copy.closeReview}
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="review-meta">
+              <span>{am ? reviewTarget.category?.nameAm ?? 'ሌላ' : reviewTarget.category?.nameEn ?? 'Other'}</span>
+              <span>{reviewTarget.language.toUpperCase()}</span>
+              <span>{statusLabel(reviewTarget.status, am)}</span>
+              <span>{copy.submittedAt}: {fullDateTime(reviewTarget.createdAt, am)}</span>
+              {(reviewTarget.openReports ?? 0) > 0 && (
+                <span className="review-report-count">{copy.reportCount}: {reviewTarget.openReports}</span>
+              )}
+            </div>
+
+            <div className="review-content-wrap">
+              <strong>{copy.originalText}</strong>
+              <p className="review-content">{reviewTarget.content}</p>
+            </div>
+
+            {reviewTarget.media && (
+              <MediaInspector id={reviewTarget.id} type={reviewTarget.media.type} token={token} lang={lang} />
+            )}
+
+            <div className="review-actions">
+              <button
+                type="button"
+                className="mod-btn mod-btn-reject"
+                disabled={busyId === reviewTarget.id}
+                onClick={() => {
+                  setRejectNote('');
+                  setRejectTarget([reviewTarget]);
+                  setReviewTarget(null);
+                }}
+              >
+                {copy.reject}
+              </button>
+              <button
+                type="button"
+                className="mod-btn mod-btn-approve"
+                disabled={busyId === reviewTarget.id}
+                onClick={() => {
+                  const item = reviewTarget;
+                  setReviewTarget(null);
+                  void decideMany([item], 'publish');
+                }}
+              >
+                ✓ {copy.approve}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="reject-sheet" role="dialog" aria-modal="true" aria-label={copy.reasonTitle}>
+          <div className="reject-card">
+            <div className="reject-head">
+              <strong>{copy.reasonTitle}</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setRejectTarget(null);
+                  setRejectNote('');
+                }}
+                aria-label={copy.cancel}
+              >
+                ×
+              </button>
+            </div>
+            <p className="reject-ref">
+              {rejectTarget.length === 1
+                ? copy.rejectRefOne(personaFor(rejectTarget[0]!.id).name)
+                : copy.rejectRefMany(rejectTarget.length)}
+            </p>
+            <label className="reject-note-field">
+              <span>{copy.noteLabel}</span>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={rejectNote}
+                placeholder={copy.notePlaceholder}
+                onChange={(e) => setRejectNote(e.target.value)}
+              />
+            </label>
+            <div className="reject-options">
+              {REJECT_REASONS.map((r) => (
+                <button
+                  type="button"
+                  key={r.id}
+                  className="reject-option"
+                  onClick={() => void decideMany(rejectTarget, 'reject', r.id, rejectNote.trim() || undefined)}
+                >
+                  <span>{am ? r.am : r.en}</span>
+                  <span>›</span>
+                </button>
+              ))}
+            </div>
+            {rejectTarget.length === 1 && (
+              <button
+                type="button"
+                className="mod-btn mod-btn-approve"
+                onClick={() => void decideMany(rejectTarget, 'revise', undefined, rejectNote.trim() || undefined)}
+              >
+                {copy.revise}
+              </button>
+            )}
+            <button
+              type="button"
+              className="reject-cancel"
+              onClick={() => {
+                setRejectTarget(null);
+                setRejectNote('');
+              }}
+            >
+              {copy.cancel}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

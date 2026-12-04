@@ -1,0 +1,65 @@
+import { z } from 'zod';
+import { CATEGORY_SLUGS, LANGUAGES } from '@dbu/types';
+
+export const confessionContentSchema = z
+  .string()
+  .trim()
+  .min(10, { message: 'A confession must be at least 10 characters.' })
+  .max(10000, { message: 'A confession must be 10,000 characters or fewer.' });
+
+export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
+
+export function slugify(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+
+export const submitConfessionSchema = z.object({
+  content: confessionContentSchema,
+  categorySlug: categorySlugSchema.nullable().optional(),
+  language: z.enum(LANGUAGES),
+  media: z.object({
+    mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']),
+    data: z.string().min(1).max(28 * 1024 * 1024),
+  }).optional(),
+});
+
+export const reviewDecisionSchema = z.object({
+  decision: z.enum(['approve', 'reject', 'request_revision']),
+  moderatorNote: z.string().trim().max(1000).optional(),
+});
+
+export const loginSchema = z.object({
+  username: z.string().trim().min(3).max(64),
+  password: z.string().min(8).max(128),
+});
+
+export const reportSchema = z.object({
+  confessionId: z.string().uuid(),
+  reason: z.enum([
+    'harassment',
+    'hate_speech',
+    'privacy_violation',
+    'impersonation',
+    'self_harm',
+    'other',
+  ]),
+  details: z.string().trim().max(1000).optional(),
+});
+
+export const REACTION_KINDS = ['like', 'dislike', 'haha', 'sad', 'cry'] as const;
+
+export const reactionSchema = z.object({
+  kind: z.enum(REACTION_KINDS),
+});
+
+export const commentSchema = z.object({
+  content: z.string().trim().min(1, { message: 'Write something first.' }),
+});
+
+export type ReactionKind = (typeof REACTION_KINDS)[number];
+export type CommentInput = z.infer<typeof commentSchema>;
+
+export type SubmitConfessionInput = z.infer<typeof submitConfessionSchema>;
+export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
+export type ReportInput = z.infer<typeof reportSchema>;

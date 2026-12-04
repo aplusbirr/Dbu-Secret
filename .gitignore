@@ -1,0 +1,24 @@
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.local
+.env.production
+.DS_Store
+coverage/
+.vite/
+
+apps/miniapp/preview-static/
+apps/miniapp/preview-check/
+var/confession-media/
+apps/api/var/confession-media/
+
+# Local download bundle
+dbu-confessions.zip
+
+# Browser check artifacts
+.mlai/browser/
+
+.vercel
+.neon

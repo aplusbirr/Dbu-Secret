@@ -1,0 +1,12 @@
+{
+  "buildCommand": "npx prisma generate && npm run build:api && npm run build",
+  "outputDirectory": "dist",
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/health", "destination": "/api" },
+    { "source": "/admin", "destination": "/admin/index.html" },
+    { "source": "/admin/((?!assets/).*)", "destination": "/admin/index.html" },
+    { "source": "/((?!api(?:/|$)|health$|admin(?:/|$)).*)", "destination": "/index.html" }
+  ]
+}

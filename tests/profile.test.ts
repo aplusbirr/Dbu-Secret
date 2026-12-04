@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ALIAS_MAX,
+  addOwnConfession,
+  aliasOwned,
+  aliasTaken,
+  clearLocalProfile,
+  readAlias,
+  readComments,
+  readOwnConfessions,
+  readReaction,
+  validateAlias,
+  writeAlias,
+  writeReaction,
+  appendComment,
+} from '../apps/miniapp/src/storage';
+import {
+  AVATAR_THEMES,
+  DEFAULT_LOOK,
+  avatarHandle,
+  readAvatarLook,
+  themeById,
+  writeAvatarLook,
+} from '../apps/miniapp/src/avatar';
+import {
+  categoryBySlug,
+  categoryOf,
+  emptyReactions,
+  isMature,
+  reactionMeta,
+} from '../apps/miniapp/src/data';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('alias validation', () => {
+  it('trims and collapses spaces', () => {
+    expect(validateAlias('  Quiet   Fox ')).toEqual({ value: 'Quiet Fox', error: null });
+  });
+
+  it('rejects empty input and names over the limit', () => {
+    expect(validateAlias('   ')).toEqual({ value: null, error: 'empty' });
+    expect(validateAlias('a'.repeat(ALIAS_MAX))).toEqual({ value: 'a'.repeat(ALIAS_MAX), error: null });
+    expect(validateAlias('a'.repeat(ALIAS_MAX + 1))).toEqual({ value: null, error: 'long' });
+  });
+
+  it('reserves a claimed name case-insensitively', () => {
+    writeAlias('Quiet Fox');
+    expect(readAlias()).toBe('Quiet Fox');
+    expect(aliasTaken('QUIET FOX')).toBe(true);
+    expect(aliasTaken('quiet  fox')).toBe(true);
+    expect(aliasTaken('Other Fox')).toBe(false);
+    expect(aliasOwned('quiet fox')).toBe(true);
+  });
+
+  it('clears the reading profile but keeps claimed names reserved', () => {
+    writeAlias('Quiet Fox');
+    writeReaction('c1', 'like');
+    appendComment('c1', { id: 'x', content: 'hi', createdAt: 'now' });
+    clearLocalProfile();
+    expect(readAlias()).toBeNull();
+    expect(readReaction('c1')).toBeNull();
+    expect(readComments('c1')).toEqual([]);
+    expect(aliasTaken('Quiet Fox')).toBe(true);
+  });
+});
+
+describe('avatar look', () => {
+  it('defaults when nothing is stored', () => {
+    expect(readAvatarLook()).toEqual(DEFAULT_LOOK);
+  });
+
+  it('keeps a valid look and repairs each invalid field', () => {
+    const valid = { emoji: '🦉', theme: 'dusk', pattern: 'waves', frame: 'circle' } as const;
+    writeAvatarLook(valid);
+    expect(readAvatarLook()).toEqual(valid);
+
+    writeAvatarLook({ ...valid, emoji: '🍕' as never });
+    expect(readAvatarLook()).toEqual({ ...valid, emoji: DEFAULT_LOOK.emoji });
+
+    writeAvatarLook({ ...valid, theme: 'neon' as never });
+    expect(readAvatarLook()).toEqual({ ...valid, theme: DEFAULT_LOOK.theme });
+
+    writeAvatarLook({ ...valid, pattern: 'plaid' as never });
+    expect(readAvatarLook()).toEqual({ ...valid, pattern: DEFAULT_LOOK.pattern });
+
+    writeAvatarLook({ ...valid, frame: 'hexagon' as never });
+    expect(readAvatarLook()).toEqual({ ...valid, frame: DEFAULT_LOOK.frame });
+  });
+
+  it('fills in pattern and frame for looks saved before those options existed', () => {
+    writeAvatarLook({ emoji: '🦉', theme: 'dusk' } as never);
+    expect(readAvatarLook()).toEqual({
+      emoji: '🦉',
+      theme: 'dusk',
+      pattern: DEFAULT_LOOK.pattern,
+      frame: DEFAULT_LOOK.frame,
+    });
+  });
+
+  it('falls back to the first theme for an unknown id', () => {
+    expect(themeById('neon' as never)).toBe(AVATAR_THEMES[0]);
+  });
+
+  it('renders a handle from the alias', () => {
+    expect(avatarHandle('Quiet Fox')).toBe('@quiet.fox');
+  });
+});
+
+describe('anonymous names', () => {
+  it('produces the documented shape deterministically', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const { generateAnonName } = await import('../apps/miniapp/src/storage');
+    expect(generateAnonName()).toBe('Quiet Cedar 100');
+  });
+
+  it('never hands out a name another device has claimed', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    writeAlias('Quiet Cedar 100');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));
+    const { generateAnonName } = await import('../apps/miniapp/src/storage');
+    expect(generateAnonName()).toBe('Quiet Cedar 0000');
+  });
+});
+
+describe('own confessions', () => {
+  const entry = {
+    id: 'c1',
+    number: 12,
+    content: 'A thing I said.',
+    category: 'Crush',
+    categoryAm: 'የልብ ስሜት',
+    categorySlug: 'crush',
+    createdAt: '2026-03-01T10:00:00.000Z',
+    status: 'pending' as const,
+  };
+
+  it('prepends, dedupes by id and drops malformed storage', () => {
+    addOwnConfession(entry);
+    addOwnConfession({ ...entry, content: 'Edited' });
+    expect(readOwnConfessions()).toEqual([{ ...entry, content: 'Edited' }]);
+
+    localStorage.setItem('dbu-mini:my-confessions', JSON.stringify([{ id: 'x' }, entry]));
+    expect(readOwnConfessions()).toEqual([entry]);
+  });
+});
+
+describe('feed helpers', () => {
+  it('marks only the mature category as mature', () => {
+    expect(isMature({ category: 'Love & Sex · 18+', categoryAm: '', mature: false })).toBe(true);
+    expect(isMature({ category: 'Crush', categoryAm: '', mature: true })).toBe(true);
+    expect(isMature({ category: 'Crush', categoryAm: '', mature: false })).toBe(false);
+  });
+
+  it('falls back to Other for an unknown category', () => {
+    expect(categoryBySlug('crush')?.en).toBe('Crush');
+    expect(categoryOf({ category: 'Unknown', categoryAm: 'Unknown' })?.slug).toBe('other');
+  });
+
+  it('zeroes all five reaction kinds', () => {
+    expect(emptyReactions()).toEqual({ like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 });
+    expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'dislike', 'haha', 'sad', 'cry']);
+  });
+});
