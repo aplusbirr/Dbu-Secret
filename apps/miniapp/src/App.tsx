@@ -144,7 +144,9 @@ export default function App() {
             <span className="brand-mark" aria-hidden="true">
               <img src="/dbu-secret-logo.png" alt="" width={36} height={36} referrerPolicy="no-referrer" />
             </span>
-            <span className="brand-title">DBU Secret</span>
+            <span className="brand-title" translate="no">
+              DBU <em>Secret</em>
+            </span>
           </a>
 
           <nav className="desktop-nav" aria-label={lang === 'am' ? 'ዋና መዳሰሻ' : 'Primary navigation'}>

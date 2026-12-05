@@ -334,7 +334,7 @@ export function Feed({
             placeholder={
               lang === 'am'
                 ? 'በቃል ወይም በቁጥር ፈልግ…'
-                : 'Search words or #number'
+                : 'Search words or #number…'
             }
             aria-label={lang === 'am' ? 'በዜናው ውስጥ ፈልግ' : 'Search loaded confessions'}
             enterKeyHint="search"
@@ -417,7 +417,8 @@ export function Feed({
               setSort('saved');
             }}
           >
-            {lang === 'am' ? `የተቀመጡ (${savedIds.length})` : `Saved (${savedIds.length})`}
+            {lang === 'am' ? 'የተቀመጡ' : 'Saved'}
+            {savedIds.length > 0 && ` (${savedIds.length})`}
           </button>
         </div>
       </div>

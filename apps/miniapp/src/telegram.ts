@@ -109,11 +109,15 @@ let schemeOverride: 'light' | 'dark' | null = null;
 export function applyScheme(scheme: 'light' | 'dark'): void {
   document.documentElement.dataset.scheme = scheme;
   document.documentElement.classList.toggle('dark', scheme === 'dark');
-  const chrome = scheme === 'dark' ? '#161512' : '#ffffff';
+  // Header matches the top bar, background matches --page-bg (refresh.css),
+  // so Telegram's chrome and overscroll areas blend into the app.
+  const header = scheme === 'dark' ? '#161512' : '#ffffff';
+  const page = scheme === 'dark' ? '#0f0e0c' : '#f3f2ee';
   const surface = scheme === 'dark' ? '#1e1c18' : '#ffffff';
-  webApp?.setHeaderColor?.(chrome);
-  webApp?.setBackgroundColor?.(chrome);
+  webApp?.setHeaderColor?.(header);
+  webApp?.setBackgroundColor?.(page);
   webApp?.setBottomBarColor?.(surface);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', header);
 }
 
 export function setScheme(scheme: 'light' | 'dark'): void {

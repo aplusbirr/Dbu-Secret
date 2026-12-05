@@ -335,7 +335,9 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
         >
           <IconComment width={17} height={17} />
           <span>
-            {comments} {lang === 'am' ? 'አስተያየቶች' : comments === 1 ? 'comment' : 'comments'}
+            {comments === 0
+              ? lang === 'am' ? 'አስተያየት' : 'Comment'
+              : `${comments} ${lang === 'am' ? 'አስተያየቶች' : comments === 1 ? 'comment' : 'comments'}`}
           </span>
         </button>
         <button
@@ -349,9 +351,13 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
           {saved ? <IconBookmarkFilled width={16} height={16} /> : <IconBookmark width={16} height={16} />}
           <span>{saved ? (lang === 'am' ? 'ተቀምጧል' : 'Saved') : (lang === 'am' ? 'አስቀምጥ' : 'Save')}</span>
         </button>
+        <button type="button" className="act act-share" onClick={share} aria-label={lang === 'am' ? 'አጋራ' : 'Share'}>
+          <IconShare width={17} height={17} />
+          <span>{lang === 'am' ? 'አጋራ' : 'Share'}</span>
+        </button>
         <button
           type="button"
-          className="act"
+          className="act act-report"
           data-reported={reported}
           aria-pressed={reported}
           onClick={() => {
@@ -363,13 +369,10 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
             setOpenReport(true);
           }}
           aria-label={reported ? (lang === 'am' ? 'ተሳውቋል' : 'Reported') : (lang === 'am' ? 'አሳውቅ' : 'Report confession')}
+          title={reported ? (lang === 'am' ? 'ተሳውቋል' : 'Reported') : (lang === 'am' ? 'አሳውቅ' : 'Report')}
         >
           <IconFlag width={16} height={16} />
           <span>{reported ? (lang === 'am' ? 'ተሳውቋል' : 'Reported') : (lang === 'am' ? 'አሳውቅ' : 'Report')}</span>
-        </button>
-        <button type="button" className="act act-share" onClick={share} aria-label={lang === 'am' ? 'አጋራ' : 'Share'}>
-          <IconShare width={17} height={17} />
-          <span>{lang === 'am' ? 'አጋራ' : 'Share'}</span>
         </button>
       </div>
 

@@ -472,12 +472,16 @@ html.dark .app .card-tags .card-cat {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
+/* The confession is the content: it carries the most weight on the card,
+   ahead of the author line. */
 .app .card-body {
   margin-top: 12px;
-  font-size: 15.5px;
-  line-height: 1.62;
-  letter-spacing: -0.003em;
-  color: var(--tg-text);
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: -0.004em;
+  color: var(--tg-heading);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .app .more-btn {
@@ -493,35 +497,56 @@ html.dark .app .card-tags .card-cat {
   background: var(--surface-sunk);
 }
 
-/* Reactions: light outline pills; empty ones show only the face. */
+/* Reactions: every reaction is content-sized, so a count never stretches
+   one button across the card. Empty ones are a round coin; a count turns
+   the coin into a pill just wide enough for its number. No divider above:
+   the single hairline sits over the action row. Wraps instead of clipping
+   on very narrow phones with large counts. */
 .app .react-row {
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-top: 14px;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .app .react {
-  height: 32px;
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 34px;
   gap: 5px;
-  padding: 0 10px 0 6px;
+  padding: 0 11px 0 6px;
   border: 1px solid var(--hairline);
-  background: transparent;
+  background: var(--surface);
   box-shadow: none;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms var(--ease-out);
 }
 
 .app .react .rbadge {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
+}
+
+.app .react .rbadge svg {
+  width: 100%;
+  height: 100%;
 }
 
 .app .react-count {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--tg-hint);
 }
 
 .app .react[data-zero='true'] {
-  padding-right: 6px;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
 }
 
 .app .react[data-zero='true'] .react-count {
@@ -530,6 +555,10 @@ html.dark .app .card-tags .card-cat {
 
 .app .react:hover {
   background: var(--chip);
+}
+
+.app .react:active {
+  transform: scale(0.92);
 }
 
 .app .react[data-active='true'] {
@@ -592,6 +621,49 @@ html.dark .app .card-tags .card-cat {
   color: var(--tg-button);
 }
 
+.app .card-actions .act {
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.app .card-actions .act:active {
+  transform: scale(0.95);
+}
+
+/* Comment, Save and Share sit together on the left with even spacing. */
+.app .card-actions {
+  justify-content: flex-start;
+  gap: 2px;
+}
+
+.app .card-actions .act,
+.app .card-actions .act-share {
+  margin-left: 0;
+  padding: 0 10px;
+}
+
+.app .card-actions .act:first-child {
+  padding-left: 6px;
+}
+
+/* Report is a rare action: icon-only, quieter and alone on the far right.
+   The button keeps its aria-label and title, so it stays discoverable. */
+.app .card-actions .act-report {
+  margin-left: auto;
+  padding: 0 12px;
+  color: color-mix(in srgb, var(--tg-hint) 75%, transparent);
+}
+
+.app .card-actions .act-report span {
+  display: none;
+}
+
+.app .card-actions .act-report[data-reported='true'] {
+  color: var(--danger);
+}
+
 /* ---------- floating jump button ---------- */
 
 .app .jump {
@@ -626,4 +698,123 @@ html.dark .app .card-tags .card-cat {
   font-size: 14.5px;
   line-height: 1.55;
   color: var(--tg-text);
+}
+
+/* ---------- brand lockup ---------- */
+
+/* "Secret" picks up the hero's italic green emphasis. */
+.app .brand-title em {
+  font-style: italic;
+  font-weight: 600;
+  color: var(--tg-button);
+}
+
+/* ---------- category chips ---------- */
+
+/* The row scrolls sideways: fade the right edge so it reads as "swipe for
+   more" instead of a chip chopped in half. */
+.app .chips {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+.app .chip {
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.app .chip:active,
+.app .hero-cta:active {
+  transform: scale(0.96);
+}
+
+/* ---------- feed entrance ---------- */
+
+/* Cards settle in with a short rise. Deep-linked cards keep their own
+   highlight animation. Fill mode must stay `backwards`: a filling transform
+   would make each card the containing block for the Share and Report
+   sheets, which render inside the card with position: fixed. */
+@media (prefers-reduced-motion: no-preference) {
+  .app .feed > .card:not([data-highlighted]) {
+    animation: card-rise 380ms var(--ease-out) backwards;
+  }
+
+  .app .feed > .card:not([data-highlighted]):nth-child(2) {
+    animation-delay: 50ms;
+  }
+
+  .app .feed > .card:not([data-highlighted]):nth-child(3) {
+    animation-delay: 100ms;
+  }
+
+  .app .feed > .card:not([data-highlighted]):nth-child(n + 4) {
+    animation-delay: 150ms;
+  }
+}
+
+@keyframes card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* ---------- write sheet ---------- */
+
+/* Sheets render in a portal outside .app, so these are scoped to the
+   overlay. The textarea is focused when the sheet opens: draw one focus
+   ring around the whole field instead of an outline inside its border. */
+.sheet-overlay .composer-sheet .field {
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.sheet-overlay .composer-sheet .field:focus-within {
+  border-color: color-mix(in srgb, var(--tg-button) 55%, transparent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.sheet-overlay .composer-sheet .field textarea:focus,
+.sheet-overlay .composer-sheet .field textarea:focus-visible {
+  outline: none;
+}
+
+/* Scrolling inside a sheet never drags the feed behind it. */
+.sheet-overlay .sheet,
+.sheet-overlay .sheet-body {
+  overscroll-behavior: contain;
+}
+
+/* ---------- touch ---------- */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* No double-tap zoom delay on controls. */
+button,
+a,
+input,
+textarea,
+select,
+label,
+[role='button'],
+[role='tab'] {
+  touch-action: manipulation;
+}
+
+/* ---------- reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
