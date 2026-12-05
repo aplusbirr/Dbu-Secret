@@ -1414,7 +1414,7 @@ export default function App() {
   };
 
   /* Asks the API (and through it Telegram) who is behind an account. The API audit-logs every call. */
-  const lookUpTelegramAccount = async (user: ManagedUser) => {
+  const lookUpTelegramAccount = async (user: Pick<ManagedUser, 'id' | 'kind'>) => {
     if (!token || user.kind !== 'telegram') return;
     setAccountLookups((prev) => ({ ...prev, [user.id]: { status: 'loading' } }));
     let next: AccountLookup;
@@ -1441,6 +1441,13 @@ export default function App() {
       const { username, firstName, lastName } = next.account;
       const name = [firstName, lastName].filter(Boolean).join(' ') || null;
       setManagedUsers((prev) => prev.map((item) => (item.id === user.id ? { ...item, username, name } : item)));
+      // The same person may be waiting in the review queue; show what Telegram just told us there too.
+      const fill = (item: QueueItem): QueueItem =>
+        item.author?.identity?.userId === user.id
+          ? { ...item, author: { ...item.author, identity: { ...item.author.identity, username, name } } }
+          : item;
+      setQueue((prev) => prev.map(fill));
+      setReviewTarget((current) => (current ? fill(current) : current));
     }
   };
 
@@ -1551,13 +1558,15 @@ export default function App() {
   };
 
   /* Who sent a post, with ways to reach them. Admins only: the API sends `identity` to no one else. */
-  const senderTools = (identity: NonNullable<AuthorSummary['identity']>): ReactNode => {
+  const senderTools = (identity: NonNullable<AuthorSummary['identity']>, scope: 'card' | 'review'): ReactNode => {
     const title = identity.name ?? (identity.username ? `@${identity.username}` : copy.unknownName);
     const chatLink = identity.username
       ? `https://t.me/${encodeURIComponent(identity.username)}`
       : `tg://user?id=${encodeURIComponent(identity.telegramId)}`;
-    const composerId = `review-message-${identity.userId}`;
+    const composerId = `${scope}-message-${identity.userId}`;
     const open = Boolean(botMessages[identity.userId]);
+    const lookup = accountLookups[identity.userId];
+    const panelId = `${scope}-tg-account-${identity.userId}`;
     return (
       <div className="post-facts-identity">
         <div className="managed-user-title">
@@ -1592,8 +1601,27 @@ export default function App() {
             <BotIcon />
             <span>{copy.sendViaBot}</span>
           </button>
+          <button
+            type="button"
+            className="pill-btn user-action-btn user-lookup-btn"
+            aria-expanded={Boolean(lookup)}
+            aria-controls={lookup ? panelId : undefined}
+            disabled={lookup?.status === 'loading'}
+            onClick={() => (lookup ? hideTelegramAccount(identity.userId) : void lookUpTelegramAccount({ id: identity.userId, kind: 'telegram' }))}
+          >
+            <ProfileIcon />
+            <span>{lookup ? copy.hideAccount : copy.showAccount}</span>
+          </button>
         </div>
         {botComposer(identity.userId, title, composerId)}
+        {lookup && (
+          <TelegramAccountPanel
+            id={panelId}
+            lookup={lookup}
+            am={am}
+            onRetry={() => void lookUpTelegramAccount({ id: identity.userId, kind: 'telegram' })}
+          />
+        )}
       </div>
     );
   };
@@ -3547,7 +3575,11 @@ export default function App() {
 
                     {item.media && <Attachment id={item.id} media={item.media} token={token} lang={lang} />}
 
-                    <PostFacts item={item} lang={lang} />
+                    <PostFacts
+                      item={item}
+                      lang={lang}
+                      senderTools={canManageUsers && item.author?.identity ? senderTools(item.author.identity, 'card') : undefined}
+                    />
 
                     {(item.openReports ?? 0) > 0 && (
                       <div className="mod-flags">
@@ -3851,7 +3883,7 @@ export default function App() {
               lang={lang}
               onSenderBan={canManageUsers && reviewTarget.author ? () => void changeSenderBan(reviewTarget) : undefined}
               senderBanBusy={senderBanBusy}
-              senderTools={canManageUsers && reviewTarget.author?.identity ? senderTools(reviewTarget.author.identity) : undefined}
+              senderTools={canManageUsers && reviewTarget.author?.identity ? senderTools(reviewTarget.author.identity, 'review') : undefined}
             />
 
             <div className="review-actions">
