@@ -131,6 +131,11 @@ describe('bot buttons', () => {
       ['📣 Channel', '🌐 አማርኛ'],
     ]);
     expect(keyboard(welcome)[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/' });
+    expect(keyboard(welcome)[1]?.[0]?.web_app).toEqual({ url: 'https://app.example/?compose=write' });
+    expect(keyboard(welcome)[2]?.[0]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&view=privacy' });
+    expect(keyboard(welcome)[2]?.[1]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&view=rules' });
+    expect(keyboard(welcome)[3]?.[0]?.web_app).toEqual({ url: 'https://app.example/?tab=feed' });
+    expect(keyboard(welcome)[3]?.[1]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&lang=am' });
   });
 
   it('calls the Amharic write button "write a confession", not "write a notification"', async () => {

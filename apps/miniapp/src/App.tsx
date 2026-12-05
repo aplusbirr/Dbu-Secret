@@ -45,7 +45,11 @@ export default function App() {
     return param === 'write' || param === '1';
   });
   const [composeCategory, setComposeCategory] = useState<string | null>(null);
-  const [lang, setLang] = useState<'en' | 'am'>(() => readJson<'en' | 'am'>('lang', 'en'));
+  const [lang, setLang] = useState<'en' | 'am'>(() => {
+    const param = webApp?.initDataUnsafe?.start_param ?? new URLSearchParams(window.location.search).get('lang');
+    if (param === 'en' || param === 'am') return param;
+    return readJson<'en' | 'am'>('lang', 'en');
+  });
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = readJson<'light' | 'dark' | null>('theme', null);
     if (saved === 'light' || saved === 'dark') return saved;
@@ -128,6 +132,12 @@ export default function App() {
     .map((id) => id.trim())
     .filter(Boolean);
   const isAdmin = !inTelegram || adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
+  const initialPrivacyView = new URLSearchParams(window.location.search).get('view');
+  const initialPrivacyTab = initialPrivacyView === 'privacy'
+    ? 'identity'
+    : initialPrivacyView === 'rules'
+      ? 'rules'
+      : null;
 
   return (
     <div className="app">
@@ -273,6 +283,7 @@ export default function App() {
               onCompose={() => openCompose()}
               isAdmin={isAdmin}
               onOpenAdmin={() => setAdminOpen(true)}
+              initialPrivacyTab={initialPrivacyTab}
             />
           )}
         </main>

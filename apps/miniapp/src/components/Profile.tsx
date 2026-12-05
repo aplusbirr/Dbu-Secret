@@ -45,9 +45,10 @@ interface Props {
   onCompose: () => void;
   isAdmin: boolean;
   onOpenAdmin: () => void;
+  initialPrivacyTab?: 'identity' | 'rules' | null;
 }
 
-export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin }: Props) {
+export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin, initialPrivacyTab = null }: Props) {
   const fallbackName = lang === 'am' ? 'አስተዋጽኦ አድራጊ' : 'Anonymous student';
   const [alias, setAlias] = useState<string | null>(() => ensureAlias());
   const [look, setLook] = useState<AvatarLook>(() =>
@@ -61,7 +62,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
   const [savingName, setSavingName] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const [privacyTab, setPrivacyTab] = useState<'identity' | 'rules' | null>(null);
+  const [privacyTab, setPrivacyTab] = useState<'identity' | 'rules' | null>(initialPrivacyTab);
   const [referralOpen, setReferralOpen] = useState(false);
   const [mineOpen, setMineOpen] = useState(false);
 

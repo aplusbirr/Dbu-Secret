@@ -12,7 +12,6 @@ import {
 
 const MIN_LEN = 10;
 const DEFAULT_MINIAPP_URL = 'https://dbu-secret-bot.vercel.app/';
-const DEFAULT_CHANNEL_URL = 'https://t.me/dbuconfessions';
 /** A submitted review stays locked this long, so a late extra tap can't send it twice. */
 const SUBMITTED_LOCK_MS = 10 * 60 * 1000;
 /** Category names longer than this get a full-width button so phones don't cut them off. */
@@ -258,6 +257,12 @@ function miniAppUrl(): string {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
 
+function miniAppActionUrl(params: Record<string, string>): string {
+  const url = new URL(miniAppUrl());
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.toString();
+}
+
 /** Opens the mini app with one confession in focus (the app reads ?post=<number>). */
 function miniAppPostUrl(number: number | null): string {
   const base = miniAppUrl();
@@ -288,16 +293,16 @@ async function mainMenu(lang: Lang) {
   const enabled = (id: BotMenuButtonId) => buttons.get(id)?.enabled === true;
   const rowsToShow = [
     enabled('open') ? [Markup.button.webApp(label('open')!, miniAppUrl())] : [],
-    enabled('write') ? [Markup.button.callback(label('write')!, 'write')] : [],
+    enabled('write') ? [Markup.button.webApp(label('write')!, miniAppActionUrl({ compose: 'write' }))] : [],
     [
-      ...(enabled('privacy') ? [Markup.button.callback(label('privacy')!, 'privacy')] : []),
-      ...(enabled('help') ? [Markup.button.callback(label('help')!, 'help')] : []),
+      ...(enabled('privacy') ? [Markup.button.webApp(label('privacy')!, miniAppActionUrl({ tab: 'profile', view: 'privacy' }))] : []),
+      ...(enabled('help') ? [Markup.button.webApp(label('help')!, miniAppActionUrl({ tab: 'profile', view: 'rules' }))] : []),
     ],
     [
-      ...(enabled('channel')
-        ? [Markup.button.url(label('channel')!, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL)]
+      ...(enabled('channel') ? [Markup.button.webApp(label('channel')!, miniAppActionUrl({ tab: 'feed' }))] : []),
+      ...(enabled('language')
+        ? [Markup.button.webApp(label('language')!, miniAppActionUrl({ tab: 'profile', lang: lang === 'am' ? 'en' : 'am' }))]
         : []),
-      ...(enabled('language') ? [Markup.button.callback(label('language')!, 'lang')] : []),
     ],
   ].filter((row) => row.length > 0);
   return Markup.inlineKeyboard(rowsToShow);
