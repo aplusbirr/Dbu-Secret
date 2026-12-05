@@ -1,12 +1,13 @@
 import { FastifyPluginAsync } from 'fastify';
 import { env } from '../env.js';
-import { createBot } from '@dbu/bot';
+import { createBot, databaseStorage } from '@dbu/bot';
 
 let botInstance: ReturnType<typeof createBot> | null = null;
 
 function getBot() {
   if (!botInstance && env.TELEGRAM_BOT_TOKEN) {
-    botInstance = createBot(env.TELEGRAM_BOT_TOKEN);
+    // Each update may reach a different server, so drafts, replies and Submit taps are kept in the database.
+    botInstance = createBot(env.TELEGRAM_BOT_TOKEN, { storage: databaseStorage() });
   }
   return botInstance;
 }

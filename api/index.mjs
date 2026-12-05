@@ -1968,6 +1968,89 @@ function anonymousNameFor(seed) {
   return `${adjective} ${noun} ${digits}`;
 }
 
+// apps/bot/src/storage.ts
+var SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
+function memoryStorage() {
+  const sessions = /* @__PURE__ */ new Map();
+  const claims = /* @__PURE__ */ new Map();
+  return {
+    sessions: {
+      async get(key) {
+        return sessions.get(key);
+      },
+      async set(key, value) {
+        sessions.set(key, value);
+      },
+      async delete(key) {
+        sessions.delete(key);
+      }
+    },
+    async claim(key, ttlMs) {
+      const now = Date.now();
+      for (const [other, until] of claims) {
+        if (until <= now) claims.delete(other);
+      }
+      if (claims.has(key)) return false;
+      claims.set(key, now + ttlMs);
+      return true;
+    },
+    async release(key) {
+      claims.delete(key);
+    }
+  };
+}
+function hasNothingInProgress(value) {
+  return Object.values(value).every((field) => field === void 0);
+}
+function isDuplicateKey(error) {
+  return error?.code === "P2002";
+}
+function databaseStorage() {
+  const sessionKey = (key) => `session:${key}`;
+  const claimKey = (key) => `claim:${key}`;
+  return {
+    sessions: {
+      async get(key) {
+        const row = await prisma.botSession.findUnique({ where: { key: sessionKey(key) } });
+        if (!row || row.expiresAt <= /* @__PURE__ */ new Date()) return void 0;
+        return row.data;
+      },
+      async set(key, value) {
+        if (hasNothingInProgress(value)) {
+          await prisma.botSession.deleteMany({ where: { key: sessionKey(key) } });
+          return;
+        }
+        const data = JSON.parse(JSON.stringify(value));
+        const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+        await prisma.botSession.upsert({
+          where: { key: sessionKey(key) },
+          create: { key: sessionKey(key), data, expiresAt },
+          update: { data, expiresAt }
+        });
+      },
+      async delete(key) {
+        await prisma.botSession.deleteMany({ where: { key: sessionKey(key) } });
+      }
+    },
+    async claim(key, ttlMs) {
+      const now = /* @__PURE__ */ new Date();
+      await prisma.botSession.deleteMany({ where: { expiresAt: { lte: now } } });
+      try {
+        await prisma.botSession.create({
+          data: { key: claimKey(key), data: {}, expiresAt: new Date(now.getTime() + ttlMs) }
+        });
+        return true;
+      } catch (error) {
+        if (isDuplicateKey(error)) return false;
+        throw error;
+      }
+    },
+    async release(key) {
+      await prisma.botSession.deleteMany({ where: { key: claimKey(key) } });
+    }
+  };
+}
+
 // apps/bot/src/index.ts
 var MIN_LEN = 10;
 var DEFAULT_MINIAPP_URL = "https://dbu-secret-bot.vercel.app/";
@@ -2244,7 +2327,8 @@ async function mainMenu(lang2) {
     ],
     [
       ...enabled("channel") ? [Markup.button.webApp(label("channel"), miniAppActionUrl({ tab: "feed" }))] : [],
-      ...enabled("language") ? [Markup.button.webApp(label("language"), miniAppActionUrl({ tab: "profile", lang: lang2 === "am" ? "en" : "am" }))] : []
+      // Switches the bot itself, in place; opening the app in the other language left the bot unchanged.
+      ...enabled("language") ? [Markup.button.callback(label("language"), "lang")] : []
     ]
   ].filter((row) => row.length > 0);
   return Markup.inlineKeyboard(rowsToShow);
@@ -2377,21 +2461,14 @@ async function syncBotMenu(telegram) {
     console.warn(`[bot] Could not update the command list or menu button: ${error.message}`);
   }
 }
-function createBot(token) {
+function createBot(token, options = {}) {
+  const storage = options.storage ?? memoryStorage();
   const bot = new Telegraf(token);
-  bot.use(session({ defaultSession: () => ({}) }));
+  bot.use(session({ store: storage.sessions, defaultSession: () => ({}) }));
   bot.catch((error, ctx) => {
     console.error(`[bot] Failed to handle update ${ctx.update.update_id}: ${error.message}`);
   });
   const submitting = /* @__PURE__ */ new Set();
-  const submitted = /* @__PURE__ */ new Map();
-  function rememberSubmitted(key) {
-    const now = Date.now();
-    for (const [other, at] of submitted) {
-      if (now - at > SUBMITTED_LOCK_MS) submitted.delete(other);
-    }
-    submitted.set(key, now);
-  }
   async function userLanguage(ctx) {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
     return existing?.language === "am" ? "am" : "en";
@@ -2473,7 +2550,8 @@ function createBot(token) {
     const user = await prisma.user.upsert({
       where: { telegramId: ctx.from.id },
       update: {},
-      create: { telegramId: ctx.from.id, language: "en" }
+      // A new student starts in Amharic when their Telegram app is in Amharic.
+      create: { telegramId: ctx.from.id, language: ctx.from.language_code?.startsWith("am") ? "am" : "en" }
     });
     const lang2 = user.language === "am" ? "am" : "en";
     await showWelcome(ctx, lang2);
@@ -2618,16 +2696,29 @@ function createBot(token) {
   });
   bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
     const key = callbackMessageKey(ctx);
-    if (key && (submitting.has(key) || submitted.has(key))) {
-      const lang2 = ctx.session.submit?.language ?? await userLanguage(ctx);
-      await ack(ctx, submitting.has(key) ? tr(lang2).toasts.sending : tr(lang2).toasts.alreadySent);
-      return;
+    if (key) {
+      if (submitting.has(key)) {
+        await ack(ctx, tr(ctx.session.submit?.language ?? await userLanguage(ctx)).toasts.sending);
+        return;
+      }
+      if (!await storage.claim(`confirm:${key}`, SUBMITTED_LOCK_MS)) {
+        await ack(ctx, tr(ctx.session.submit?.language ?? await userLanguage(ctx)).toasts.alreadySent);
+        return;
+      }
+      submitting.add(key);
     }
-    if (key) submitting.add(key);
+    let sent = false;
     try {
-      if (await submitDraft(ctx, ctx.match[1]) && key) rememberSubmitted(key);
+      sent = await submitDraft(ctx, ctx.match[1]);
     } finally {
-      if (key) submitting.delete(key);
+      if (key) {
+        submitting.delete(key);
+        if (!sent) {
+          await storage.release(`confirm:${key}`).catch((error) => {
+            console.warn(`[bot] Could not release a Submit tap: ${error.message}`);
+          });
+        }
+      }
     }
   });
   bot.action("confession:category", async (ctx) => {
@@ -2757,6 +2848,15 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
     }
     console.log("[bot] Database connected");
     const bot = createBot(botToken);
+    if (process.env.BOT_MODE !== "webhook") {
+      const webhook = await bot.telegram.getWebhookInfo().catch(() => null);
+      if (webhook?.url) {
+        console.log(`[bot] Telegram sends this bot's messages to ${webhook.url}, so the bot is already running there.`);
+        console.log("[bot] This copy will not start. To run the bot here instead, delete the webhook first, then restart this.");
+        await prisma.$disconnect();
+        return;
+      }
+    }
     void syncBotMenu(bot.telegram);
     if (process.env.BOT_MODE === "webhook" && process.env.WEBHOOK_URL) {
       bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
@@ -2766,7 +2866,10 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
         process.exitCode = 1;
       });
     } else {
-      bot.launch(() => console.log("bot polling started"));
+      bot.launch(() => console.log("bot polling started")).catch((error) => {
+        console.error(`[bot] Polling stopped: ${error.message}`);
+        process.exitCode = 1;
+      });
     }
     process.once("SIGINT", () => bot.stop("SIGINT"));
     process.once("SIGTERM", () => bot.stop("SIGTERM"));
@@ -2779,7 +2882,7 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
 var botInstance = null;
 function getBot() {
   if (!botInstance && env.TELEGRAM_BOT_TOKEN) {
-    botInstance = createBot(env.TELEGRAM_BOT_TOKEN);
+    botInstance = createBot(env.TELEGRAM_BOT_TOKEN, { storage: databaseStorage() });
   }
   return botInstance;
 }

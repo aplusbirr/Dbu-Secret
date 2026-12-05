@@ -9,6 +9,9 @@ import {
   type BotMenuButton,
   type BotMenuButtonId,
 } from '@dbu/shared';
+import { memoryStorage, type BotStorage } from './storage.js';
+
+export { databaseStorage, memoryStorage, type BotStorage } from './storage.js';
 
 const MIN_LEN = 10;
 const DEFAULT_MINIAPP_URL = 'https://dbu-secret-bot.vercel.app/';
@@ -300,9 +303,8 @@ async function mainMenu(lang: Lang) {
     ],
     [
       ...(enabled('channel') ? [Markup.button.webApp(label('channel')!, miniAppActionUrl({ tab: 'feed' }))] : []),
-      ...(enabled('language')
-        ? [Markup.button.webApp(label('language')!, miniAppActionUrl({ tab: 'profile', lang: lang === 'am' ? 'en' : 'am' }))]
-        : []),
+      // Switches the bot itself, in place; opening the app in the other language left the bot unchanged.
+      ...(enabled('language') ? [Markup.button.callback(label('language')!, 'lang')] : []),
     ],
   ].filter((row) => row.length > 0);
   return Markup.inlineKeyboard(rowsToShow);
@@ -467,10 +469,19 @@ export async function syncBotMenu(telegram: Telegraf<Ctx>['telegram']): Promise<
   }
 }
 
-export function createBot(token: string): Telegraf<Ctx> {
+export interface BotOptions {
+  /**
+   * Where each chat's progress is kept between updates. Defaults to this process's memory, which suits one
+   * long-running bot; the webhook passes the database, because each update may run on a different server.
+   */
+  storage?: BotStorage<SessionData>;
+}
+
+export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx> {
+  const storage = options.storage ?? memoryStorage<SessionData>();
   const bot = new Telegraf<Ctx>(token);
 
-  bot.use(session({ defaultSession: () => ({}) }));
+  bot.use(session({ store: storage.sessions, defaultSession: () => ({}) }));
 
   // Without this, Telegraf rethrows and one failed Telegram call (say, answering a tap that
   // arrived while the bot was restarting) stops the bot until someone restarts it.
@@ -478,17 +489,8 @@ export function createBot(token: string): Telegraf<Ctx> {
     console.error(`[bot] Failed to handle update ${ctx.update.update_id}: ${(error as Error).message}`);
   });
 
-  /** Review messages being submitted right now, and ones already submitted (key: chat:message). */
+  /** Review messages this server is submitting right now (key: chat:message), for the "Sending…" toast. */
   const submitting = new Set<string>();
-  const submitted = new Map<string, number>();
-
-  function rememberSubmitted(key: string) {
-    const now = Date.now();
-    for (const [other, at] of submitted) {
-      if (now - at > SUBMITTED_LOCK_MS) submitted.delete(other);
-    }
-    submitted.set(key, now);
-  }
 
   async function userLanguage(ctx: Ctx): Promise<Lang> {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
@@ -586,7 +588,8 @@ export function createBot(token: string): Telegraf<Ctx> {
     const user = await prisma.user.upsert({
       where: { telegramId: ctx.from.id },
       update: {},
-      create: { telegramId: ctx.from.id, language: 'en' },
+      // A new student starts in Amharic when their Telegram app is in Amharic.
+      create: { telegramId: ctx.from.id, language: ctx.from.language_code?.startsWith('am') ? 'am' : 'en' },
     });
     const lang = user.language === 'am' ? 'am' : 'en';
     await showWelcome(ctx, lang);
@@ -758,17 +761,32 @@ export function createBot(token: string): Telegraf<Ctx> {
 
   bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
     const key = callbackMessageKey(ctx);
-    // A double tap delivers two callbacks; only the first may create a confession.
-    if (key && (submitting.has(key) || submitted.has(key))) {
-      const lang = ctx.session.submit?.language ?? await userLanguage(ctx);
-      await ack(ctx, submitting.has(key) ? tr(lang).toasts.sending : tr(lang).toasts.alreadySent);
-      return;
+    // A double tap delivers two callbacks, possibly to two servers; only the first may create a confession.
+    // The claim is shared through storage and kept once the confession exists, so a late tap can't resend it.
+    if (key) {
+      if (submitting.has(key)) {
+        await ack(ctx, tr(ctx.session.submit?.language ?? await userLanguage(ctx)).toasts.sending);
+        return;
+      }
+      if (!(await storage.claim(`confirm:${key}`, SUBMITTED_LOCK_MS))) {
+        await ack(ctx, tr(ctx.session.submit?.language ?? await userLanguage(ctx)).toasts.alreadySent);
+        return;
+      }
+      submitting.add(key);
     }
-    if (key) submitting.add(key);
+    let sent = false;
     try {
-      if ((await submitDraft(ctx, ctx.match[1])) && key) rememberSubmitted(key);
+      sent = await submitDraft(ctx, ctx.match[1]);
     } finally {
-      if (key) submitting.delete(key);
+      if (key) {
+        submitting.delete(key);
+        // Nothing was created (expired draft, or an error): let the next tap try again.
+        if (!sent) {
+          await storage.release(`confirm:${key}`).catch((error) => {
+            console.warn(`[bot] Could not release a Submit tap: ${(error as Error).message}`);
+          });
+        }
+      }
     }
   });
 
@@ -914,6 +932,16 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
 
     console.log('[bot] Database connected');
     const bot = createBot(botToken);
+    if (process.env.BOT_MODE !== 'webhook') {
+      // Polling would delete the webhook and quietly move the live bot onto this computer.
+      const webhook = await bot.telegram.getWebhookInfo().catch(() => null);
+      if (webhook?.url) {
+        console.log(`[bot] Telegram sends this bot's messages to ${webhook.url}, so the bot is already running there.`);
+        console.log('[bot] This copy will not start. To run the bot here instead, delete the webhook first, then restart this.');
+        await prisma.$disconnect();
+        return;
+      }
+    }
     void syncBotMenu(bot.telegram);
     if (process.env.BOT_MODE === 'webhook' && process.env.WEBHOOK_URL) {
       bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
@@ -924,7 +952,11 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
       });
     } else {
       // Telegraf 4.16's launch() settles only when polling stops; this callback runs once it starts.
-      bot.launch(() => console.log('bot polling started'));
+      bot.launch(() => console.log('bot polling started')).catch((error) => {
+        // Usually a 409: another copy of the bot, or a webhook, took over. Say so instead of crashing.
+        console.error(`[bot] Polling stopped: ${(error as Error).message}`);
+        process.exitCode = 1;
+      });
     }
     process.once('SIGINT', () => bot.stop('SIGINT'));
     process.once('SIGTERM', () => bot.stop('SIGTERM'));

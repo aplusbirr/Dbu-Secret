@@ -141,6 +141,19 @@ model BroadcastDraft {
   @@map("broadcast_drafts")
 }
 
+/// What the Telegram bot remembers between messages, so it works when each update runs on a different server.
+/// `session:<user>:<chat>` rows hold a chat's draft or reply in progress; `claim:<chat>:<message>` rows stop a
+/// double-tapped Submit from sending twice. Every row expires.
+model BotSession {
+  key       String   @id
+  data      Json
+  expiresAt DateTime @map("expires_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([expiresAt])
+  @@map("bot_sessions")
+}
+
 model Report {
   id           String       @id @default(uuid())
   confessionId String       @map("confession_id")

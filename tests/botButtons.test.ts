@@ -11,6 +11,7 @@ const prismaMock = vi.hoisted(() => ({
 vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
 
 import { createBot, syncBotMenu } from '../apps/bot/src/index';
+import { memoryStorage } from '../apps/bot/src/storage';
 
 type Button = { text: string; callback_data?: string; url?: string; web_app?: { url: string } };
 type ApiCall = { method: string; payload: Record<string, any> };
@@ -69,8 +70,10 @@ function callbackUpdate(updateId: number, messageId: number, data: string, reply
   };
 }
 
-function newBot() {
-  const bot = createBot('123456:TEST_token');
+type BotOptions = NonNullable<Parameters<typeof createBot>[1]>;
+
+function newBot(storage?: BotOptions['storage']) {
+  const bot = createBot('123456:TEST_token', storage ? { storage } : undefined);
   bot.botInfo = { id: BOT.id, is_bot: true, first_name: BOT.first_name, username: 'test_bot' } as never;
   return bot;
 }
@@ -135,7 +138,8 @@ describe('bot buttons', () => {
     expect(keyboard(welcome)[2]?.[0]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&view=privacy' });
     expect(keyboard(welcome)[2]?.[1]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&view=rules' });
     expect(keyboard(welcome)[3]?.[0]?.web_app).toEqual({ url: 'https://app.example/?tab=feed' });
-    expect(keyboard(welcome)[3]?.[1]?.web_app).toEqual({ url: 'https://app.example/?tab=profile&lang=am' });
+    // Switches the bot itself in place (handled below), rather than only opening the app in Amharic.
+    expect(keyboard(welcome)[3]?.[1]).toEqual({ text: '🌐 አማርኛ', callback_data: 'lang' });
   });
 
   it('calls the Amharic write button "write a confession", not "write a notification"', async () => {
@@ -282,6 +286,58 @@ describe('bot buttons', () => {
       ['🔒 ግላዊነት', '❓ እገዛ'],
       ['📣 ቻናል', '🌐 English'],
     ]);
+  });
+
+  it('welcomes a new student in Amharic when their Telegram is in Amharic', async () => {
+    const bot = newBot();
+    const start = messageUpdate(1, 1, '/start');
+    start.message.from = { ...USER, language_code: 'am' } as typeof USER;
+    await bot.handleUpdate(start as never);
+
+    expect(prismaMock.user.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: {},
+      create: { telegramId: USER.id, language: 'am' },
+    }));
+  });
+
+  it('posts a reply that was started on another server', async () => {
+    prismaMock.confession.findUnique.mockResolvedValue({
+      id: 'confession-123456',
+      status: 'published',
+      confessionNumber: 7,
+      author: { id: 'author-1', telegramId: 5555n, language: 'en' },
+    });
+    const shared = memoryStorage();
+    await newBot(shared).handleUpdate(callbackUpdate(1, 5, 'reply:confession-123456') as never);
+
+    await newBot(shared).handleUpdate(messageUpdate(2, 6, 'Thanks for sharing this.') as never);
+
+    expect(prismaMock.comment.create).toHaveBeenCalledWith({
+      data: { confessionId: 'confession-123456', authorId: 'user-1', content: 'Thanks for sharing this.' },
+    });
+  });
+
+  it('creates one confession when Submit is tapped twice on two servers', async () => {
+    const shared = memoryStorage();
+    await newBot(shared).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    await newBot(shared).handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.confession.create).toHaveBeenCalledTimes(1);
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent for review');
+  });
+
+  it('lets Submit be tapped again when the first try failed', async () => {
+    prismaMock.confession.create.mockRejectedValueOnce(new Error('connection lost'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bot = newBot();
+
+    await bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+    await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.confession.create).toHaveBeenCalledTimes(2);
+    expect(labels(last('editMessageText'))).toEqual([['✨ Open DBU Secret'], ['✍️ Write another']]);
+    error.mockRestore();
   });
 
   it('opens Privacy in place with a way back to the menu', async () => {
