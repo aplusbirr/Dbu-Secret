@@ -1,0 +1,70 @@
+import { prisma } from '@dbu/database';
+import { mediaForStaff } from './media.js';
+
+/** What staff may know about whoever sent a confession. It never identifies them. */
+export interface AuthorSummary {
+  source: 'telegram' | 'web';
+  joinedAt: string;
+  banned: boolean;
+  /** Every confession from this author, including the one being reviewed. */
+  posts: { total: number; published: number; rejected: number; removed: number; waiting: number };
+}
+
+interface QueueRow {
+  id: string;
+  authorId: string | null;
+  _count: { reports: number };
+}
+
+async function authorSummaries(authorIds: string[]): Promise<Map<string, AuthorSummary>> {
+  const summaries = new Map<string, AuthorSummary>();
+  if (authorIds.length === 0) return summaries;
+  const [users, groups] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: authorIds } },
+      select: { id: true, telegramId: true, isBanned: true, createdAt: true },
+    }),
+    prisma.confession.groupBy({
+      by: ['authorId', 'status'],
+      where: { authorId: { in: authorIds } },
+      _count: { _all: true },
+    }),
+  ]);
+  for (const user of users) {
+    summaries.set(user.id, {
+      source: user.telegramId > 0n ? 'telegram' : 'web',
+      joinedAt: user.createdAt.toISOString(),
+      banned: user.isBanned,
+      posts: { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 },
+    });
+  }
+  for (const group of groups) {
+    const posts = group.authorId ? summaries.get(group.authorId)?.posts : undefined;
+    if (!posts) continue;
+    const count = group._count._all;
+    posts.total += count;
+    if (group.status === 'published' || group.status === 'approved') posts.published += count;
+    else if (group.status === 'rejected') posts.rejected += count;
+    else if (group.status === 'removed') posts.removed += count;
+    else posts.waiting += count;
+  }
+  return summaries;
+}
+
+/**
+ * Everything a moderator needs to judge a waiting confession: the attachment
+ * with a direct link, the open report count, and the author's track record.
+ * The raw author id is left out, so posts cannot be linked to one person.
+ */
+export async function describeQueue<T extends QueueRow>(items: T[]) {
+  const authorIds = [...new Set(items.map((item) => item.authorId).filter((id): id is string => Boolean(id)))];
+  const authors = await authorSummaries(authorIds);
+  return Promise.all(
+    items.map(async ({ authorId, ...item }) => ({
+      ...item,
+      openReports: item._count.reports,
+      media: await mediaForStaff(item.id),
+      author: authorId ? authors.get(authorId) ?? null : null,
+    })),
+  );
+}

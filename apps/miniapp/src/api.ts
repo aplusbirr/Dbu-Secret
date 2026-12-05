@@ -1,6 +1,7 @@
 import { demoComments, demoFeed, emptyReactions, type CommentItem, type Confession, type ReactionKind, type Reactions } from './data';
 import { ensureAnonymousId, readHiddenConfessionIds, readOwnConfessions } from './storage';
 import { webApp } from './telegram';
+import { readAttachment } from './media';
 
 export interface FeedPage {
   items: Confession[];
@@ -92,6 +93,70 @@ export interface Submission {
   categorySlug: string | null;
   language: 'en' | 'am';
   media?: { mime: string; data: string };
+  upload?: { id: string; token: string };
+}
+
+/** An attachment ready to go with a confession: sent ahead to storage, or inline. */
+export type PreparedAttachment =
+  | { upload: { id: string; token: string } }
+  | { media: { mime: string; data: string } };
+
+interface UploadSlot {
+  mode: 'direct';
+  id: string;
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  token: string;
+}
+
+function putFile(slot: UploadSlot, file: File, onProgress?: (fraction: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(slot.method ?? 'PUT', slot.url);
+    for (const [name, value] of Object.entries(slot.headers ?? { 'Content-Type': file.type })) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total);
+    };
+    xhr.onload = () =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new Error(`The attachment could not be uploaded (${xhr.status}). Please try again.`));
+    xhr.onerror = () => reject(new Error('The attachment could not be uploaded. Check your connection and try again.'));
+    xhr.ontimeout = () => reject(new Error('The upload took too long. Check your connection and try again.'));
+    xhr.onabort = () => reject(new Error('The upload was interrupted. Please try again.'));
+    xhr.send(file);
+  });
+}
+
+/**
+ * Sends an attachment ahead of its confession. When the API offers a direct
+ * upload, the file goes straight to storage, since Vercel caps API request
+ * bodies at 4.5 MB. Otherwise it is read into the confession request as before.
+ */
+export async function prepareAttachment(file: File, onProgress?: (fraction: number) => void): Promise<PreparedAttachment> {
+  let res: Response;
+  try {
+    res = await fetch(`${API}/confessions/uploads`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ mime: file.type, size: file.size }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch {
+    throw new Error('Could not reach the server to send the attachment. Check your connection and try again.');
+  }
+  // 404: an older API without direct uploads.
+  const slot = res.status === 404 ? null : ((await res.json().catch(() => null)) as UploadSlot | { mode: 'inline'; error?: { message?: string } } | null);
+  if (res.status !== 404 && !res.ok) {
+    throw new Error((slot as { error?: { message?: string } } | null)?.error?.message ?? `Could not send the attachment (${res.status}). Please try again.`);
+  }
+  if (!slot || slot.mode !== 'direct') return { media: await readAttachment(file) };
+  await putFile(slot, file, onProgress);
+  return { upload: { id: slot.id, token: slot.token } };
 }
 
 export interface CreatedConfession {

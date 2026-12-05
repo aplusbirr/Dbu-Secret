@@ -1100,3 +1100,172 @@ html[data-scheme='dark'] .mod-topic-pill {
     padding: 0 8px;
   }
 }
+
+/* ---------- full post: attachment and details ---------- */
+
+/* The whole text is always shown; long unbroken strings (links) wrap instead of widening the card. */
+.mod-text-full {
+  overflow-wrap: anywhere;
+}
+
+.att {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.att-frame {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-sunk);
+}
+
+.att[data-kind='video'] .att-frame {
+  background: #0d0c0a;
+}
+
+/* Photos keep their own size up to the frame; they are never stretched or cropped. */
+.att-zoom {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  cursor: zoom-in;
+}
+
+.att-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+}
+
+.att-frame video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  background: #000;
+}
+
+/* Large, but leaves room in the dialog for the text, the facts and the decision buttons. */
+.att[data-size='review'] .att-frame img,
+.att[data-size='review'] .att-frame video {
+  max-height: min(52vh, 560px);
+}
+
+.att-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--tg-hint);
+  font-size: 13px;
+  text-align: center;
+}
+
+.att[data-kind='video'] .att-state {
+  color: #d8d2c4;
+}
+
+.att-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--tg-hint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.att-info a {
+  color: var(--tg-button);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.att-info a:hover {
+  text-decoration: underline;
+}
+
+/* Short facts sit side by side at their natural width; sender and note take full rows. */
+.post-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-sunk);
+}
+
+.post-facts > div {
+  display: grid;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.post-facts > .post-facts-wide {
+  flex-basis: 100%;
+}
+
+.post-facts dt {
+  color: var(--tg-hint);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.post-facts dd {
+  margin: 0;
+  color: var(--tg-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.post-facts dd[data-warn='true'] {
+  color: var(--danger);
+}
+
+.post-facts-mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.post-facts-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+@media (max-width: 720px) {
+  .att-frame img,
+  .att-frame video {
+    max-height: 340px;
+  }
+}
+
+/* With the attachment shown in full the dialog can scroll; the decision stays in reach at its foot. */
+.review-card .review-actions {
+  position: sticky;
+  bottom: -20px;
+  z-index: 1;
+  margin-bottom: -20px;
+  padding-bottom: 20px;
+  background: inherit;
+}

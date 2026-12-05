@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "vite build && npm run build --workspace=apps/admin",
-    "build:api": "esbuild apps/api/src/vercel.ts --bundle --platform=node --format=esm --external:fastify --external:@fastify/* --external:@prisma/client --external:bcryptjs --external:zod --external:telegraf --outfile=api/index.mjs",
+    "build:api": "esbuild apps/api/src/vercel.ts --bundle --platform=node --format=esm --external:fastify --external:@fastify/* --external:@prisma/client --external:bcryptjs --external:zod --external:telegraf --external:@aws-sdk/* --outfile=api/index.mjs",
     "lint": "npm run typecheck --workspace=apps/miniapp",
     "dev": "vite",
     "dev:api": "npm run dev --workspace=apps/api",

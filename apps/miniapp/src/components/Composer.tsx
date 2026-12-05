@@ -8,10 +8,10 @@ import {
   writeAdultOk,
   writeComposerDraft,
 } from '../storage';
-import { submitConfession } from '../api';
+import { prepareAttachment, submitConfession, type PreparedAttachment } from '../api';
 import { haptic, setClosingConfirmation, useTelegramBack, webApp } from '../telegram';
 import { IconCheck, IconClose, IconLock, IconSend } from './Icons';
-import { readAttachment, validateAttachment } from '../media';
+import { validateAttachment } from '../media';
 import { ConfessionMedia } from './ConfessionMedia';
 
 const MIN = 10;
@@ -44,6 +44,10 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
   const [attachment, setAttachment] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  /* Upload progress from 0 to 1 while a file is on its way to storage. */
+  const [progress, setProgress] = useState<number | null>(null);
+  /* A finished upload is kept so a resend after a failed submit does not send the file again. */
+  const uploadedRef = useRef<{ file: File; prepared: PreparedAttachment; at: number } | null>(null);
 
   useEffect(() => {
     if (!attachment) { setPreview(null); return; }
@@ -65,6 +69,11 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
   const selectedMature = categories.some((c) => c.slug === category && c.mature === true);
   const withinBounds = trimmed.length >= MIN && trimmed.length <= MAX;
   const valid = withinBounds && !sending && !done && (!selectedMature || adultOk);
+  const percent = progress === null ? null : Math.round(progress * 100);
+  const sendingLabel =
+    percent !== null
+      ? lang === 'am' ? `ፋይሉ በመላክ ላይ… ${percent}%` : `Uploading ${percent}%…`
+      : lang === 'am' ? 'በመላክ ላይ…' : 'Sending…';
 
   const submit = useCallback(async () => {
     if (!valid || busyRef.current) return;
@@ -73,8 +82,21 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     setError(null);
     haptic('tap');
     try {
-      const media = attachment ? await readAttachment(attachment) : undefined;
-      const created = await submitConfession({ content: trimmed, categorySlug: category, language: lang, media });
+      let prepared: PreparedAttachment | undefined;
+      if (attachment) {
+        const kept = uploadedRef.current;
+        if (kept && kept.file === attachment && Date.now() - kept.at < 45 * 60 * 1000) {
+          prepared = kept.prepared;
+        } else {
+          setProgress(0);
+          // Whole 5% steps: enough to see it move without re-rendering on every chunk.
+          prepared = await prepareAttachment(attachment, (fraction) => setProgress(Math.floor(fraction * 20) / 20));
+          if ('upload' in prepared) uploadedRef.current = { file: attachment, prepared, at: Date.now() };
+        }
+        setProgress(null);
+      }
+      const created = await submitConfession({ content: trimmed, categorySlug: category, language: lang, ...prepared });
+      uploadedRef.current = null;
       const chosen = categories.find((c) => c.slug === category);
       addOwnConfession({
         id: created.id,
@@ -92,11 +114,17 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       setDone({ localOnly: created.localOnly });
       onSent?.();
     } catch (cause) {
+      // Keep a finished upload only when the request may never have arrived (a dropped
+      // connection or timeout); resending it then returns the confession already made.
+      // If the server answered with an error, the next attempt sends the file again.
+      const unreachable = cause instanceof TypeError || (cause instanceof DOMException && cause.name === 'TimeoutError');
+      if (!unreachable) uploadedRef.current = null;
       setError(lang === 'am' ? 'መላክ አልተቻለም። እንደገና ይሞክሩ።' : cause instanceof Error ? cause.message : "Couldn't send that. Your draft is still here. Try again.");
       haptic('error');
     } finally {
       busyRef.current = false;
       setSending(false);
+      setProgress(null);
     }
   }, [valid, trimmed, category, lang, onSent, attachment]);
 
@@ -121,7 +149,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       mb.hide();
       return;
     }
-    mb.setText(sending ? (lang === 'am' ? 'በመላክ ላይ…' : 'Sending…') : lang === 'am' ? 'ላክ' : 'Send for review');
+    mb.setText(sending ? sendingLabel : lang === 'am' ? 'ላክ' : 'Send for review');
     mb.show();
     if (sending) mb.showProgress?.(false);
     else mb.hideProgress?.();
@@ -133,7 +161,13 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       mb.hideProgress?.();
       mb.hide();
     };
+    // sendingLabel is left out on purpose: the next effect updates the text as
+    // an upload advances, without hiding and re-showing the button each time.
   }, [lang, valid, submit, sending, done]);
+
+  useEffect(() => {
+    if (sending && !done) webApp?.MainButton?.setText(sendingLabel);
+  }, [sending, done, sendingLabel]);
 
   useEffect(() => {
     if (done) return;
@@ -274,7 +308,23 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                   <div className="attachment-preview">
                     <ConfessionMedia key={preview} media={{ type: attachment.type.startsWith('image/') ? 'image' : 'video', url: preview }} description="Your attachment preview" />
                     <div className="attachment-details">
-                      <span><strong>{attachment.name}</strong><small>{(attachment.size / 1024 / 1024).toFixed(1)} MB · {lang === 'am' ? 'ተያይዟል' : 'Ready'}</small></span>
+                      <span>
+                        <strong>{attachment.name}</strong>
+                        <small>
+                          {(attachment.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                          {percent !== null
+                            ? lang === 'am' ? `በመላክ ላይ ${percent}%` : `Uploading ${percent}%`
+                            : lang === 'am' ? 'ተያይዟል' : 'Ready'}
+                        </small>
+                        {percent !== null && (
+                          <progress
+                            className="attachment-progress"
+                            value={percent}
+                            max={100}
+                            aria-label={lang === 'am' ? 'የፋይሉ መላክ ሂደት' : 'Upload progress'}
+                          />
+                        )}
+                      </span>
                       <button type="button" className="ghost" disabled={sending} onClick={() => { setAttachment(null); setAttachmentError(null); }}>
                         {lang === 'am' ? 'አስወግድ' : 'Remove'}
                       </button>
@@ -333,7 +383,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
               <button type="button" className="ghost" disabled={sending} onClick={onClose}>{lang === 'am' ? 'ሰርዝ' : 'Cancel'}</button>
               <button type="button" className="primary" disabled={!valid} onClick={() => void submit()} data-busy={sending}>
                 {sending ? <span className="spinner" aria-hidden="true" /> : <IconSend width={17} height={17} />}
-                <span role="status">{sending ? (lang === 'am' ? 'በመላክ ላይ…' : 'Sending…') : lang === 'am' ? 'ላክ' : 'Send for review'}</span>
+                <span role="status">{sending ? sendingLabel : lang === 'am' ? 'ላክ' : 'Send for review'}</span>
               </button>
             </div>
           </>

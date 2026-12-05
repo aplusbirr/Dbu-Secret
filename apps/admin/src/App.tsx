@@ -95,6 +95,22 @@ interface CategoryRef {
   nameAm: string;
 }
 
+interface QueueMedia {
+  type: 'image' | 'video';
+  mime: string;
+  size?: number;
+  /** Signed direct link to the file in storage; absent when the API stores files on disk. */
+  url?: string;
+}
+
+/** The sender's track record. The API never sends who they are. */
+interface AuthorSummary {
+  source: 'telegram' | 'web';
+  joinedAt: string;
+  banned: boolean;
+  posts: { total: number; published: number; rejected: number; removed: number; waiting: number };
+}
+
 interface QueueItem {
   id: string;
   confessionNumber?: number | null;
@@ -104,7 +120,8 @@ interface QueueItem {
   moderatorNote?: string | null;
   createdAt: string;
   openReports?: number;
-  media?: { type: 'image' | 'video'; mime: string } | null;
+  media?: QueueMedia | null;
+  author?: AuthorSummary | null;
   category?: CategoryRef | null;
 }
 
@@ -342,67 +359,228 @@ function playAlertChime() {
   }
 }
 
-function MediaInspector({ id, type, token, lang }: { id: string; type: 'image' | 'video'; token: string; lang: Lang }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+const MEDIA_FORMATS: Record<string, string> = {
+  'image/jpeg': 'JPG',
+  'image/png': 'PNG',
+  'image/webp': 'WebP',
+  'video/mp4': 'MP4',
+  'video/webm': 'WebM',
+};
+
+function formatBytes(bytes: number | undefined): string | null {
+  if (!bytes || bytes <= 0) return null;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/*
+ * The photo or video sent with a confession, shown in full straight away.
+ * With object storage the queue carries a signed link that stays the same for
+ * the hour; without it (local development) the file is fetched with the staff
+ * token instead.
+ */
+function Attachment({
+  id,
+  media,
+  token,
+  lang,
+  size = 'card',
+}: {
+  id: string;
+  media: QueueMedia;
+  token: string;
+  lang: Lang;
+  size?: 'card' | 'review';
+}) {
+  const am = lang === 'am';
+  const hasLink = Boolean(media.url);
+  // Keep the first link. Each poll brings a link to the same file, and swapping
+  // it in would restart a video that is playing.
+  const [src, setSrc] = useState<string | null>(media.url ?? null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [shape, setShape] = useState<{ width: number; height: number; duration?: number } | null>(null);
+  const latestLink = useRef(media.url);
+  latestLink.current = media.url;
 
   useEffect(() => {
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [url]);
-
-  const toggle = async () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    if (url) {
-      setOpen(true);
-      return;
-    }
-    setLoading(true);
-    setErr(null);
-    try {
-      const res = await fetch(`${API}/confessions/${encodeURIComponent(id)}/media`, {
-        headers: { Authorization: `Bearer ${token}` },
+    if (hasLink) return undefined;
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setFailed(false);
+    setSrc(null);
+    fetch(`${API}/confessions/${encodeURIComponent(id)}/media`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      setUrl(URL.createObjectURL(blob));
-      setOpen(true);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Unable to load attachment');
-    } finally {
-      setLoading(false);
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [hasLink, id, token, attempt]);
+
+  const onMediaError = () => {
+    // The link may have expired while the page sat open: try the newest one once.
+    if (latestLink.current && latestLink.current !== src) {
+      setSrc(latestLink.current);
+      return;
     }
+    setFailed(true);
   };
 
+  const retry = () => {
+    setFailed(false);
+    if (latestLink.current) setSrc(latestLink.current);
+    setAttempt((n) => n + 1);
+  };
+
+  const isImage = media.type === 'image';
+  const facts = [
+    isImage ? (am ? 'ፎቶ' : 'Photo') : am ? 'ቪዲዮ' : 'Video',
+    MEDIA_FORMATS[media.mime] ?? media.mime,
+    formatBytes(media.size),
+    shape ? `${shape.width}×${shape.height}` : null,
+    shape?.duration ? formatDuration(shape.duration) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <div style={{ display: 'grid', gap: 8 }}>
-      <div className="mod-media-bar">
-        <span>
-          {type === 'image'
-            ? lang === 'am' ? 'ፎቶ ተያይዟል' : 'Photo attached'
-            : lang === 'am' ? 'ቪዲዮ ተያይዟል' : 'Video attached'}
-        </span>
-        <button type="button" className="mod-media-toggle" onClick={() => void toggle()} disabled={loading}>
-          {loading
-            ? lang === 'am' ? 'በመጫን ላይ…' : 'Loading…'
-            : open
-              ? lang === 'am' ? 'ደብቅ' : 'Hide media'
-              : lang === 'am' ? 'ሚዲያ ተመልከት' : 'Inspect media'}
-        </button>
+    <figure className="att" data-size={size} data-kind={media.type}>
+      <div className="att-frame">
+        {failed ? (
+          <div className="att-state" role="status">
+            <span>{am ? 'ፋይሉን መጫን አልተቻለም።' : 'This attachment could not be loaded.'}</span>
+            <button type="button" className="mod-media-toggle" onClick={retry}>
+              {am ? 'እንደገና ሞክር' : 'Try again'}
+            </button>
+          </div>
+        ) : !src ? (
+          <div className="att-state" aria-busy="true">
+            {am ? 'ፋይሉ በመጫን ላይ…' : 'Loading attachment…'}
+          </div>
+        ) : isImage ? (
+          <a
+            className="att-zoom"
+            href={src}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={am ? 'ፎቶውን በሙሉ መጠን ክፈት' : 'Open the photo at full size'}
+          >
+            <img
+              key={attempt}
+              src={src}
+              alt={am ? 'ከዚህ ምስጢር ጋር የተላከ ፎቶ' : 'Photo sent with this confession'}
+              loading={size === 'card' ? 'lazy' : 'eager'}
+              decoding="async"
+              onLoad={(event) =>
+                setShape({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
+              }
+              onError={onMediaError}
+            />
+          </a>
+        ) : (
+          <video
+            key={attempt}
+            src={src}
+            controls
+            playsInline
+            preload="metadata"
+            aria-label={am ? 'ከዚህ ምስጢር ጋር የተላከ ቪዲዮ' : 'Video sent with this confession'}
+            onLoadedMetadata={(event) => {
+              const video = event.currentTarget;
+              setShape({
+                width: video.videoWidth,
+                height: video.videoHeight,
+                duration: Number.isFinite(video.duration) ? video.duration : undefined,
+              });
+            }}
+            onError={onMediaError}
+          />
+        )}
       </div>
-      {open && url && (
-        <div className="mod-media-preview">
-          {type === 'image' ? <img src={url} alt="Confession attachment" /> : <video src={url} controls />}
+      <figcaption className="att-info">
+        <span>{facts}</span>
+        {src && !failed && (
+          <a href={src} target="_blank" rel="noopener noreferrer">
+            {am ? 'በሙሉ መጠን ክፈት ↗' : 'Open original ↗'}
+          </a>
+        )}
+      </figcaption>
+    </figure>
+  );
+}
+
+function senderLine(author: AuthorSummary, am: boolean): string {
+  const where = author.source === 'telegram' ? (am ? 'ቴሌግራም' : 'Telegram') : am ? 'ድር አሳሽ' : 'Web browser';
+  const joined = am ? `${shortDate(author.joinedAt, am)} ተቀላቅሏል` : `joined ${shortDate(author.joinedAt, am)}`;
+  const { total, published, rejected, removed, waiting } = author.posts;
+  if (total <= 1) return [where, joined, am ? 'የመጀመሪያ ልጥፍ' : 'first post'].join(' · ');
+  const parts = [
+    published > 0 ? (am ? `${published} ታትመዋል` : `${published} published`) : null,
+    rejected > 0 ? (am ? `${rejected} ውድቅ` : `${rejected} rejected`) : null,
+    removed > 0 ? (am ? `${removed} ተወግደዋል` : `${removed} removed`) : null,
+    waiting > 1 ? (am ? `${waiting} በመጠባበቅ ላይ` : `${waiting} waiting`) : null,
+  ].filter(Boolean);
+  const history = am ? `${total} ልጥፎች` : `${total} posts`;
+  return [where, joined, parts.length ? `${history} (${parts.join(am ? '፣ ' : ', ')})` : history].join(' · ');
+}
+
+/* The facts a moderator weighs besides the text and the attachment. */
+function PostFacts({ item, lang }: { item: QueueItem; lang: Lang }) {
+  const am = lang === 'am';
+  const characters = [...item.content].length;
+  const words = item.content.trim().split(/\s+/).filter(Boolean).length;
+  const author = item.author;
+  const troubled = Boolean(author && (author.banned || author.posts.rejected > 0 || author.posts.removed > 0));
+  return (
+    <dl className="post-facts">
+      <div>
+        <dt>{am ? 'መለያ ቁጥር' : 'Reference'}</dt>
+        <dd className="post-facts-mono">{item.id.slice(0, 8).toUpperCase()}</dd>
+      </div>
+      <div>
+        <dt>{am ? 'የተላከበት ጊዜ' : 'Submitted'}</dt>
+        <dd>
+          <time dateTime={item.createdAt}>{fullDateTime(item.createdAt, am)}</time>
+        </dd>
+      </div>
+      <div>
+        <dt>{am ? 'ርዝመት' : 'Length'}</dt>
+        <dd>{am ? `${characters} ፊደላት · ${words} ቃላት` : `${characters} characters · ${words} words`}</dd>
+      </div>
+      {author && (
+        <div className="post-facts-wide">
+          <dt>{am ? 'ላኪ (ማንነቱ አይታይም)' : 'Sender (identity hidden)'}</dt>
+          <dd data-warn={troubled}>
+            {author.banned && <span className="post-facts-badge">{am ? 'ታግዷል' : 'Banned'}</span>}
+            {senderLine(author, am)}
+          </dd>
         </div>
       )}
-      {err && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{err}</span>}
-    </div>
+      {item.moderatorNote && (
+        <div className="post-facts-wide">
+          <dt>{am ? 'የአወያይ ማስታወሻ' : 'Moderator note'}</dt>
+          <dd>{item.moderatorNote}</dd>
+        </div>
+      )}
+    </dl>
   );
 }
 
@@ -460,7 +638,6 @@ export default function App() {
   const [catFilter, setCatFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'oldest' | 'reported'>('oldest');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [expandedText, setExpandedText] = useState<Record<string, boolean>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<QueueItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<QueueItem[] | null>(null);
@@ -1139,6 +1316,7 @@ export default function App() {
         if (!needle) return true;
         return (
           item.content.toLowerCase().includes(needle) ||
+          (needle.length >= 4 && item.id.toLowerCase().startsWith(needle)) ||
           (item.category?.nameEn ?? '').toLowerCase().includes(needle) ||
           (item.category?.nameAm ?? '').includes(needle) ||
           personaFor(item.id).name.toLowerCase().includes(needle)
@@ -1155,7 +1333,8 @@ export default function App() {
     if (!token || section !== 'queue' || rejectTarget) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      // A focused video uses the arrow keys for volume and seeking.
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'VIDEO')) return;
       if (e.metaKey || e.ctrlKey || e.altKey || visibleQueue.length === 0) return;
       const idx = visibleQueue.findIndex((item) => item.id === focusId);
       const at = idx >= 0 ? idx : 0;
@@ -2380,8 +2559,6 @@ export default function App() {
               visibleQueue.map((item) => {
                 const persona = personaFor(item.id);
                 const checked = selectedIds.includes(item.id);
-                const isLong = item.content.length > 220;
-                const expanded = Boolean(expandedText[item.id]);
                 const stale = Date.now() - new Date(item.createdAt).getTime() >= 60 * 60 * 1000;
                 return (
                   <article
@@ -2423,18 +2600,11 @@ export default function App() {
                       </span>
                     </div>
 
-                    <p className={`mod-text${isLong && !expanded ? ' mod-text-clamped' : ''}`}>{item.content}</p>
-                    {isLong && (
-                      <button
-                        type="button"
-                        className="mod-expand-btn"
-                        onClick={() => setExpandedText((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                      >
-                        {expanded ? copy.showLess : copy.readMore}
-                      </button>
-                    )}
+                    <p className="mod-text mod-text-full">{item.content}</p>
 
-                    {item.media && <MediaInspector id={item.id} type={item.media.type} token={token} lang={lang} />}
+                    {item.media && <Attachment id={item.id} media={item.media} token={token} lang={lang} />}
+
+                    <PostFacts item={item} lang={lang} />
 
                     {(item.openReports ?? 0) > 0 && (
                       <div className="mod-flags">
@@ -2639,8 +2809,10 @@ export default function App() {
             </div>
 
             {reviewTarget.media && (
-              <MediaInspector id={reviewTarget.id} type={reviewTarget.media.type} token={token} lang={lang} />
+              <Attachment id={reviewTarget.id} media={reviewTarget.media} token={token} lang={lang} size="review" />
             )}
+
+            <PostFacts item={reviewTarget} lang={lang} />
 
             <div className="review-actions">
               <button

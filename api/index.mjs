@@ -24,7 +24,7 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import { resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// packages/database/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/database/src/index.ts
 var src_exports = {};
 __export(src_exports, {
   prisma: () => prisma
@@ -60,10 +60,10 @@ try {
 // apps/api/src/routes/auth.ts
 import bcrypt from "bcryptjs";
 
-// packages/validation/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/validation/src/index.ts
 import { z } from "zod";
 
-// packages/types/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/types/src/index.ts
 var CATEGORY_SLUGS = [
   "crush",
   "love-relationships",
@@ -80,7 +80,7 @@ var CATEGORY_SLUGS = [
 ];
 var LANGUAGES = ["en", "am"];
 
-// packages/validation/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/validation/src/index.ts
 var confessionContentSchema = z.string().trim().min(10, { message: "A confession must be at least 10 characters." }).max(1e4, { message: "A confession must be 10,000 characters or fewer." });
 var categorySlugSchema = z.enum(CATEGORY_SLUGS);
 var submitConfessionSchema = z.object({
@@ -90,6 +90,11 @@ var submitConfessionSchema = z.object({
   media: z.object({
     mime: z.enum(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"]),
     data: z.string().min(1).max(28 * 1024 * 1024)
+  }).optional(),
+  /** A file already sent straight to storage with a presigned upload. */
+  upload: z.object({
+    id: z.string().uuid(),
+    token: z.string().min(16).max(200)
   }).optional()
 });
 var reviewDecisionSchema = z.object({
@@ -241,28 +246,147 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 import { createHash } from "node:crypto";
 
 // apps/api/src/media.ts
-import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHmac as createHmac2, randomUUID, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { resolve, join } from "node:path";
-var directory = resolve(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
-var types = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
-function filePath(id) {
-  if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new Error("Invalid media identifier");
-  return join(directory, id);
+import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+var MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
+var MB = 1024 * 1024;
+var MEDIA_LIMITS = { image: 10 * MB, video: 20 * MB };
+var UNSUPPORTED = "Choose a JPG, PNG, WebP, MP4 or WebM file.";
+var MISMATCH = "The file contents do not match its format. Choose another file.";
+var MediaError = class extends Error {
+};
+function isMediaMime(value) {
+  return typeof value === "string" && MEDIA_TYPES.includes(value);
+}
+function mediaKind(mime) {
+  return mime.startsWith("image/") ? "image" : "video";
+}
+function sizeProblem(kind, size) {
+  if (!Number.isSafeInteger(size) || size <= 0) return "This file is empty. Choose another file.";
+  if (size > MEDIA_LIMITS[kind]) {
+    return kind === "image" ? "Images must be 10 MB or smaller." : "Videos must be 20 MB or smaller.";
+  }
+  return null;
+}
+function signatureMatches(mime, bytes) {
+  switch (mime) {
+    case "image/jpeg":
+      return bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
+    case "image/png":
+      return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    case "image/webp":
+      return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "video/mp4":
+      return bytes.toString("ascii", 4, 8) === "ftyp";
+    case "video/webm":
+      return bytes.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]));
+    default:
+      return false;
+  }
 }
 function decodeMedia(media) {
-  if (!types.includes(media.mime)) throw new Error("Choose a JPG, PNG, WebP, MP4 or WebM file.");
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(media.data)) throw new Error("The attachment could not be read.");
+  if (!isMediaMime(media.mime)) throw new MediaError(UNSUPPORTED);
+  if (media.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(media.data)) {
+    throw new MediaError("The attachment could not be read.");
+  }
   const bytes = Buffer.from(media.data, "base64");
-  const type = media.mime.startsWith("image/") ? "image" : "video";
-  if (!bytes.length || bytes.length > (type === "image" ? 10 : 20) * 1024 * 1024) throw new Error(type === "image" ? "Images must be 10 MB or smaller." : "Videos must be 20 MB or smaller.");
-  const signature = media.mime === "image/jpeg" ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])) : media.mime === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) : media.mime === "image/webp" ? bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" : media.mime === "video/mp4" ? bytes.toString("ascii", 4, 8) === "ftyp" : bytes.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]));
-  if (!signature) throw new Error("The file contents do not match its format. Choose another file.");
-  return { bytes, info: { type, mime: media.mime } };
+  const type = mediaKind(media.mime);
+  const problem = sizeProblem(type, bytes.length);
+  if (problem) throw new MediaError(problem);
+  if (!signatureMatches(media.mime, bytes)) throw new MediaError(MISMATCH);
+  return { bytes, info: { type, mime: media.mime, size: bytes.length } };
+}
+function s3Settings() {
+  const env2 = process.env;
+  if (env2.MEDIA_STORAGE === "disk") return null;
+  const own = Boolean(env2.MEDIA_S3_ENDPOINT);
+  const endpoint = own ? env2.MEDIA_S3_ENDPOINT : env2.AWS_ENDPOINT_URL_S3;
+  const accessKeyId = own ? env2.MEDIA_S3_ACCESS_KEY_ID : env2.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = own ? env2.MEDIA_S3_SECRET_ACCESS_KEY : env2.AWS_SECRET_ACCESS_KEY;
+  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
+  return {
+    endpoint,
+    accessKeyId,
+    secretAccessKey,
+    region: (own ? env2.MEDIA_S3_REGION : env2.AWS_REGION) || "us-east-2",
+    bucket: env2.MEDIA_BUCKET || "confession-media"
+  };
+}
+var current = null;
+function objectStore() {
+  const settings = s3Settings();
+  if (!settings) return null;
+  const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join("\n");
+  if (current?.fingerprint !== fingerprint) {
+    infoCache.clear();
+    current = {
+      fingerprint,
+      settings,
+      client: new S3Client({
+        endpoint: settings.endpoint,
+        region: settings.region,
+        credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey },
+        // Neon only supports path-style addressing.
+        forcePathStyle: true,
+        // Recent SDKs add CRC32 checksums by default. A browser using a presigned
+        // URL cannot send them, and the bucket does not need them.
+        requestChecksumCalculation: "WHEN_REQUIRED",
+        responseChecksumValidation: "WHEN_REQUIRED"
+      })
+    };
+  }
+  return current;
+}
+function mediaStorage() {
+  return objectStore() ? "object-storage" : "disk";
+}
+function checkId(id) {
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new Error("Invalid media identifier");
+}
+function objectKey(id) {
+  checkId(id);
+  return `confessions/${id}`;
+}
+function directory() {
+  return resolve(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
+}
+function filePath(id) {
+  checkId(id);
+  return join(directory(), id);
+}
+function isMissing(error) {
+  const e = error;
+  return e?.name === "NotFound" || e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;
+}
+var infoCache = /* @__PURE__ */ new Map();
+var FOUND_TTL_MS = 10 * 60 * 1e3;
+var MISSING_TTL_MS = 60 * 1e3;
+function remember(id, value) {
+  if (infoCache.size >= 5e3) infoCache.clear();
+  infoCache.set(id, { value, expires: Date.now() + (value ? FOUND_TTL_MS : MISSING_TTL_MS) });
+  return value;
 }
 async function saveMedia(id, media) {
-  await mkdir(directory, { recursive: true, mode: 448 });
+  const store = objectStore();
+  if (store) {
+    await store.client.send(
+      new PutObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id), Body: media.bytes, ContentType: media.info.mime })
+    );
+    remember(id, media.info);
+    return;
+  }
+  const folder = directory();
+  await mkdir(folder, { recursive: true, mode: 448 });
   const temporary = filePath(`${id}-${randomUUID()}`);
   try {
     await writeFile(temporary, Buffer.concat([Buffer.from(`${media.info.mime}
@@ -273,17 +397,25 @@ async function saveMedia(id, media) {
   }
 }
 async function removeMedia(id) {
+  const store = objectStore();
+  if (store) {
+    infoCache.delete(id);
+    await store.client.send(new DeleteObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+    return;
+  }
   await rm(filePath(id), { force: true });
 }
-async function mediaInfo(id) {
-  const { open } = await import("node:fs/promises");
+async function diskInfo(id) {
   let handle;
   try {
     handle = await open(filePath(id), "r");
     const header = Buffer.alloc(32);
     await handle.read(header, 0, header.length, 0);
     const mime = header.toString("ascii").split("\n")[0];
-    return types.includes(mime) ? { mime, type: mime.startsWith("image/") ? "image" : "video" } : null;
+    if (!isMediaMime(mime)) return null;
+    const { size } = await handle.stat();
+    return { type: mediaKind(mime), mime, size: size - Buffer.byteLength(`${mime}
+`) };
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -291,12 +423,53 @@ async function mediaInfo(id) {
     await handle?.close();
   }
 }
+async function mediaInfo(id) {
+  const store = objectStore();
+  if (!store) return diskInfo(id);
+  const cached = infoCache.get(id);
+  if (cached && cached.expires > Date.now()) return cached.value;
+  try {
+    const head = await store.client.send(new HeadObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+    const mime = head.ContentType;
+    return remember(id, isMediaMime(mime) ? { type: mediaKind(mime), mime, size: head.ContentLength } : null);
+  } catch (error) {
+    if (isMissing(error)) return remember(id, null);
+    console.warn(`[media] could not read attachment details for ${id}: ${error.message}`);
+    return null;
+  }
+}
+var SIGNING_WINDOW_MS = 60 * 60 * 1e3;
+function signedViewUrl(store, id) {
+  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS);
+  return getSignedUrl(
+    store.client,
+    new GetObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }),
+    { expiresIn: 2 * SIGNING_WINDOW_MS / 1e3, signingDate }
+  );
+}
+async function mediaForStaff(id) {
+  const info = await mediaInfo(id);
+  if (!info) return null;
+  const store = objectStore();
+  if (!store) return info;
+  try {
+    return { ...info, url: await signedViewUrl(store, id) };
+  } catch (error) {
+    console.warn(`[media] could not sign a link for ${id}: ${error.message}`);
+    return info;
+  }
+}
 async function sendMedia(id, req, reply) {
   const info = await mediaInfo(id);
   if (!info) return reply.code(404).send({ error: { message: "Attachment not found." } });
+  const store = objectStore();
+  if (store) {
+    const location = await signedViewUrl(store, id);
+    return reply.code(302).header("Cache-Control", "private, max-age=300").header("Location", location).send();
+  }
   const offset = Buffer.byteLength(`${info.mime}
 `);
-  const size = (await stat(filePath(id))).size - offset;
+  const size = info.size ?? 0;
   let start = 0;
   let end = size - 1;
   const range = req.headers.range;
@@ -306,10 +479,80 @@ async function sendMedia(id, req, reply) {
     if (!match || !match[1] && !match[2]) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
     start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
     end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
-    if (start > end || start >= size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    if (start > end || start >= size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+      return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    }
     reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
   }
   return reply.header("Content-Length", end - start + 1).send(createReadStream(filePath(id), { start: offset + start, end: offset + end }));
+}
+var UPLOAD_URL_TTL_SECONDS = 15 * 60;
+var UPLOAD_TOKEN_TTL_SECONDS = 60 * 60;
+function uploadRequestProblem(mime, size) {
+  if (!isMediaMime(mime)) return UNSUPPORTED;
+  return sizeProblem(mediaKind(mime), typeof size === "number" ? size : Number.NaN);
+}
+function uploadSignature(secret, id, owner, expires) {
+  return createHmac2("sha256", secret).update(`media-upload
+${id}
+${owner}
+${expires}`).digest("base64url");
+}
+async function createUploadSlot(input) {
+  const store = objectStore();
+  if (!store) return null;
+  const id = randomUUID();
+  const url = await getSignedUrl(
+    store.client,
+    new PutObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id), ContentType: input.mime, ContentLength: input.size }),
+    { expiresIn: UPLOAD_URL_TTL_SECONDS, signableHeaders: /* @__PURE__ */ new Set(["content-type", "content-length"]) }
+  );
+  const expires = Math.floor(Date.now() / 1e3) + UPLOAD_TOKEN_TTL_SECONDS;
+  return {
+    mode: "direct",
+    id,
+    url,
+    method: "PUT",
+    headers: { "Content-Type": input.mime },
+    token: `${expires}.${uploadSignature(input.secret, id, input.owner, expires)}`,
+    expiresAt: new Date(expires * 1e3).toISOString()
+  };
+}
+function verifyUploadToken(token, id, owner, secret, now = Date.now()) {
+  const [rawExpires, signature, extra] = token.split(".");
+  if (!rawExpires || !signature || extra !== void 0 || !/^\d{1,12}$/.test(rawExpires)) return false;
+  const expires = Number(rawExpires);
+  if (expires * 1e3 < now) return false;
+  const expected = Buffer.from(uploadSignature(secret, id, owner, expires));
+  const given = Buffer.from(signature);
+  return expected.length === given.length && timingSafeEqual2(expected, given);
+}
+async function claimUpload(id) {
+  const store = objectStore();
+  if (!store) throw new MediaError("Attachments are unavailable right now. Remove the file or try again later.");
+  const Bucket = store.settings.bucket;
+  const Key = objectKey(id);
+  let head;
+  try {
+    head = await store.client.send(new HeadObjectCommand({ Bucket, Key }));
+  } catch (error) {
+    if (isMissing(error)) throw new MediaError("The attachment did not finish uploading. Attach it again and resend.");
+    throw error;
+  }
+  const mime = head.ContentType;
+  const size = head.ContentLength ?? 0;
+  let problem = isMediaMime(mime) ? sizeProblem(mediaKind(mime), size) : UNSUPPORTED;
+  if (!problem && isMediaMime(mime)) {
+    const start = await store.client.send(new GetObjectCommand({ Bucket, Key, Range: "bytes=0-15" }));
+    const bytes = Buffer.from(await start.Body?.transformToByteArray() ?? []);
+    if (!signatureMatches(mime, bytes)) problem = MISMATCH;
+  }
+  if (problem || !isMediaMime(mime)) {
+    infoCache.delete(id);
+    await store.client.send(new DeleteObjectCommand({ Bucket, Key })).catch(() => void 0);
+    throw new MediaError(problem ?? UNSUPPORTED);
+  }
+  return remember(id, { type: mediaKind(mime), mime, size });
 }
 
 // apps/api/src/notify.ts
@@ -591,6 +834,19 @@ async function commentCounts(confessionIds) {
 function errorShape(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
+var UPLOAD_WINDOW_MS = 10 * 60 * 1e3;
+var UPLOADS_PER_WINDOW = 8;
+var recentUploads = /* @__PURE__ */ new Map();
+function allowUpload(owner, now = Date.now()) {
+  const recent = (recentUploads.get(owner) ?? []).filter((at) => now - at < UPLOAD_WINDOW_MS);
+  if (recent.length >= UPLOADS_PER_WINDOW) {
+    recentUploads.set(owner, recent);
+    return false;
+  }
+  if (recentUploads.size >= 1e4) recentUploads.clear();
+  recentUploads.set(owner, [...recent, now]);
+  return true;
+}
 var confessionRoutes = async (app) => {
   app.get("/", async (req) => {
     const q = req.query;
@@ -634,6 +890,26 @@ var confessionRoutes = async (app) => {
     }
     return sendMedia(id, req, reply);
   });
+  app.post("/uploads", async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) {
+      return reply.status(401).send(errorShape("unauthorized", "Reload the app and try attaching the file again."));
+    }
+    const body = req.body ?? {};
+    const problem = uploadRequestProblem(body.mime, body.size);
+    if (problem) return reply.status(400).send(errorShape("validation_error", problem));
+    if (!identity.isTelegram) return { mode: "inline" };
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { isBanned: true } });
+    if (user?.isBanned) {
+      return reply.status(403).send(errorShape("banned", "You cannot post right now."));
+    }
+    const owner = identity.telegramId.toString();
+    if (!allowUpload(owner)) {
+      return reply.status(429).send(errorShape("rate_limited", "Too many attachments in a short time. Wait a few minutes and try again."));
+    }
+    const slot = await createUploadSlot({ owner, mime: body.mime, size: body.size, secret: env.JWT_SECRET });
+    return slot ?? { mode: "inline" };
+  });
   app.post("/", { bodyLimit: 29 * 1024 * 1024 }, async (req, reply) => {
     const identity = identityFrom(req);
     if (!identity) {
@@ -642,6 +918,13 @@ var confessionRoutes = async (app) => {
     const parsed = submitConfessionSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape("validation_error", parsed.error.issues[0]?.message ?? "Invalid input"));
+    }
+    const upload = parsed.data.upload ?? null;
+    if (upload && parsed.data.media) {
+      return reply.status(400).send(errorShape("validation_error", "Attach one file only."));
+    }
+    if (upload && !verifyUploadToken(upload.token, upload.id, identity.telegramId.toString(), env.JWT_SECRET)) {
+      return reply.status(400).send(errorShape("upload_expired", "The attachment upload expired. Attach the file again and resend."));
     }
     let media;
     try {
@@ -657,8 +940,27 @@ var confessionRoutes = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot post right now."));
     }
+    let uploaded = null;
+    if (upload) {
+      const existing = await prisma.confession.findUnique({
+        where: { id: upload.id },
+        select: { id: true, status: true, createdAt: true, authorId: true }
+      });
+      if (existing) {
+        if (existing.authorId !== user.id) {
+          return reply.status(409).send(errorShape("upload_used", "That attachment was already used. Attach the file again."));
+        }
+        return reply.status(201).send({ id: existing.id, status: existing.status, createdAt: existing.createdAt });
+      }
+      try {
+        uploaded = await claimUpload(upload.id);
+      } catch (error) {
+        if (error instanceof MediaError) return reply.status(400).send(errorShape("validation_error", error.message));
+        throw error;
+      }
+    }
     const category = parsed.data.categorySlug ? await prisma.category.findUnique({ where: { slug: parsed.data.categorySlug } }) : null;
-    const id = randomUUID2();
+    const id = upload?.id ?? randomUUID2();
     if (media) await saveMedia(id, media);
     try {
       const confession = await prisma.confession.create({
@@ -679,7 +981,7 @@ var confessionRoutes = async (app) => {
         confessionId: confession.id,
         category: category?.nameEn ?? null,
         content: parsed.data.content,
-        hasMedia: Boolean(media)
+        hasMedia: Boolean(media || uploaded)
       });
       return reply.status(201).send(confession);
     } catch (error) {
@@ -710,11 +1012,11 @@ var confessionRoutes = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot react right now."));
     }
-    const open = await prisma.reaction.findMany({
+    const open2 = await prisma.reaction.findMany({
       where: { confessionId: id, telegramId: identity.telegramId },
       select: { kind: true }
     });
-    const hadThisKind = open.some((row) => row.kind === parsed.data.kind);
+    const hadThisKind = open2.some((row) => row.kind === parsed.data.kind);
     const active = !hadThisKind;
     await prisma.$transaction(async (tx) => {
       await tx.reaction.deleteMany({ where: { confessionId: id, telegramId: identity.telegramId } });
@@ -838,6 +1140,54 @@ var confessionRoutes = async (app) => {
   });
 };
 
+// apps/api/src/queueDetails.ts
+async function authorSummaries(authorIds) {
+  const summaries = /* @__PURE__ */ new Map();
+  if (authorIds.length === 0) return summaries;
+  const [users, groups] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: authorIds } },
+      select: { id: true, telegramId: true, isBanned: true, createdAt: true }
+    }),
+    prisma.confession.groupBy({
+      by: ["authorId", "status"],
+      where: { authorId: { in: authorIds } },
+      _count: { _all: true }
+    })
+  ]);
+  for (const user of users) {
+    summaries.set(user.id, {
+      source: user.telegramId > 0n ? "telegram" : "web",
+      joinedAt: user.createdAt.toISOString(),
+      banned: user.isBanned,
+      posts: { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 }
+    });
+  }
+  for (const group of groups) {
+    const posts = group.authorId ? summaries.get(group.authorId)?.posts : void 0;
+    if (!posts) continue;
+    const count = group._count._all;
+    posts.total += count;
+    if (group.status === "published" || group.status === "approved") posts.published += count;
+    else if (group.status === "rejected") posts.rejected += count;
+    else if (group.status === "removed") posts.removed += count;
+    else posts.waiting += count;
+  }
+  return summaries;
+}
+async function describeQueue(items) {
+  const authorIds = [...new Set(items.map((item) => item.authorId).filter((id) => Boolean(id)))];
+  const authors = await authorSummaries(authorIds);
+  return Promise.all(
+    items.map(async ({ authorId, ...item }) => ({
+      ...item,
+      openReports: item._count.reports,
+      media: await mediaForStaff(item.id),
+      author: authorId ? authors.get(authorId) ?? null : null
+    }))
+  );
+}
+
 // apps/api/src/routes/moderation.ts
 var DECISIONS = ["publish", "reject", "revise"];
 function errorShape2(code, message) {
@@ -868,13 +1218,7 @@ var moderationRoutes = async (app) => {
         _count: { select: { reports: { where: { status: "open" } } } }
       }
     });
-    return Promise.all(
-      items.map(async (item) => ({
-        ...item,
-        openReports: item._count.reports,
-        media: await mediaInfo(item.id)
-      }))
-    );
+    return describeQueue(items);
   });
   app.get("/history", async () => {
     return prisma.confession.findMany({
@@ -1176,12 +1520,12 @@ var analyticsRoutes = async (app) => {
   });
 };
 
-// apps/bot/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/apps/bot/src/index.ts
 import { Telegraf, Markup, session } from "telegraf";
 import { resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// packages/shared/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/shared/src/index.ts
 var ANON_ADJECTIVES = [
   "Quiet",
   "Amber",
@@ -1259,148 +1603,484 @@ function anonymousNameFor(seed) {
   return `${adjective} ${noun} ${digits}`;
 }
 
-// apps/bot/src/index.ts
+// ../../../../../../../../Downloads/Dbu-Secret-bot-main/apps/bot/src/index.ts
 var MIN_LEN = 10;
 var DEFAULT_MINIAPP_URL = "https://dbu-secret-bot.vercel.app/";
+var DEFAULT_CHANNEL_URL = "https://t.me/dbuconfessions";
+var SUBMITTED_LOCK_MS = 10 * 60 * 1e3;
+var LONG_CATEGORY_NAME = 14;
+var CATEGORY_EMOJI = {
+  crush: "\u{1F498}",
+  "love-relationships": "\u{1F48C}",
+  sex: "\u{1F525}",
+  friendship: "\u{1F91D}",
+  school: "\u{1F4DA}",
+  career: "\u{1F4BC}",
+  personal: "\u{1F331}",
+  family: "\u{1F3E0}",
+  money: "\u{1F4B8}",
+  faith: "\u{1F54A}\uFE0F",
+  funny: "\u{1F602}",
+  other: "\u{1F5C2}\uFE0F"
+};
 function tr(lang2) {
   const en = {
     welcome: (name) => [
-      `*DBU Secret* (@dbusecretbot)`,
-      `_Say it. Nobody knows it was you._`,
+      `*Welcome to DBU Secret*`,
+      `_A space to share stories and perspectives anonymously._`,
       ``,
-      `You are posting as *${name}* \u2014 a random name that is never linked to your Telegram account.`,
+      `Your public display name is *${name}*. Your Telegram profile details are not shown with a published confession.`,
       ``,
-      `Use the buttons below to write a confession or open the Mini App to read today's feed.`
+      `All submissions are reviewed before publication. Use the menu below to submit a confession, explore the feed, or learn about privacy.`
     ].join("\n"),
-    submitPrompt: `\u270D\uFE0F Send your confession in one message. You can write as much as you need (at least ${MIN_LEN} characters).
+    submitPrompt: `\u270D\uFE0F Please send your confession as a single message (at least ${MIN_LEN} characters).
 
-/cancel to stop.`,
-    tooShort: `A confession needs at least ${MIN_LEN} characters. Try again, or /cancel.`,
-    categoryPrompt: `Choose a category, or skip it.`,
-    received: (ref) => `\u2705 Received \u2014 reference *${ref}*
+Send /cancel at any time to stop.`,
+    tooShort: `Please provide at least ${MIN_LEN} characters. You can try again or send /cancel to stop.`,
+    categoryPrompt: `Select the category that best fits your confession, or choose Skip.`,
+    reviewPrompt: `Please review your confession and category before submitting.`,
+    reviewCategory: `Category`,
+    shortenedPreview: `Preview shortened. The full text will be submitted.`,
+    sessionExpired: `This draft has expired. Tap \u201CStart again\u201D to write a new one.`,
+    editing: `Starting a new draft. Please send the updated confession below.`,
+    replyPrompt: (tag2) => `\u{1F4AC} Replying to confession ${tag2}
 
-Our reviewers will look at it before it appears in the channel. You stay anonymous.`,
-    notAllowed: `You can't submit right now. If you think this is a mistake, contact the moderation team.`,
-    cancelled: `Cancelled. Send /start whenever you want to begin again.`,
-    name: (name) => `Your anonymous name is *${name}*.
+Write your comment in one message. It will be visible in the discussion, but your Telegram profile details will not be shown. Avoid including identifying information.
 
-It is generated on this device and cannot be traced back to your Telegram account.`,
+Send /cancel to stop.`,
+    replyEmpty: `Please write a comment before sending it.`,
+    replyUnavailable: `This confession is no longer available for replies.`,
+    replyNotAllowed: `You cannot comment right now. If you believe this is an error, please contact the moderation team.`,
+    replyPosted: (tag2) => `\u2705 Your comment on confession ${tag2} has been posted.`,
+    replyCancelled: `Reply cancelled.`,
+    commentNotice: (tag2, comment) => `\u{1F4AC} <b>New comment on your confession ${tag2}</b>
+
+<i>\u201C${comment}\u201D</i>`,
+    received: (ref) => `\u2705 *Submission received* \u2014 reference *${ref}*
+
+Your confession has been added to the moderation queue and will be reviewed before publication. We\u2019ll send you an update when a decision is made. Your Telegram profile details will not appear with a published confession.`,
+    notAllowed: `We\u2019re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
+    cancelled: `Submission cancelled. Nothing was sent.`,
+    name: (name) => `Your public display name is *${name}*.
+
+It is used to identify your posts in the app; your Telegram profile details are not shown publicly.`,
     privacy: [
-      `*Privacy*`,
-      `\xB7 Moderation staff see a confession only after it is queued; they never see your Telegram name.`,
-      `\xB7 We never publish your username, photo or phone number.`,
-      `\xB7 Confessions are stored until deleted by the moderation policy.`
+      `*Privacy and anonymity*`,
+      `\xB7 Your Telegram profile details are not displayed with published confessions.`,
+      `\xB7 Submissions are reviewed by the moderation team before publication.`,
+      `\xB7 Please avoid including names or other details that could identify you or someone else.`
     ].join("\n"),
     help: [
-      `*DBU Secret \u2014 commands*`,
-      `/start \u2014 welcome and menu`,
-      `/submit \u2014 write a confession`,
-      `/name \u2014 your anonymous name`,
-      `/notifications \u2014 what this bot messages you about`,
-      `/privacy \u2014 how anonymity works`,
-      `/cancel \u2014 stop the current confession`,
-      `/lang_en \xB7 /lang_am \u2014 language`
+      `*DBU Secret \u2014 Help*`,
+      `/start \u2014 open the welcome menu`,
+      `/submit \u2014 submit a confession`,
+      `/name \u2014 view your public display name`,
+      `/notifications \u2014 learn about bot notifications`,
+      `/privacy \u2014 read our privacy guidance`,
+      `/cancel \u2014 cancel the current submission or reply`,
+      // Escaped: in Telegram Markdown a bare "_" pair turns "en · /lang" into italics.
+      `/lang\\_en \xB7 /lang\\_am \u2014 change language`
     ].join("\n"),
-    language: (l) => l === "am" ? `\u124B\u1295\u124B \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language set to English.`,
+    language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
     notifications: [
-      `*Notifications from this bot*`,
-      `I message you here \u2014 never in the channel \u2014 when:`,
-      `\xB7 your confession reaches the review queue,`,
-      `\xB7 a moderator publishes it or sends it back,`,
-      `\xB7 someone replies to a confession you wrote.`,
-      `\xB7 a new confession is published (breaking-news alert).`,
+      `*Bot notifications*`,
+      `This bot may message you directly when:`,
+      `\xB7 your submission is received,`,
+      `\xB7 a decision is made about your submission,`,
+      `\xB7 someone comments on your confession, or`,
+      `\xB7 a new confession is published.`,
       ``,
-      `Replies never show who answered, and nothing here reveals your Telegram name. Block this bot whenever you want the messages to stop.`
-    ].join("\n")
+      `Notifications are sent in this private chat. Published posts do not display your Telegram profile details. You can stop receiving messages by blocking the bot.`
+    ].join("\n"),
+    buttons: {
+      open: "\u2728 Open DBU Secret",
+      write: "\u270D\uFE0F Write a confession",
+      writeAnother: "\u270D\uFE0F Write another",
+      startAgain: "\u270D\uFE0F Start again",
+      privacy: "\u{1F512} Privacy",
+      help: "\u2753 Help",
+      channel: "\u{1F4E3} Channel",
+      switchLanguage: "\u{1F310} \u12A0\u121B\u122D\u129B",
+      back: "\u25C0\uFE0F Back",
+      menu: "\u{1F3E0} Menu",
+      submit: "\u2705 Submit for review",
+      changeCategory: "\u{1F3F7}\uFE0F Change category",
+      editText: "\u270F\uFE0F Edit text",
+      cancel: "\u2716\uFE0F Cancel",
+      skip: "\u23ED\uFE0F Skip",
+      reply: "\u{1F4AC} Reply",
+      viewComments: "\u{1F440} View comments",
+      viewInApp: "\u{1F440} View in the app"
+    },
+    placeholders: {
+      confession: "Type your confession\u2026",
+      comment: "Write your comment\u2026"
+    },
+    toasts: {
+      sending: "\u23F3 Sending\u2026",
+      alreadySent: "\u2705 Already sent for review"
+    },
+    commands: [
+      { command: "start", description: "Welcome and main menu" },
+      { command: "submit", description: "Write a confession" },
+      { command: "privacy", description: "How your anonymity is protected" },
+      { command: "notifications", description: "What the bot will message you about" },
+      { command: "name", description: "Your anonymous display name" },
+      { command: "cancel", description: "Cancel what you are doing" },
+      { command: "help", description: "All commands" }
+    ]
   };
   const am = {
     welcome: (name) => [
-      `*\u12F0\u1265\u1228 \u1265\u122D\u1203\u1295 \u121D\u1235\u1322\u122E\u127D*`,
-      `_\u1260\u122B\u1235\u1205 \u1235\u121D \u1233\u12ED\u1206\u1295 \u1270\u1293\u1308\u122D\u1362_`,
+      `*\u12C8\u12F0 \u12F0\u1265\u1228 \u1265\u122D\u1203\u1295 \u121D\u1235\u1322\u122E\u127D \u12A5\u1295\u12B3\u1295 \u1260\u12F0\u1205\u1293 \u1218\u1321*`,
+      `_\u120D\u121D\u12F6\u127D\u12CE\u1295\u1293 \u1200\u1233\u1266\u127D\u12CE\u1295 \u1260\u1235\u121D-\u12A0\u120D\u1263\u1290\u1275 \u12EB\u12AB\u134D\u1209\u1362_`,
       ``,
-      `\u1260*${name}* \u1235\u121D \u1275\u133D\u134B\u1208\u1205 \u2014 \u12A8\u1274\u120C\u130D\u122B\u121D \u1218\u1208\u12EB\u1205 \u130B\u122D \u12E8\u121B\u12ED\u1308\u1293\u129D \u1260\u12D8\u1348\u1240\u12F0 \u12E8\u1270\u1218\u1228\u1320 \u1235\u121D\u1362`,
+      `\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE *${name}* \u1290\u12CD\u1362 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
       ``,
-      `\u12A8\u1273\u127D \u12EB\u1209\u1275\u1295 \u1241\u120D\u134E\u127D \u1260\u1218\u1320\u1240\u121D \u121D\u1235\u1322\u122D\u1205\u1295 \u133B\u134D \u12C8\u12ED\u121D \u121A\u1292 \u12A0\u1355\u1295 \u12A8\u134D\u1270\u1205 \u12E8\u12DB\u122C\u12CD\u1295 \u12A0\u1295\u1265\u1265\u1362`
+      `\u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1201\u1209\u121D \u121B\u1245\u1228\u1262\u12EB\u12CE\u127D \u12ED\u1308\u1218\u1308\u121B\u1209\u1362 \u121D\u1235\u1322\u122D \u1208\u121B\u1245\u1228\u1265\u1363 \u12E8\u1273\u1270\u1219 \u120D\u1325\u134E\u127D\u1295 \u1208\u121B\u1295\u1260\u1265 \u12C8\u12ED\u121D \u1235\u1208 \u130D\u120B\u12CA\u1290\u1275 \u1208\u121B\u12C8\u1245 \u12A8\u1273\u127D \u12EB\u1208\u12CD\u1295 \u121D\u1293\u120C \u12ED\u1320\u1240\u1219\u1362`
     ].join("\n"),
-    submitPrompt: `\u270D\uFE0F \u121B\u1233\u12C8\u1242\u12EB\u1205\u1295 \u1260\u12A0\u1295\u12F5 \u1218\u120D\u12A5\u12AD\u1275 \u120B\u12AD\u1362 \u12E8\u121A\u1348\u120D\u1308\u12CD\u1295 \u12EB\u1205\u120D \u1218\u133B\u134D \u1275\u127D\u120B\u1208\u1205 (\u1262\u12EB\u1295\u1235 ${MIN_LEN} \u134A\u12F0\u120B\u1275)\u1362
+    submitPrompt: `\u270D\uFE0F \u12A5\u1263\u12AD\u12CE \u121D\u1235\u1322\u122D\u12CE\u1295 \u1260\u12A0\u1295\u12F5 \u1218\u120D\u12A5\u12AD\u1275 \u12ED\u120B\u12A9 (\u1262\u12EB\u1295\u1235 ${MIN_LEN} \u1241\u121D\u134A\u12CE\u127D)\u1362
 
-\u1208\u121B\u124B\u1228\u1325 /cancel\u1362`,
-    tooShort: `\u121B\u1233\u12C8\u1242\u12EB \u1262\u12EB\u1295\u1235 ${MIN_LEN} \u134A\u12F0\u120B\u1275 \u12ED\u1348\u120D\u130B\u120D\u1362 \u12A5\u1295\u12F0\u1308\u1293 \u121E\u12AD\u122D \u12C8\u12ED\u121D /cancel\u1362`,
-    categoryPrompt: `\u121D\u12F5\u1265 \u121D\u1228\u1325 \u12C8\u12ED\u121D \u12DD\u1208\u120D\u1362`,
-    received: (ref) => `\u2705 \u12F0\u122D\u1237\u120D \u2014 \u121B\u1323\u1240\u123B *${ref}*
+\u1208\u121B\u124B\u1228\u1325 \u1260\u121B\u1295\u129B\u12CD\u121D \u130A\u12DC /cancel \u12ED\u120B\u12A9\u1362`,
+    tooShort: `\u12A5\u1263\u12AD\u12CE \u1262\u12EB\u1295\u1235 ${MIN_LEN} \u1241\u121D\u134A\u12CE\u127D \u12EB\u1209\u1275\u1295 \u133D\u1211\u134D \u12EB\u1235\u1308\u1261\u1362 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u121E\u12AD\u1229 \u12C8\u12ED\u121D \u1208\u121B\u124B\u1228\u1325 /cancel \u12ED\u120B\u12A9\u1362`,
+    categoryPrompt: `\u1208\u121D\u1235\u1322\u122D\u12CE \u1270\u1235\u121B\u121A \u12E8\u1206\u1290\u12CD\u1295 \u121D\u12F5\u1265 \u12ED\u121D\u1228\u1321 \u12C8\u12ED\u121D \u201C\u12DD\u1208\u120D\u201D \u12ED\u121D\u1228\u1321\u1362`,
+    reviewPrompt: `\u12A8\u121B\u1245\u1228\u1265\u12CE \u1260\u134A\u1275 \u121D\u1235\u1322\u122D\u12CE\u1295\u1293 \u121D\u12F5\u1261\u1295 \u12ED\u1308\u121D\u130D\u1219\u1362`,
+    reviewCategory: `\u121D\u12F5\u1265`,
+    shortenedPreview: `\u1245\u12F5\u1218 \u12A5\u12ED\u1273\u12CD \u1270\u1246\u122D\u1327\u120D\u1364 \u1219\u1209\u12CD \u133D\u1211\u134D \u12ED\u1240\u122D\u1263\u120D\u1362`,
+    sessionExpired: `\u12ED\u1205 \u1228\u1242\u1245 \u130A\u12DC\u12CD \u12A0\u120D\u134F\u120D\u1362 \u12A0\u12F2\u1235 \u1208\u1218\u133B\u134D \u201C\u12A5\u1295\u12F0\u1308\u1293 \u1300\u121D\u122D\u201D\u1295 \u12ED\u132B\u1291\u1362`,
+    editing: `\u12A0\u12F2\u1235 \u1228\u1242\u1245 \u12A5\u12E8\u1300\u1218\u122D\u1295 \u1290\u12CD\u1362 \u12A5\u1263\u12AD\u12CE \u12E8\u1270\u123B\u123B\u1208\u12CD\u1295 \u121D\u1235\u1322\u122D \u12A8\u1273\u127D \u12ED\u120B\u12A9\u1362`,
+    replyPrompt: (tag2) => `\u{1F4AC} \u1208 ${tag2} \u121D\u1235\u1322\u122D \u121D\u120B\u123D \u12A5\u12E8\u1230\u1321 \u1290\u12CD\u1362
 
-\u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1308\u121D\u130B\u121A\u12CE\u127D \u12ED\u1218\u1208\u12A8\u1271\u1273\u120D\u1362 \u121B\u1295\u1290\u1275\u1205 \u1270\u1320\u1265\u1246 \u12ED\u1246\u12EB\u120D\u1362`,
-    notAllowed: `\u12A0\u1201\u1295 \u121B\u1233\u12C8\u1242\u12EB \u1218\u120B\u12AD \u12A0\u1275\u127D\u120D\u121D\u1362 \u1235\u1205\u1270\u1275 \u12A8\u1206\u1290 \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u130D\u1299\u1362`,
-    cancelled: `\u1270\u1230\u122D\u12DF\u120D\u1362 \u12A5\u1295\u12F0\u1308\u1293 \u1208\u1218\u1300\u1218\u122D /start \u120B\u12AD\u1362`,
-    name: (name) => `\u12E8\u12A0\u1295\u1270 \u1235\u121D-\u12A0\u120D\u1263 \u1235\u121D *${name}* \u1290\u12CD\u1362
+\u12A0\u1235\u1270\u12EB\u12E8\u1275\u12CE\u1295 \u1260\u12A0\u1295\u12F5 \u1218\u120D\u12A5\u12AD\u1275 \u12ED\u133B\u1349\u1362 \u1260\u12CD\u12ED\u12ED\u1271 \u12CD\u1235\u1325 \u1208\u120C\u120E\u127D \u12ED\u1273\u12EB\u120D\u1364 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u130D\u1295 \u12A0\u12ED\u1273\u12ED\u121D\u1362 \u12A5\u122D\u1235\u12CE\u1295 \u120A\u1208\u12E9 \u12E8\u121A\u127D\u1209 \u1218\u1228\u1303\u12CE\u127D\u1295 \u12A0\u12EB\u12AB\u1275\u1271\u1362
 
-\u12A8\u1274\u120C\u130D\u122B\u121D \u1218\u1208\u12EB\u1205 \u130B\u122D \u120A\u1308\u1293\u129D \u12A0\u12ED\u127D\u120D\u121D\u1362`,
+\u1208\u121B\u124B\u1228\u1325 /cancel \u12ED\u120B\u12A9\u1362`,
+    replyEmpty: `\u12A5\u1263\u12AD\u12CE \u12A8\u1218\u120B\u12AD\u12CE \u1260\u134A\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u12ED\u133B\u1349\u1362`,
+    replyUnavailable: `\u1208\u12DA\u1205 \u121D\u1235\u1322\u122D \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1218\u1235\u1320\u1275 \u12A0\u12ED\u127B\u120D\u121D\u1362`,
+    replyNotAllowed: `\u1260\u12A0\u1201\u1291 \u130A\u12DC \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1218\u1235\u1320\u1275 \u12A0\u12ED\u127D\u1209\u121D\u1362 \u12ED\u1205 \u1235\u1205\u1270\u1275 \u12A5\u1295\u12F0\u1206\u1290 \u12AB\u1218\u1291 \u12A5\u1263\u12AD\u12CE \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u1290\u130B\u130D\u1229\u1362`,
+    replyPosted: (tag2) => `\u2705 \u1260 ${tag2} \u121D\u1235\u1322\u122D \u120B\u12ED \u12E8\u133B\u1349\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1273\u1275\u121F\u120D\u1362`,
+    replyCancelled: `\u121D\u120B\u1239 \u1270\u1230\u122D\u12DF\u120D\u1362`,
+    commentNotice: (tag2, comment) => `\u{1F4AC} <b>\u1260\u121D\u1235\u1322\u122D\u12CE ${tag2} \u120B\u12ED \u12A0\u12F2\u1235 \u12A0\u1235\u1270\u12EB\u12E8\u1275</b>
+
+<i>\u201C${comment}\u201D</i>`,
+    received: (ref) => `\u2705 *\u121B\u1245\u1228\u1262\u12EB\u12CE \u12F0\u122D\u1236\u1293\u120D* \u2014 \u121B\u1323\u1240\u123B *${ref}*
+
+\u121D\u1235\u1322\u122D\u12CE \u1208\u130D\u121D\u1308\u121B \u12C8\u12F0 \u1230\u120D\u1349 \u1270\u1328\u121D\u122F\u120D\u1364 \u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1261\u12F5\u1293\u127D\u1295 \u12ED\u1308\u1218\u130D\u1218\u12CB\u120D\u1362 \u12CD\u1233\u1294 \u1232\u12F0\u122D\u1235 \u1260\u12DA\u1205 \u1266\u1275 \u12A5\u1293\u1233\u12CD\u1245\u12CE\u1273\u1208\u1295\u1362 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u1273\u1270\u1218\u12CD \u121D\u1235\u1322\u122D \u120B\u12ED \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
+    notAllowed: `\u1260\u12A0\u1201\u1291 \u130A\u12DC \u12A8\u12DA\u1205 \u1218\u1208\u12EB \u121B\u1245\u1228\u1262\u12EB \u1218\u1240\u1260\u120D \u12A0\u1295\u127D\u120D\u121D\u1362 \u12ED\u1205 \u1235\u1205\u1270\u1275 \u12A5\u1295\u12F0\u1206\u1290 \u12AB\u1218\u1291 \u12A5\u1263\u12AD\u12CE \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u1290\u130B\u130D\u1229\u1362`,
+    cancelled: `\u121B\u1245\u1228\u1262\u12EB\u12CD \u1270\u1230\u122D\u12DF\u120D\u1362 \u121D\u1295\u121D \u12A0\u120D\u1270\u120B\u12A8\u121D\u1362`,
+    name: (name) => `\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE *${name}* \u1290\u12CD\u1362
+
+\u1260\u1218\u1270\u130D\u1260\u122A\u12EB\u12CD \u12CD\u1235\u1325 \u120D\u1325\u134E\u127D\u12CE\u1295 \u1208\u1218\u1208\u12E8\u1275 \u12ED\u1320\u1245\u121B\u120D\u1364 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
     privacy: [
-      `*\u130D\u120B\u12CA\u1290\u1275*`,
-      `\xB7 \u1308\u121D\u130B\u121A\u12CE\u127D \u12E8\u1274\u120C\u130D\u122B\u121D \u1235\u121D\u1205\u1295 \u12A0\u12EB\u12E9\u121D\u1362`,
-      `\xB7 \u12E8\u1270\u1320\u1243\u121A \u1235\u121D\u1363 \u134E\u1276 \u12C8\u12ED\u121D \u1235\u120D\u12AD \u1241\u1325\u122D \u12A0\u1295\u1308\u120D\u133D\u121D\u1362`,
-      `\xB7 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1260\u130D\u121D\u1308\u121B \u1218\u1218\u122A\u12EB\u12CD \u1218\u1220\u1228\u1275 \u12ED\u1240\u1218\u1323\u1209\u1362`
+      `*\u130D\u120B\u12CA\u1290\u1275\u1293 \u1235\u121D-\u12A0\u120D\u1263\u1290\u1275*`,
+      `\xB7 \u121D\u1235\u1322\u122D\u12CE \u1232\u1273\u1270\u121D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
+      `\xB7 \u121B\u1245\u1228\u1262\u12EB\u12CE\u127D \u12A8\u1218\u1273\u1270\u121B\u1278\u12CD \u1260\u134A\u1275 \u1260\u130D\u121D\u1308\u121B \u1261\u12F5\u1295 \u12ED\u1218\u1228\u1218\u122B\u1209\u1362`,
+      `\xB7 \u12A5\u122D\u1235\u12CE\u1295 \u12C8\u12ED\u121D \u120C\u120B \u1230\u12CD\u1295 \u120A\u1208\u12E9 \u12E8\u121A\u127D\u1209 \u1235\u121E\u127D\u1295\u1293 \u12DD\u122D\u12DD\u122E\u127D\u1295 \u12A8\u121B\u1235\u1308\u1263\u1275 \u12ED\u1246\u1320\u1261\u1362`
     ].join("\n"),
     help: [
-      `*\u12F0\u1265\u1228 \u1265\u122D\u1203\u1295 \u121D\u1235\u1322\u122E\u127D \u2014 \u1275\u12D5\u12DB\u12DE\u127D*`,
-      `/start \u2014 \u1218\u130D\u1262\u12EB\u1293 \u121D\u1293\u120C`,
-      `/submit \u2014 \u121B\u1233\u12C8\u1242\u12EB \u133B\u134D`,
-      `/name \u2014 \u1235\u121D-\u12A0\u120D\u1263 \u1235\u121D\u1205`,
-      `/notifications \u2014 \u1266\u1271 \u1235\u1208\u121A\u120D\u12AB\u1278\u12CD \u1218\u120D\u12A5\u12AD\u1276\u127D`,
-      `/privacy \u2014 \u121B\u1295\u1290\u1275 \u12A5\u1295\u12F4\u1275 \u12A5\u1295\u12F0\u121A\u1320\u1260\u1245`,
-      `/cancel \u2014 \u1218\u133B\u134D \u12A0\u1241\u121D`,
-      `/lang_en \xB7 /lang_am \u2014 \u124B\u1295\u124B`
+      `*\u12F0\u1265\u1228 \u1265\u122D\u1203\u1295 \u121D\u1235\u1322\u122E\u127D \u2014 \u12A5\u1308\u12DB*`,
+      `/start \u2014 \u12E8\u1218\u130D\u1262\u12EB \u121D\u1293\u120C\u1295 \u12AD\u1348\u1275`,
+      `/submit \u2014 \u121D\u1235\u1322\u122D \u12A0\u1245\u122D\u1265`,
+      `/name \u2014 \u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u1205\u1295 \u1270\u1218\u120D\u12A8\u1275`,
+      `/notifications \u2014 \u1235\u1208 \u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u12A5\u12C8\u1245`,
+      `/privacy \u2014 \u12E8\u130D\u120B\u12CA\u1290\u1275 \u1218\u1218\u122A\u12EB\u1295 \u12A0\u1295\u1265\u1265`,
+      `/cancel \u2014 \u121B\u1245\u1228\u1262\u12EB\u1295 \u12C8\u12ED\u121D \u121D\u120B\u123D\u1295 \u1230\u122D\u12DD`,
+      `/lang\\_en \xB7 /lang\\_am \u2014 \u124B\u1295\u124B \u1240\u12ED\u122D`
     ].join("\n"),
-    language: (l) => l === "am" ? `\u124B\u1295\u124B \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language set to English.`,
+    language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
     notifications: [
-      `*\u12E8\u12DA\u1205 \u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D*`,
-      `\u12A5\u12DA\u1205 \u1265\u127B \u12A5\u1290\u130D\u122D\u1203\u1208\u1201 \u2014 \u1260\u127B\u1293\u1209 \u12CD\u1235\u1325 \u12A0\u12ED\u12F0\u1208\u121D\u1366`,
-      `\xB7 \u121B\u1233\u12C8\u1242\u12EB\u1205 \u12C8\u12F0 \u130D\u121D\u1308\u121B \u1230\u120D\u134D \u1232\u1308\u1263\u1363`,
-      `\xB7 \u1308\u121D\u130B\u121A \u1232\u12EB\u1275\u121D \u12C8\u12ED\u121D \u1218\u120D\u1236 \u1232\u120D\u12AD\u1363`,
-      `\xB7 \u12A0\u1295\u12F5 \u1230\u12CD \u1208\u133B\u134D\u12A8\u12CD \u121B\u1233\u12C8\u1242\u12EB \u1232\u1218\u120D\u1235\u1362`,
-      `\xB7 \u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D (\u12A0\u1235\u1278\u12B3\u12ED \u12DC\u1293)\u1362`,
+      `*\u12E8\u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D*`,
+      `\u1266\u1271 \u1260\u130D\u120D \u12CD\u12ED\u12ED\u1275 \u12E8\u121A\u12A8\u1270\u1209\u1275\u1295 \u12DD\u1218\u1293\u12CE\u127D \u120A\u120D\u12AD\u120D\u12CE \u12ED\u127D\u120B\u120D\u1366`,
+      `\xB7 \u121B\u1245\u1228\u1262\u12EB\u12CE \u1232\u12F0\u122D\u1235\u1363`,
+      `\xB7 \u1235\u1208 \u121B\u1245\u1228\u1262\u12EB\u12CE \u12CD\u1233\u1294 \u1232\u12F0\u1228\u130D\u1363`,
+      `\xB7 \u1260\u121D\u1235\u1322\u122D\u12CE \u120B\u12ED \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1232\u133B\u134D\u1363 \u12C8\u12ED\u121D`,
+      `\xB7 \u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D\u1362`,
       ``,
-      `\u1218\u120D\u1236\u127D \u121B\u1295 \u12A5\u1295\u12F0\u1218\u1208\u1230 \u12A0\u12EB\u1233\u12E9\u121D\u1363 \u12A5\u12DA\u1205\u121D \u12E8\u1274\u120C\u130D\u122B\u121D \u1235\u121D\u1205 \u12A0\u12ED\u1273\u12ED\u121D\u1362 \u1218\u120D\u12A5\u12AD\u1276\u1279\u1295 \u121B\u1246\u121D \u1235\u1275\u1348\u120D\u130D \u1266\u1271\u1295 \u12A0\u130D\u12F5\u1362`
-    ].join("\n")
+      `\u1260\u1215\u12DD\u1265 \u12E8\u121A\u1273\u1270\u1219 \u120D\u1325\u134E\u127D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE\u1295 \u12A0\u12EB\u1233\u12E9\u121D\u1362 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u121B\u1246\u121D \u12A8\u1348\u1208\u1309 \u1266\u1271\u1295 \u121B\u1308\u12F5 \u12ED\u127D\u120B\u1209\u1362`
+    ].join("\n"),
+    buttons: {
+      open: "\u2728 DBU Secret \u12AD\u1348\u1275",
+      write: "\u270D\uFE0F \u121D\u1235\u1322\u122D \u133B\u134D",
+      writeAnother: "\u270D\uFE0F \u120C\u120B \u133B\u134D",
+      startAgain: "\u270D\uFE0F \u12A5\u1295\u12F0\u1308\u1293 \u1300\u121D\u122D",
+      privacy: "\u{1F512} \u130D\u120B\u12CA\u1290\u1275",
+      help: "\u2753 \u12A5\u1308\u12DB",
+      channel: "\u{1F4E3} \u127B\u1293\u120D",
+      switchLanguage: "\u{1F310} English",
+      back: "\u25C0\uFE0F \u1270\u1218\u1208\u1235",
+      menu: "\u{1F3E0} \u121D\u1293\u120C",
+      submit: "\u2705 \u1208\u130D\u121D\u1308\u121B \u12A0\u1245\u122D\u1265",
+      changeCategory: "\u{1F3F7}\uFE0F \u121D\u12F5\u1265 \u1240\u12ED\u122D",
+      editText: "\u270F\uFE0F \u133D\u1211\u1349\u1295 \u12A0\u1235\u1270\u12AB\u12AD\u120D",
+      cancel: "\u2716\uFE0F \u1230\u122D\u12DD",
+      skip: "\u23ED\uFE0F \u12DD\u1208\u120D",
+      reply: "\u{1F4AC} \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1235\u1325",
+      viewComments: "\u{1F440} \u12A0\u1235\u1270\u12EB\u12E8\u1276\u127D\u1295 \u1270\u1218\u120D\u12A8\u1275",
+      viewInApp: "\u{1F440} \u1260\u1218\u1270\u130D\u1260\u122A\u12EB\u12CD \u1270\u1218\u120D\u12A8\u1275"
+    },
+    placeholders: {
+      confession: "\u121D\u1235\u1322\u122D\u12CE\u1295 \u12ED\u133B\u1349\u2026",
+      comment: "\u12A0\u1235\u1270\u12EB\u12E8\u1275\u12CE\u1295 \u12ED\u133B\u1349\u2026"
+    },
+    toasts: {
+      sending: "\u23F3 \u1260\u1218\u120B\u12AD \u120B\u12ED\u2026",
+      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1208\u130D\u121D\u1308\u121B \u1270\u120D\u12B3\u120D"
+    },
+    commands: [
+      { command: "start", description: "\u1218\u130D\u1262\u12EB\u1293 \u12CB\u1293 \u121D\u1293\u120C" },
+      { command: "submit", description: "\u121D\u1235\u1322\u122D \u133B\u134D" },
+      { command: "privacy", description: "\u1235\u121D-\u12A0\u120D\u1263\u1290\u1275\u12CE \u12A5\u1295\u12F4\u1275 \u12A5\u1295\u12F0\u121A\u1320\u1260\u1245" },
+      { command: "notifications", description: "\u1266\u1271 \u1235\u1208\u121A\u120D\u12AB\u1278\u12CD \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D" },
+      { command: "name", description: "\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE" },
+      { command: "cancel", description: "\u12E8\u1300\u1218\u1229\u1275\u1295 \u1202\u12F0\u1275 \u1230\u122D\u12DD" },
+      { command: "help", description: "\u1201\u1209\u121D \u1275\u12D5\u12DB\u12DE\u127D" }
+    ]
   };
   return lang2 === "am" ? am : en;
 }
+function miniAppUrl2() {
+  return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+}
+function miniAppPostUrl(number) {
+  const base = miniAppUrl2();
+  if (!number) return base;
+  try {
+    const url = new URL(base);
+    url.searchParams.set("post", String(number));
+    return url.toString();
+  } catch {
+    return base;
+  }
+}
 function mainMenu(lang2) {
-  const miniAppUrl2 = process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
-  const rows = [
-    [Markup.button.webApp(lang2 === "am" ? "\u2728 DBU Secret \u12AD\u1348\u1275" : "\u2728 Open DBU Secret", miniAppUrl2)],
-    [Markup.button.callback(lang2 === "am" ? "\u270D\uFE0F \u121B\u1233\u12C8\u1242\u12EB \u133B\u134D" : "\u270D\uFE0F Write a confession", "write")],
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([
+    [Markup.button.webApp(b.open, miniAppUrl2())],
+    [Markup.button.callback(b.write, "write")],
+    [Markup.button.callback(b.privacy, "privacy"), Markup.button.callback(b.help, "help")],
     [
-      Markup.button.url(lang2 === "am" ? "\u{1F4D6} \u127B\u1293\u120D" : "\u{1F4D6} Channel", process.env.TELEGRAM_CHANNEL_URL ?? "https://t.me/dbuconfessions"),
-      Markup.button.callback(lang2 === "am" ? "\u{1F512} \u130D\u120B\u12CA\u1290\u1275" : "\u{1F512} Privacy", "privacy")
-    ],
-    [Markup.button.callback(lang2 === "am" ? "\u{1F310} English" : "\u{1F310} \u12A0\u121B\u122D\u129B", "lang")]
-  ];
-  return Markup.inlineKeyboard(rows);
+      Markup.button.url(b.channel, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL),
+      Markup.button.callback(b.switchLanguage, "lang")
+    ]
+  ]);
+}
+function infoKeyboard(lang2, openedFrom) {
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(openedFrom === "menu" ? b.back : b.menu, "menu"),
+    Markup.button.callback(b.write, "write")
+  ]]);
+}
+function restartKeyboard(lang2) {
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(b.startAgain, "write"),
+    Markup.button.callback(b.menu, "menu")
+  ]]);
+}
+function submittedKeyboard(lang2) {
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([
+    [Markup.button.webApp(b.open, miniAppUrl2())],
+    [Markup.button.callback(b.writeAnother, "write")]
+  ]);
+}
+function commentNoticeKeyboard(lang2, confession) {
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(b.reply, `reply:${confession.id}`),
+    Markup.button.webApp(b.viewComments, miniAppPostUrl(confession.confessionNumber))
+  ]]);
+}
+function confessionTag(number, lang2) {
+  if (number) return `#${String(number).padStart(4, "0")}`;
+  return lang2 === "am" ? "\u12ED\u1205 \u121D\u1235\u1322\u122D" : "this confession";
+}
+function escapeHtml2(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function commentPreview(value, max = 180) {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}\u2026` : flat;
+}
+function categoryName(category, lang2) {
+  return lang2 === "am" ? category.nameAm : category.nameEn;
+}
+function categoryLabel(category, lang2) {
+  const emoji = CATEGORY_EMOJI[category.slug];
+  return emoji ? `${emoji} ${categoryName(category, lang2)}` : categoryName(category, lang2);
+}
+function pairUp(items) {
+  const rows = [];
+  let waiting;
+  for (const { button, wide } of items) {
+    if (wide) {
+      rows.push([button]);
+    } else if (waiting === void 0) {
+      waiting = button;
+    } else {
+      rows.push([waiting, button]);
+      waiting = void 0;
+    }
+  }
+  if (waiting !== void 0) rows.push([waiting]);
+  return rows;
 }
 async function categoriesKeyboard(lang2) {
   const categories = await prisma.category.findMany({ orderBy: { sortOrder: "asc" } });
-  const rows = categories.map((category) => [
-    Markup.button.callback(lang2 === "am" ? category.nameAm : category.nameEn, `cat:${category.slug}`)
-  ]);
-  rows.push([Markup.button.callback(lang2 === "am" ? "\u12DD\u1208\u120D" : "Skip", "cat:skip")]);
+  const b = tr(lang2).buttons;
+  const rows = pairUp(
+    categories.map((category) => ({
+      button: Markup.button.callback(categoryLabel(category, lang2), `cat:${category.slug}`),
+      wide: Array.from(categoryName(category, lang2)).length > LONG_CATEGORY_NAME
+    }))
+  );
+  rows.push([Markup.button.callback(b.skip, "cat:skip"), Markup.button.callback(b.cancel, "confession:cancel")]);
   return Markup.inlineKeyboard(rows);
+}
+function reviewKeyboard(lang2, slug) {
+  const b = tr(lang2).buttons;
+  const confirm = `confession:confirm:${slug}`;
+  return Markup.inlineKeyboard([
+    [Markup.button.callback(b.submit, Buffer.byteLength(confirm) <= 64 ? confirm : "confession:confirm")],
+    [
+      Markup.button.callback(b.changeCategory, "confession:category"),
+      Markup.button.callback(b.editText, "confession:edit")
+    ],
+    [Markup.button.callback(b.cancel, "confession:cancel")]
+  ]);
+}
+function callbackMessage(ctx) {
+  return ctx.callbackQuery && "message" in ctx.callbackQuery ? ctx.callbackQuery.message : void 0;
+}
+function repliedDraft(ctx) {
+  const message = callbackMessage(ctx);
+  if (!message || !("reply_to_message" in message)) return void 0;
+  const replied = message.reply_to_message;
+  return replied?.text?.trim() || void 0;
+}
+function callbackMessageKey(ctx) {
+  const message = callbackMessage(ctx);
+  return message ? `${message.chat.id}:${message.message_id}` : void 0;
+}
+async function ack(ctx, text, alert = false) {
+  try {
+    await ctx.answerCbQuery(text, alert ? { show_alert: true } : void 0);
+  } catch {
+  }
+}
+async function show(ctx, text, keyboard, markdown = false) {
+  const extra = { ...markdown ? { parse_mode: "Markdown" } : {}, ...keyboard };
+  try {
+    await ctx.editMessageText(text, extra);
+  } catch (error) {
+    if (/message is not modified/i.test(String(error?.message))) return;
+    await ctx.reply(text, extra);
+  }
+}
+async function syncBotMenu(telegram) {
+  try {
+    await telegram.setMyCommands(tr("en").commands);
+    await telegram.setMyCommands(tr("am").commands, { language_code: "am" });
+    const current2 = await telegram.getChatMenuButton();
+    if (current2.type !== "web_app") {
+      await telegram.setChatMenuButton({
+        menuButton: { type: "web_app", text: "Open", web_app: { url: miniAppUrl2() } }
+      });
+    }
+  } catch (error) {
+    console.warn(`[bot] Could not update the command list or menu button: ${error.message}`);
+  }
 }
 function createBot(token) {
   const bot = new Telegraf(token);
   bot.use(session({ defaultSession: () => ({}) }));
+  bot.catch((error, ctx) => {
+    console.error(`[bot] Failed to handle update ${ctx.update.update_id}: ${error.message}`);
+  });
+  const submitting = /* @__PURE__ */ new Set();
+  const submitted = /* @__PURE__ */ new Map();
+  function rememberSubmitted(key) {
+    const now = Date.now();
+    for (const [other, at] of submitted) {
+      if (now - at > SUBMITTED_LOCK_MS) submitted.delete(other);
+    }
+    submitted.set(key, now);
+  }
   async function userLanguage(ctx) {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
     return existing?.language === "am" ? "am" : "en";
   }
+  function welcomeText(ctx, lang2) {
+    return tr(lang2).welcome(anonymousNameFor(ctx.from?.id ?? 0));
+  }
   async function showWelcome(ctx, lang2) {
-    const name = anonymousNameFor(ctx.from?.id ?? 0);
-    const copy = tr(lang2);
-    await ctx.reply(copy.welcome(name), { parse_mode: "Markdown", ...mainMenu(lang2) });
+    await ctx.reply(welcomeText(ctx, lang2), { parse_mode: "Markdown", ...mainMenu(lang2) });
   }
   async function startWriting(ctx, lang2) {
+    ctx.session.reply = void 0;
     ctx.session.submit = { language: lang2 };
-    await ctx.reply(tr(lang2).submitPrompt, Markup.forceReply());
+    await ctx.reply(tr(lang2).submitPrompt, Markup.forceReply().placeholder(tr(lang2).placeholders.confession));
+  }
+  async function submitDraft(ctx, slugFromButton) {
+    const state = ctx.session.submit;
+    const lang2 = state?.language ?? await userLanguage(ctx);
+    const content = repliedDraft(ctx) ?? state?.content;
+    const slug = slugFromButton ?? state?.categorySlug;
+    await ack(ctx);
+    if (!content || content.length < MIN_LEN || !slug) {
+      await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
+      return false;
+    }
+    const user = await prisma.user.upsert({
+      where: { telegramId: ctx.from?.id ?? 0 },
+      update: {},
+      create: { telegramId: ctx.from?.id ?? 0, language: lang2 }
+    });
+    if (user.isBanned) {
+      ctx.session.submit = void 0;
+      await show(ctx, tr(lang2).notAllowed, Markup.inlineKeyboard([]));
+      return false;
+    }
+    const category = slug === "skip" ? null : await prisma.category.findUnique({ where: { slug } });
+    if (slug !== "skip" && !category) {
+      ctx.session.submit = void 0;
+      await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
+      return false;
+    }
+    const confession = await prisma.confession.create({
+      data: {
+        content,
+        language: lang2,
+        status: "pending",
+        authorId: user.id,
+        categoryId: category?.id
+      }
+    });
+    ctx.session.submit = void 0;
+    const adminIds = (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? "").split(",").map((v) => v.trim()).filter((v) => /^\d+$/.test(v));
+    if (adminIds.length > 0) {
+      const adminUrl = process.env.ADMIN_URL?.trim() || "https://dbu-secret-bot.vercel.app/admin";
+      const reviewUrl = new URL(adminUrl);
+      reviewUrl.searchParams.set("review", confession.id);
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const snippet = esc(content.replace(/\s+/g, " ").trim().slice(0, 200));
+      const cat = esc(category?.nameEn ?? "Other");
+      const msg = `\u{1F4E5} <b>New confession for review</b>
+
+<b>Category:</b> ${cat}
+
+<i>\u201C${snippet}\u201D</i>`;
+      await Promise.allSettled(
+        adminIds.map(
+          (adminId) => bot.telegram.sendMessage(adminId, msg, {
+            parse_mode: "HTML",
+            ...Markup.inlineKeyboard([[Markup.button.url("\u{1F6E1}\uFE0F Review in staff console", reviewUrl.toString())]])
+          })
+        )
+      );
+    }
+    await show(ctx, tr(lang2).received(confession.id.slice(0, 6).toUpperCase()), submittedKeyboard(lang2), true);
+    return true;
   }
   bot.start(async (ctx) => {
     if (!ctx.from) return;
@@ -1418,7 +2098,7 @@ function createBot(token) {
   });
   bot.command("help", async (ctx) => {
     const lang2 = await userLanguage(ctx);
-    await ctx.reply(tr(lang2).help, { parse_mode: "Markdown" });
+    await ctx.reply(tr(lang2).help, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
   });
   bot.command("submit", async (ctx) => {
     const lang2 = await userLanguage(ctx);
@@ -1430,16 +2110,22 @@ function createBot(token) {
   });
   bot.command("privacy", async (ctx) => {
     const lang2 = await userLanguage(ctx);
-    await ctx.reply(tr(lang2).privacy, { parse_mode: "Markdown" });
+    await ctx.reply(tr(lang2).privacy, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
   });
   bot.command("notifications", async (ctx) => {
     const lang2 = await userLanguage(ctx);
-    await ctx.reply(tr(lang2).notifications, { parse_mode: "Markdown" });
+    await ctx.reply(tr(lang2).notifications, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
   });
   bot.command("cancel", async (ctx) => {
     const lang2 = await userLanguage(ctx);
+    const cancellingReply = Boolean(ctx.session.reply);
     ctx.session.submit = void 0;
-    await ctx.reply(tr(lang2).cancelled);
+    ctx.session.reply = void 0;
+    if (cancellingReply) {
+      await ctx.reply(tr(lang2).replyCancelled, Markup.inlineKeyboard([[Markup.button.callback(tr(lang2).buttons.menu, "menu")]]));
+    } else {
+      await ctx.reply(tr(lang2).cancelled, restartKeyboard(lang2));
+    }
   });
   bot.command("lang_en", async (ctx) => {
     await prisma.user.upsert({
@@ -1458,14 +2144,24 @@ function createBot(token) {
     await ctx.reply(tr("am").language("am"));
   });
   bot.action("write", async (ctx) => {
-    await ctx.answerCbQuery();
+    await ack(ctx);
     const lang2 = await userLanguage(ctx);
     await startWriting(ctx, lang2);
   });
-  bot.action("privacy", async (ctx) => {
-    await ctx.answerCbQuery();
+  bot.action("menu", async (ctx) => {
+    await ack(ctx);
     const lang2 = await userLanguage(ctx);
-    await ctx.reply(tr(lang2).privacy, { parse_mode: "Markdown" });
+    await show(ctx, welcomeText(ctx, lang2), mainMenu(lang2), true);
+  });
+  bot.action("privacy", async (ctx) => {
+    await ack(ctx);
+    const lang2 = await userLanguage(ctx);
+    await show(ctx, tr(lang2).privacy, infoKeyboard(lang2, "menu"), true);
+  });
+  bot.action("help", async (ctx) => {
+    await ack(ctx);
+    const lang2 = await userLanguage(ctx);
+    await show(ctx, tr(lang2).help, infoKeyboard(lang2, "menu"), true);
   });
   bot.action("lang", async (ctx) => {
     const lang2 = await userLanguage(ctx) === "am" ? "en" : "am";
@@ -1474,82 +2170,187 @@ function createBot(token) {
       update: { language: lang2 },
       create: { telegramId: ctx.from?.id ?? 0, language: lang2 }
     });
-    await ctx.answerCbQuery();
-    await ctx.reply(tr(lang2).language(lang2));
-    await showWelcome(ctx, lang2);
+    await ack(ctx, tr(lang2).language(lang2));
+    await show(ctx, welcomeText(ctx, lang2), mainMenu(lang2), true);
   });
   bot.action(/^cat:(.+)$/, async (ctx) => {
     const slug = ctx.match[1] ?? "skip";
-    const lang2 = await userLanguage(ctx);
     const state = ctx.session.submit;
-    await ctx.answerCbQuery();
-    const replyMessage = ctx.callbackQuery && "message" in ctx.callbackQuery && ctx.callbackQuery.message && "reply_to_message" in ctx.callbackQuery.message ? ctx.callbackQuery.message.reply_to_message : void 0;
-    const content = state?.content ?? replyMessage?.text?.trim();
+    const lang2 = state?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    const content = repliedDraft(ctx) ?? state?.content;
     if (!content || content.length < MIN_LEN) {
-      await ctx.reply(lang2 === "am" ? "\u121B\u1233\u12C8\u1242\u12EB\u1205\u1295 \u133D\u1348\u1205 \u120B\u12AD\u1362" : "Write your confession first, then send it as a message.");
-      return;
-    }
-    const user = await prisma.user.upsert({
-      where: { telegramId: ctx.from?.id ?? 0 },
-      update: {},
-      create: { telegramId: ctx.from?.id ?? 0, language: state?.language ?? lang2 }
-    });
-    if (user.isBanned) {
-      ctx.session.submit = void 0;
-      await ctx.reply(tr(lang2).notAllowed);
+      await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
       return;
     }
     const category = slug === "skip" ? null : await prisma.category.findUnique({ where: { slug } });
-    const confession = await prisma.confession.create({
-      data: {
-        content,
-        language: state?.language ?? lang2,
-        status: "pending",
-        authorId: user.id,
-        categoryId: category?.id
-      }
-    });
-    ctx.session.submit = void 0;
-    await ctx.reply(tr(lang2).received(confession.id.slice(0, 6).toUpperCase()), { parse_mode: "Markdown" });
-    const adminIds = (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? "").split(",").map((v) => v.trim()).filter((v) => /^\d+$/.test(v));
-    if (adminIds.length > 0) {
-      const adminUrl = process.env.ADMIN_URL?.trim() || "https://dbu-secret-bot.vercel.app/admin";
-      const reviewUrl = new URL(adminUrl);
-      reviewUrl.searchParams.set("review", confession.id);
-      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const snippet = esc(content.replace(/\s+/g, " ").trim().slice(0, 200));
-      const cat = esc(category?.nameEn ?? "Other");
-      const msg = `\u{1F6CE}\uFE0F <b>New confession waiting for review</b>
-
-<b>Topic:</b> ${cat}
-
-<i>\u201C${snippet}\u201D</i>`;
-      await Promise.allSettled(
-        adminIds.map(
-          (adminId) => bot.telegram.sendMessage(adminId, msg, {
-            parse_mode: "HTML",
-            ...Markup.inlineKeyboard([[Markup.button.url("Review & decide", reviewUrl.toString())]])
-          })
-        )
-      );
+    if (slug !== "skip" && !category) {
+      await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
+      return;
     }
+    ctx.session.submit = {
+      content,
+      language: lang2,
+      categorySlug: category?.slug ?? "skip"
+    };
+    const contentChars = Array.from(content);
+    const preview2 = contentChars.slice(0, 2500).join("");
+    const wasShortened = contentChars.length > 2500;
+    const categoryText = category ? categoryLabel(category, lang2) : `\u{1F5C2}\uFE0F ${lang2 === "am" ? "\u120C\u120B" : "Other"}`;
+    const copy = tr(lang2);
+    const reviewMessage = [
+      copy.reviewPrompt,
+      "",
+      `${copy.reviewCategory}: ${categoryText}`,
+      "",
+      preview2,
+      ...wasShortened ? ["", copy.shortenedPreview] : []
+    ].join("\n");
+    await show(ctx, reviewMessage, reviewKeyboard(lang2, category?.slug ?? "skip"));
+  });
+  bot.action(/^reply:(.+)$/, async (ctx) => {
+    const confessionId = ctx.match[1];
+    const confession = await prisma.confession.findUnique({
+      where: { id: confessionId },
+      select: { id: true, status: true, confessionNumber: true }
+    });
+    const lang2 = await userLanguage(ctx);
+    if (!confession || confession.status !== "published") {
+      await ack(ctx, tr(lang2).replyUnavailable, true);
+      return;
+    }
+    ctx.session.submit = void 0;
+    ctx.session.reply = {
+      confessionId: confession.id,
+      language: lang2
+    };
+    await ack(ctx);
+    await ctx.reply(
+      tr(lang2).replyPrompt(confessionTag(confession.confessionNumber, lang2)),
+      Markup.forceReply().placeholder(tr(lang2).placeholders.comment)
+    );
+  });
+  bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
+    const key = callbackMessageKey(ctx);
+    if (key && (submitting.has(key) || submitted.has(key))) {
+      const lang2 = ctx.session.submit?.language ?? await userLanguage(ctx);
+      await ack(ctx, submitting.has(key) ? tr(lang2).toasts.sending : tr(lang2).toasts.alreadySent);
+      return;
+    }
+    if (key) submitting.add(key);
+    try {
+      if (await submitDraft(ctx, ctx.match[1]) && key) rememberSubmitted(key);
+    } finally {
+      if (key) submitting.delete(key);
+    }
+  });
+  bot.action("confession:category", async (ctx) => {
+    const state = ctx.session.submit;
+    const lang2 = state?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    const content = repliedDraft(ctx) ?? state?.content;
+    if (!content || content.length < MIN_LEN) {
+      await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
+      return;
+    }
+    await show(ctx, tr(lang2).categoryPrompt, await categoriesKeyboard(lang2));
+  });
+  bot.action("confession:edit", async (ctx) => {
+    const lang2 = ctx.session.submit?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    await show(ctx, tr(lang2).editing, Markup.inlineKeyboard([]));
+    await startWriting(ctx, lang2);
+  });
+  bot.action("confession:cancel", async (ctx) => {
+    const lang2 = ctx.session.submit?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    ctx.session.submit = void 0;
+    await show(ctx, tr(lang2).cancelled, restartKeyboard(lang2));
   });
   bot.on("text", async (ctx) => {
     const lang2 = await userLanguage(ctx);
+    const replyState = ctx.session.reply;
+    if (replyState) {
+      const content = ctx.message.text.trim();
+      if (!content) {
+        await ctx.reply(
+          tr(replyState.language).replyEmpty,
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment)
+        );
+        return;
+      }
+      const confession = await prisma.confession.findUnique({
+        where: { id: replyState.confessionId },
+        select: {
+          id: true,
+          status: true,
+          confessionNumber: true,
+          author: { select: { id: true, telegramId: true, language: true } }
+        }
+      });
+      if (!confession || confession.status !== "published") {
+        ctx.session.reply = void 0;
+        await ctx.reply(tr(replyState.language).replyUnavailable);
+        return;
+      }
+      const user = await prisma.user.upsert({
+        where: { telegramId: ctx.from?.id ?? 0 },
+        update: {},
+        create: { telegramId: ctx.from?.id ?? 0, language: replyState.language },
+        select: { id: true, isBanned: true }
+      });
+      if (user.isBanned) {
+        ctx.session.reply = void 0;
+        await ctx.reply(tr(replyState.language).replyNotAllowed);
+        return;
+      }
+      await prisma.comment.create({
+        data: { confessionId: confession.id, authorId: user.id, content }
+      });
+      ctx.session.reply = void 0;
+      const tag2 = confessionTag(confession.confessionNumber, replyState.language);
+      await ctx.reply(
+        tr(replyState.language).replyPosted(tag2),
+        Markup.inlineKeyboard([[
+          Markup.button.webApp(tr(replyState.language).buttons.viewInApp, miniAppPostUrl(confession.confessionNumber))
+        ]])
+      );
+      if (confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
+        const ownerLang = confession.author.language === "am" ? "am" : "en";
+        const quotedComment = escapeHtml2(commentPreview(content));
+        const notice = tr(ownerLang).commentNotice(
+          confessionTag(confession.confessionNumber, ownerLang),
+          quotedComment
+        );
+        try {
+          await bot.telegram.sendMessage(String(confession.author.telegramId), notice, {
+            parse_mode: "HTML",
+            ...commentNoticeKeyboard(ownerLang, confession)
+          });
+        } catch (error) {
+          console.warn(`[bot] Could not notify confession author about a comment: ${error.message}`);
+        }
+      }
+      return;
+    }
     const state = ctx.session.submit;
     const replyTo = "reply_to_message" in ctx.message ? ctx.message.reply_to_message : void 0;
     const isReplyToBot = Boolean(replyTo?.from?.is_bot);
     if (!state && !isReplyToBot) {
-      await ctx.reply(tr(lang2).help, { parse_mode: "Markdown" });
+      await ctx.reply(tr(lang2).help, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
       return;
     }
     const text = ctx.message.text.trim();
     const activeLang = state?.language ?? lang2;
     if (text.length < MIN_LEN) {
-      await ctx.reply(tr(activeLang).tooShort, Markup.forceReply());
+      await ctx.reply(tr(activeLang).tooShort, Markup.forceReply().placeholder(tr(activeLang).placeholders.confession));
       return;
     }
-    if (state) state.content = text;
+    ctx.session.submit = {
+      ...state,
+      content: text,
+      language: activeLang
+    };
     await ctx.reply(tr(activeLang).categoryPrompt, {
       reply_parameters: { message_id: ctx.message.message_id },
       ...await categoriesKeyboard(activeLang)
@@ -1560,12 +2361,13 @@ function createBot(token) {
 var isDirectRun = process.argv[1] !== void 0 && resolve2(process.argv[1]) === fileURLToPath(import.meta.url);
 if (process.env.TELEGRAM_BOT_TOKEN && !process.env.VERCEL && isDirectRun) {
   const bot = createBot(process.env.TELEGRAM_BOT_TOKEN);
+  void syncBotMenu(bot.telegram);
   if (process.env.BOT_MODE === "webhook" && process.env.WEBHOOK_URL) {
     bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
       console.log("webhook set");
     });
   } else {
-    bot.launch().then(() => console.log("bot polling started"));
+    bot.launch(() => console.log("bot polling started"));
   }
   process.once("SIGINT", () => bot.stop("SIGINT"));
   process.once("SIGTERM", () => bot.stop("SIGTERM"));
@@ -1810,7 +2612,7 @@ async function buildApp() {
   });
   app.get("/health", async () => {
     await prisma.$queryRaw`SELECT 1`;
-    return { ok: true };
+    return { ok: true, media: mediaStorage() };
   });
   await app.register(authRoutes, { prefix: "/api/v1/auth" });
   await app.register(confessionRoutes, { prefix: "/api/v1/confessions" });

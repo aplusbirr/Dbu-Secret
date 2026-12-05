@@ -517,7 +517,7 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
   const [rejectTarget, setRejectTarget] = useState<QueueItem[] | null>(null);
   const [rejectNote, setRejectNote] = useState('');
   const [last, setLast] = useState<DecisionRecord | null>(null);
-  const [expandedText, setExpandedText] = useState<Record<string, boolean>>({});
+  /* Attachments a moderator folded away; everything else shows its media. */
   const [expandedMedia, setExpandedMedia] = useState<Record<string, boolean>>({});
   const [selectedDay, setSelectedDay] = useState<number>(4);
 
@@ -957,9 +957,8 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
     const isSelected = selected.includes(item.id);
     const persona = confessionAuthorPersona(item.id);
     const currentCat = categories.find((c) => c.en === item.category) ?? categoryBySlug('other')!;
-    const isLong = item.content.length > 210;
-    const textExpanded = Boolean(expandedText[item.id]);
-    const mediaExpanded = Boolean(expandedMedia[item.id]);
+    // Moderators see the whole post and its attachment straight away; the media can be folded away.
+    const mediaHidden = Boolean(expandedMedia[item.id]);
     const stale = ageMinutes(item.submitted) >= 60;
 
     return (
@@ -1008,21 +1007,9 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
           </label>
         </div>
 
-        <p className="mod-text" data-expanded={textExpanded || undefined}>
+        <p className="mod-text" data-expanded="true">
           {item.content}
         </p>
-
-        {isLong && (
-          <button
-            type="button"
-            className="mod-expand-btn"
-            onClick={() =>
-              setExpandedText((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-            }
-          >
-            {textExpanded ? copy.showLess : copy.readMore}
-          </button>
-        )}
 
         {item.media && (
           <div className="mod-media-block">
@@ -1044,16 +1031,16 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
                     setExpandedMedia((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
                   }}
                 >
-                  {mediaExpanded ? copy.hideMedia : copy.showMedia}
+                  {mediaHidden ? copy.showMedia : copy.hideMedia}
                 </button>
               )}
             </div>
-            {mediaExpanded && item.mediaUrl && (
+            {!mediaHidden && item.mediaUrl && (
               <div className="mod-media-preview">
                 {item.media === 'image' ? (
-                  <img src={item.mediaUrl} alt="" loading="lazy" />
+                  <img src={item.mediaUrl} alt={copy.media.image} loading="lazy" />
                 ) : (
-                  <video src={item.mediaUrl} controls playsInline preload="metadata" />
+                  <video src={item.mediaUrl} controls playsInline preload="metadata" aria-label={copy.media.video} />
                 )}
               </div>
             )}

@@ -21,6 +21,11 @@ export const submitConfessionSchema = z.object({
     mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']),
     data: z.string().min(1).max(28 * 1024 * 1024),
   }).optional(),
+  /** A file already sent straight to storage with a presigned upload. */
+  upload: z.object({
+    id: z.string().uuid(),
+    token: z.string().min(16).max(200),
+  }).optional(),
 });
 
 export const reviewDecisionSchema = z.object({

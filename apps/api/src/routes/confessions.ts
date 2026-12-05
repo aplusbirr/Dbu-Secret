@@ -5,7 +5,20 @@ import { verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
-import { decodeMedia, mediaInfo, removeMedia, saveMedia, sendMedia } from '../media.js';
+import {
+  MediaError,
+  claimUpload,
+  createUploadSlot,
+  decodeMedia,
+  mediaInfo,
+  removeMedia,
+  saveMedia,
+  sendMedia,
+  uploadRequestProblem,
+  verifyUploadToken,
+  type MediaInfo,
+  type MediaMime,
+} from '../media.js';
 import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyReceived } from '../notify.js';
 import { activeAdmin } from '../staffAuth.js';
 
@@ -75,6 +88,26 @@ function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
 }
 
+/*
+ * Upload links are cheap to ask for, so each person gets a handful per ten
+ * minutes. The count lives in memory, per server instance: a brake on scripted
+ * abuse, not a precise quota.
+ */
+const UPLOAD_WINDOW_MS = 10 * 60 * 1000;
+const UPLOADS_PER_WINDOW = 8;
+const recentUploads = new Map<string, number[]>();
+
+function allowUpload(owner: string, now = Date.now()): boolean {
+  const recent = (recentUploads.get(owner) ?? []).filter((at) => now - at < UPLOAD_WINDOW_MS);
+  if (recent.length >= UPLOADS_PER_WINDOW) {
+    recentUploads.set(owner, recent);
+    return false;
+  }
+  if (recentUploads.size >= 10_000) recentUploads.clear();
+  recentUploads.set(owner, [...recent, now]);
+  return true;
+}
+
 export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // Public feed for the Telegram Mini App: published confessions only,
   // unless a dashboard admin token is present.
@@ -125,6 +158,34 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     return sendMedia(id, req, reply);
   });
 
+  // Step one of attaching a file: a presigned link for sending it straight to
+  // storage. Answers { mode: 'inline' } when files are stored on disk, in which
+  // case the client sends the file inside the confession request as before.
+  app.post('/uploads', async (req, reply) => {
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try attaching the file again.'));
+    }
+    const body = (req.body ?? {}) as { mime?: unknown; size?: unknown };
+    const problem = uploadRequestProblem(body.mime, body.size);
+    if (problem) return reply.status(400).send(errorShape('validation_error', problem));
+    // Direct uploads need a Telegram-signed identity. A browser-made anonymous id
+    // costs nothing to rotate, which would let anyone fill the bucket with files
+    // that are never submitted. Browsers keep the inline path (and its size limit).
+    if (!identity.isTelegram) return { mode: 'inline' };
+
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { isBanned: true } });
+    if (user?.isBanned) {
+      return reply.status(403).send(errorShape('banned', 'You cannot post right now.'));
+    }
+    const owner = identity.telegramId.toString();
+    if (!allowUpload(owner)) {
+      return reply.status(429).send(errorShape('rate_limited', 'Too many attachments in a short time. Wait a few minutes and try again.'));
+    }
+    const slot = await createUploadSlot({ owner, mime: body.mime as MediaMime, size: body.size as number, secret: env.JWT_SECRET });
+    return slot ?? { mode: 'inline' };
+  });
+
   app.post('/', { bodyLimit: 29 * 1024 * 1024 }, async (req, reply) => {
     const identity = identityFrom(req as never);
     if (!identity) {
@@ -133,6 +194,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const parsed = submitConfessionSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid input'));
+    }
+    const upload = parsed.data.upload ?? null;
+    if (upload && parsed.data.media) {
+      return reply.status(400).send(errorShape('validation_error', 'Attach one file only.'));
+    }
+    if (upload && !verifyUploadToken(upload.token, upload.id, identity.telegramId.toString(), env.JWT_SECRET)) {
+      return reply.status(400).send(errorShape('upload_expired', 'The attachment upload expired. Attach the file again and resend.'));
     }
     let media;
     try {
@@ -150,10 +218,33 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(403).send(errorShape('banned', 'You cannot post right now.'));
     }
 
+    // A direct upload's id becomes the confession's id, so the stored file needs
+    // no extra column. Resending the same upload (a retry after a dropped
+    // connection) returns the confession that already exists.
+    let uploaded: MediaInfo | null = null;
+    if (upload) {
+      const existing = await prisma.confession.findUnique({
+        where: { id: upload.id },
+        select: { id: true, status: true, createdAt: true, authorId: true },
+      });
+      if (existing) {
+        if (existing.authorId !== user.id) {
+          return reply.status(409).send(errorShape('upload_used', 'That attachment was already used. Attach the file again.'));
+        }
+        return reply.status(201).send({ id: existing.id, status: existing.status, createdAt: existing.createdAt });
+      }
+      try {
+        uploaded = await claimUpload(upload.id);
+      } catch (error) {
+        if (error instanceof MediaError) return reply.status(400).send(errorShape('validation_error', error.message));
+        throw error;
+      }
+    }
+
     const category = parsed.data.categorySlug
       ? await prisma.category.findUnique({ where: { slug: parsed.data.categorySlug } })
       : null;
-    const id = randomUUID();
+    const id = upload?.id ?? randomUUID();
     if (media) await saveMedia(id, media);
     try {
       const confession = await prisma.confession.create({
@@ -174,10 +265,12 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         confessionId: confession.id,
         category: category?.nameEn ?? null,
         content: parsed.data.content,
-        hasMedia: Boolean(media),
+        hasMedia: Boolean(media || uploaded),
       });
       return reply.status(201).send(confession);
     } catch (error) {
+      // An inline file is removed with the failed confession. A direct upload is
+      // kept so the same upload can be resent.
       if (media) await removeMedia(id);
       throw error;
     }

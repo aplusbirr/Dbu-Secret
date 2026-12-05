@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '@dbu/database';
-import { mediaInfo } from '../media.js';
+import { describeQueue } from '../queueDetails.js';
 import { broadcastToUsers, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
 import { activeAdmin } from '../staffAuth.js';
 
@@ -40,13 +40,7 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         _count: { select: { reports: { where: { status: 'open' } } } },
       },
     });
-    return Promise.all(
-      items.map(async (item) => ({
-        ...item,
-        openReports: item._count.reports,
-        media: await mediaInfo(item.id),
-      })),
-    );
+    return describeQueue(items);
   });
 
   app.get('/history', async () => {

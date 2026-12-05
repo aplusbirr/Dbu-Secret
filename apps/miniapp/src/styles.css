@@ -2398,6 +2398,21 @@ textarea::placeholder {
 .attachment-details strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
 .attachment-details small { display: block; margin-top: 4px; }
 .attachment-details button { min-height: 44px; }
+/* Upload progress while a file travels to storage. */
+.attachment-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--tg-line);
+  appearance: none;
+}
+.attachment-progress::-webkit-progress-bar { background: var(--tg-line); border-radius: 999px; }
+.attachment-progress::-webkit-progress-value { background: var(--tg-button); border-radius: 999px; transition: width 200ms ease; }
+.attachment-progress::-moz-progress-bar { background: var(--tg-button); border-radius: 999px; }
 .confession-media { position: relative; overflow: hidden; border-radius: var(--radius-md); background: var(--tg-bg); margin: 12px 0; min-height: 80px; }
 .confession-media img, .confession-media video { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
 .media-status { display: block; padding: 16px; font-size: 13px; color: var(--tg-hint); }
@@ -2765,12 +2780,25 @@ textarea::placeholder {
   background: var(--surface-2);
 }
 
-.mod-media-preview img,
+/* The whole photo or frame, never cropped: a moderator must see everything that was sent. */
+.mod-media-preview {
+  display: grid;
+  place-items: center;
+}
+
+.mod-media-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+}
+
 .mod-media-preview video {
   display: block;
   width: 100%;
-  max-height: 220px;
-  object-fit: cover;
+  max-height: 360px;
+  background: #000;
 }
 
 .mod-flags {
