@@ -1825,7 +1825,7 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
             <div className="preview-post">
               <div className="preview-head">
                 <span className="preview-avatar preview-avatar-img">
-                  <img src="/dbu-secret-logo.png" alt="" width={34} height={34} referrerPolicy="no-referrer" />
+                  <img src="/dbu-secret-logo-128.png" alt="" width={34} height={34} referrerPolicy="no-referrer" />
                 </span>
                 <div>
                   <b>{copy.channelName}</b>
@@ -2239,7 +2239,7 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
         </div>
         <div className="admin-hero-preview">
           <div className="admin-hero-preview-top">
-            <img src="/dbu-secret-logo.png" alt="" width={24} height={24} referrerPolicy="no-referrer" />
+            <img src="/dbu-secret-logo-128.png" alt="" width={24} height={24} referrerPolicy="no-referrer" />
             <span>{heroDraft[heroLang].eyebrow || '—'}</span>
           </div>
           <h3>

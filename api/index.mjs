@@ -998,11 +998,12 @@ function allowUpload(owner, now = Date.now()) {
   return true;
 }
 var confessionRoutes = async (app) => {
-  app.get("/", async (req) => {
+  app.get("/", async (req, reply) => {
     const q = req.query;
     const page = Math.max(1, Number(q.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(q.pageSize ?? 25)));
     const admin = await isAdmin(req);
+    if (!admin) reply.header("cache-control", "public, s-maxage=10, stale-while-revalidate=50");
     const where = {
       status: admin && q.status ? q.status : "published",
       ...q.category ? { category: { slug: q.category } } : {}

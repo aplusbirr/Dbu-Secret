@@ -113,11 +113,14 @@ function allowUpload(owner: string, now = Date.now()): boolean {
 export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // Public feed for the Telegram Mini App: published confessions only,
   // unless a dashboard admin token is present.
-  app.get('/', async (req) => {
+  app.get('/', async (req, reply) => {
     const q = req.query as { page?: string; pageSize?: string; status?: string; category?: string };
     const page = Math.max(1, Number(q.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(q.pageSize ?? 25)));
     const admin = await isAdmin(req);
+    // The public feed is the same for every student, so the edge can serve it for a few seconds
+    // without asking the database. Staff views (other statuses) are never cached.
+    if (!admin) reply.header('cache-control', 'public, s-maxage=10, stale-while-revalidate=50');
 
     const where = {
       status: admin && q.status ? q.status as never : 'published' as never,

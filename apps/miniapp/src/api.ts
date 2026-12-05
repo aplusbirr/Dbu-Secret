@@ -100,6 +100,27 @@ function localPreviewFeed(): Confession[] {
   return [...own, ...demoFeed.filter((item) => !hidden.has(item.id))];
 }
 
+const FEED_CACHE_PREFIX = 'dbu-feed-cache-v1:';
+
+/** The last feed this device loaded, so the next open can show it before the network answers. */
+export function readCachedFeed(category?: string): Confession[] | null {
+  try {
+    const raw = localStorage.getItem(FEED_CACHE_PREFIX + (category ?? 'all'));
+    const items = raw ? (JSON.parse(raw) as Confession[]) : null;
+    return Array.isArray(items) && items.length > 0 ? items : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedFeed(category: string | undefined, items: Confession[]) {
+  try {
+    localStorage.setItem(FEED_CACHE_PREFIX + (category ?? 'all'), JSON.stringify(items.slice(0, 30)));
+  } catch {
+    /* storage full or blocked: the feed just loads normally next time */
+  }
+}
+
 export async function loadFeed(category?: string): Promise<FeedPage> {
   const qs = new URLSearchParams({ status: 'published', pageSize: '30' });
   if (category) qs.set('category', category);
@@ -108,6 +129,7 @@ export async function loadFeed(category?: string): Promise<FeedPage> {
     if (!res.ok) throw new Error(String(res.status));
     const body = await res.json();
     const items: Confession[] = (body.items ?? []).map(mapItem).filter((c: Confession) => c.content || c.media);
+    if (items.length > 0) writeCachedFeed(category, items);
     return { items, source: 'live' };
   } catch {
     return { items: localPreviewFeed(), source: webApp?.initData ? 'demo' : 'preview' };

@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import './styles.css';
 import './refresh.css';
 import { Feed } from './components/Feed';
-import { Explore } from './components/Explore';
-import { Profile } from './components/Profile';
-import { Composer } from './components/Composer';
-import { Admin } from './components/Admin';
 import { TabBar, type Tab } from './components/TabBar';
 import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, ensureAlias } from './storage';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
+
+// Screens that are not on the first view load on demand, so the feed appears sooner.
+const loadExplore = () => import('./components/Explore').then((m) => ({ default: m.Explore }));
+const loadProfile = () => import('./components/Profile').then((m) => ({ default: m.Profile }));
+const loadComposer = () => import('./components/Composer').then((m) => ({ default: m.Composer }));
+const loadAdmin = () => import('./components/Admin').then((m) => ({ default: m.Admin }));
+const Explore = lazy(loadExplore);
+const Profile = lazy(loadProfile);
+const Composer = lazy(loadComposer);
+const Admin = lazy(loadAdmin);
 
 function parseDeepLinkedPost(): number | null {
   const candidates = [
@@ -60,6 +66,17 @@ export default function App() {
     ensureAvatarLook(tgUser?.id ? String(tgUser.id) : initialAlias),
   );
   useEffect(() => subscribeAvatarLook(setMyLook), []);
+  useEffect(() => {
+    const warm = () => {
+      void loadComposer();
+      void loadExplore();
+      void loadProfile();
+    };
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (idle) idle(warm, { timeout: 4000 });
+    else window.setTimeout(warm, 2000);
+  }, []);
+
   useEffect(() => {
     captureIncomingReferral();
   }, []);
@@ -152,7 +169,7 @@ export default function App() {
             }}
           >
             <span className="brand-mark" aria-hidden="true">
-              <img src="/dbu-secret-logo.png" alt="" width={36} height={36} referrerPolicy="no-referrer" />
+              <img src="/dbu-secret-logo-128.png" alt="" width={36} height={36} referrerPolicy="no-referrer" />
             </span>
             <span className="brand-title" translate="no">
               DBU <em>Secret</em>
@@ -256,6 +273,7 @@ export default function App() {
 
       <div className="screen" ref={scrollRef}>
         <main className="main-container">
+          <Suspense fallback={null}>
           {tab === 'feed' && (
             <Feed
               lang={lang}
@@ -286,11 +304,13 @@ export default function App() {
               initialPrivacyTab={initialPrivacyTab}
             />
           )}
+          </Suspense>
         </main>
       </div>
 
       <TabBar tab={tab} onChange={changeTab} onCompose={() => openCompose()} lang={lang} avatarLook={myLook} />
 
+      <Suspense fallback={null}>
       {composing && (
         <Composer
           lang={lang}
@@ -313,6 +333,7 @@ export default function App() {
           onFeedChange={() => setFeedNonce((n) => n + 1)}
         />
       )}
+      </Suspense>
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">

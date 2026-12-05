@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadFeed } from '../api';
+import { loadFeed, readCachedFeed } from '../api';
 import { categories, type Confession } from '../data';
 import { ConfessionCard } from './ConfessionCard';
 import { IconBookmark, IconChevron, IconClose, IconLock, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
@@ -56,10 +56,18 @@ export function Feed({
     let alive = true;
     let timer: number | undefined;
     const started = performance.now();
-    setLoading(true);
+    // A feed saved from the last visit shows straight away while the fresh one loads.
+    const cached = readCachedFeed(active ?? undefined);
+    if (cached) {
+      setItems(cached);
+      setSource('live');
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     void loadFeed(active ?? undefined).then((page) => {
       const elapsed = performance.now() - started;
-      const wait = Math.max(0, 260 - elapsed);
+      const wait = cached ? 0 : Math.max(0, 260 - elapsed);
       const commit = () => {
         if (!alive) return;
         setItems(page.items);
@@ -198,7 +206,7 @@ export function Feed({
         <section className="hero">
           <div className="hero-top">
             <span className="hero-crest" aria-hidden="true">
-              <img src="/dbu-secret-logo.png" alt="" width={40} height={40} referrerPolicy="no-referrer" />
+              <img src="/dbu-secret-logo-128.png" alt="" width={40} height={40} referrerPolicy="no-referrer" />
             </span>
             <span className="hero-eyebrow">{heroCopy.eyebrow}</span>
           </div>
