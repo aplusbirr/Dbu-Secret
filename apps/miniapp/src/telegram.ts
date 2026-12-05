@@ -33,6 +33,8 @@ interface TgSafeAreaInset {
 }
 
 interface TgWebApp {
+  version?: string;
+  isVersionAtLeast?(version: string): boolean;
   initData: string;
   initDataUnsafe?: { user?: TgUser; start_param?: string };
   colorScheme: 'light' | 'dark';
@@ -91,6 +93,15 @@ declare global {
 
 export const webApp: TgWebApp | undefined = window.Telegram?.WebApp;
 
+/**
+ * True when the Telegram client supports a feature added in Bot API `version`.
+ * Telegram logs a console warning for each call to a newer feature, and a
+ * regular browser reports version 6.0.
+ */
+function supports(version: string): boolean {
+  return Boolean(webApp?.isVersionAtLeast?.(version));
+}
+
 export const inTelegram = Boolean(webApp?.initData);
 
 export const tgUser: TgUser | undefined = webApp?.initDataUnsafe?.user;
@@ -114,9 +125,11 @@ export function applyScheme(scheme: 'light' | 'dark'): void {
   const header = scheme === 'dark' ? '#161512' : '#ffffff';
   const page = scheme === 'dark' ? '#0f0e0c' : '#f3f2ee';
   const surface = scheme === 'dark' ? '#1e1c18' : '#ffffff';
-  webApp?.setHeaderColor?.(header);
-  webApp?.setBackgroundColor?.(page);
-  webApp?.setBottomBarColor?.(surface);
+  if (supports('6.1')) {
+    webApp?.setHeaderColor?.(header);
+    webApp?.setBackgroundColor?.(page);
+  }
+  if (supports('7.10')) webApp?.setBottomBarColor?.(surface);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', header);
 }
 
@@ -155,7 +168,7 @@ export function initTelegram(): () => void {
 
   webApp.ready();
   webApp.expand();
-  webApp.disableVerticalSwipes?.();
+  if (supports('7.7')) webApp.disableVerticalSwipes?.();
   applyTelegramTheme();
   syncViewportAndSafeArea();
 
@@ -181,13 +194,13 @@ export function initTelegram(): () => void {
 
 export function haptic(kind: 'tap' | 'success' | 'error' = 'tap'): void {
   const h = webApp?.HapticFeedback;
-  if (!h) return;
+  if (!h || !supports('6.1')) return;
   if (kind === 'tap') h.selectionChanged();
   else h.notificationOccurred(kind);
 }
 
 export function setClosingConfirmation(enabled: boolean): void {
-  if (!webApp) return;
+  if (!webApp || !supports('6.2')) return;
   if (enabled) webApp.enableClosingConfirmation?.();
   else webApp.disableClosingConfirmation?.();
 }
@@ -205,7 +218,7 @@ const backStack: Array<{ id: symbol; invoke: () => void }> = [];
 
 function syncBackButton(): void {
   const bb = webApp?.BackButton;
-  if (!bb) return;
+  if (!bb || !supports('6.1')) return;
   if (backStack.length > 0) bb.show();
   else bb.hide();
 }
@@ -213,7 +226,7 @@ function syncBackButton(): void {
 let backBound = false;
 function ensureBackBound(): void {
   const bb = webApp?.BackButton;
-  if (!bb || backBound) return;
+  if (!bb || backBound || !supports('6.1')) return;
   backBound = true;
   bb.onClick(() => {
     const top = backStack[backStack.length - 1];
