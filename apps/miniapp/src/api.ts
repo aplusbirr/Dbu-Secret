@@ -9,6 +9,8 @@ export interface FeedPage {
 }
 
 const API = import.meta.env.VITE_API_URL ?? '/api/v1';
+let cachedUsername: string | null = null;
+let usernameRequest: Promise<string> | null = null;
 
 function mapReactions(raw: unknown): Reactions {
   const out = emptyReactions();
@@ -57,11 +59,21 @@ export function authHeaders(): HeadersInit {
 }
 
 export async function loadMyUsername(): Promise<string> {
-  const res = await fetch(`${API}/profile/alias`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`Could not load username (${res.status})`);
-  const body = await res.json();
-  if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
-  return body.alias;
+  if (cachedUsername !== null) return cachedUsername;
+  if (!usernameRequest) {
+    usernameRequest = fetch(`${API}/profile/alias`, { headers: authHeaders() })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Could not load username (${res.status})`);
+        const body = await res.json();
+        if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
+        cachedUsername = body.alias;
+        return body.alias;
+      })
+      .finally(() => {
+        usernameRequest = null;
+      });
+  }
+  return usernameRequest;
 }
 
 export async function saveMyUsername(alias: string): Promise<string> {
@@ -78,6 +90,7 @@ export async function saveMyUsername(alias: string): Promise<string> {
   }
   const body = await res.json();
   if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
+  cachedUsername = body.alias;
   return body.alias;
 }
 

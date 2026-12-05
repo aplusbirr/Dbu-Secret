@@ -30,6 +30,7 @@ import {
   isMature,
   reactionMeta,
 } from '../apps/miniapp/src/data';
+import { loadMyUsername, saveMyUsername } from '../apps/miniapp/src/api';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -64,6 +65,28 @@ describe('alias validation', () => {
     expect(readReaction('c1')).toBeNull();
     expect(readComments('c1')).toEqual([]);
     expect(aliasTaken('Quiet Fox')).toBe(true);
+  });
+});
+
+describe('account username sync', () => {
+  it('reuses the server username across app launch and profile, then caches a rename', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const alias = init?.method === 'PUT' ? 'Amber Falcon' : 'Quiet Cedar 123456';
+      return new Response(JSON.stringify({ alias }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      expect(await loadMyUsername()).toBe('Quiet Cedar 123456');
+      expect(await loadMyUsername()).toBe('Quiet Cedar 123456');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      expect(await saveMyUsername('Amber Falcon')).toBe('Amber Falcon');
+      expect(await loadMyUsername()).toBe('Amber Falcon');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

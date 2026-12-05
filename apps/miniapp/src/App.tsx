@@ -5,7 +5,8 @@ import { Feed } from './components/Feed';
 import { TabBar, type Tab } from './components/TabBar';
 import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
-import { readJson, writeJson, ensureAlias } from './storage';
+import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
+import { loadMyUsername } from './api';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
 
@@ -79,6 +80,20 @@ export default function App() {
 
   useEffect(() => {
     captureIncomingReferral();
+  }, []);
+  useEffect(() => {
+    if (!inTelegram) return;
+    let active = true;
+    loadMyUsername()
+      .then((alias) => {
+        if (active) writeAlias(alias);
+      })
+      .catch((error: unknown) => {
+        if (active) console.warn('Could not sync the account username at app launch.', error);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
