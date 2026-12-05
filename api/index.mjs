@@ -2824,7 +2824,6 @@ function errorShape3(code, message) {
 }
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 var REPLY_STATUSES = ["published", "removed", "all"];
-var SNIPPET_LENGTH = 120;
 var commenterSelect = {
   id: true,
   alias: true,
@@ -2909,7 +2908,16 @@ var staffRoutes = async (app) => {
           status: true,
           createdAt: true,
           author: { select: commenterSelect },
-          confession: { select: { id: true, confessionNumber: true, status: true, content: true } }
+          confession: {
+            select: {
+              id: true,
+              confessionNumber: true,
+              status: true,
+              content: true,
+              createdAt: true,
+              category: { select: { nameEn: true, nameAm: true } }
+            }
+          }
         }
       })
     ]);
@@ -2920,11 +2928,14 @@ var staffRoutes = async (app) => {
       items: comments.map(({ author, confession, ...comment }) => ({
         ...comment,
         commenter: commenterView(author),
+        // The whole post, so an admin can judge the reply in context.
         confession: {
           id: confession.id,
           number: confession.confessionNumber,
           status: confession.status,
-          snippet: confession.content.slice(0, SNIPPET_LENGTH)
+          content: confession.content,
+          createdAt: confession.createdAt,
+          category: confession.category
         }
       })),
       total,

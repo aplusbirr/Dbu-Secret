@@ -54,3 +54,23 @@ export function initialsOf(name: string): string {
     .map((word) => [...word][0] ?? '');
   return letters.join('').toUpperCase() || '?';
 }
+
+/* Why Telegram would not describe an account, in plain words. */
+export const LOOKUP_REASONS: Record<'not_started' | 'blocked' | 'deleted' | 'unavailable', { en: string; am: string }> = {
+  not_started: {
+    en: 'Telegram only shares a profile with bots the person has started, and this person hasn’t started the bot. It is still a real, verified Telegram account.',
+    am: 'ቴሌግራም መገለጫን የሚያጋራው ሰውየው ለጀመረው ቦት ብቻ ነው፤ ይህ ሰው ቦቱን አልጀመረም። ቢሆንም እውነተኛና የተረጋገጠ የቴሌግራም መለያ ነው።',
+  },
+  blocked: {
+    en: 'This person blocked the bot, so Telegram no longer shares their profile.',
+    am: 'ይህ ሰው ቦቱን አግዶታል፤ ስለዚህ ቴሌግራም መገለጫውን አያጋራም።',
+  },
+  deleted: {
+    en: 'This Telegram account has been deleted.',
+    am: 'ይህ የቴሌግራም መለያ ተሰርዟል።',
+  },
+  unavailable: {
+    en: 'Telegram didn’t answer. Try again in a moment.',
+    am: 'ቴሌግራም ምላሽ አልሰጠም። ትንሽ ቆይተው እንደገና ይሞክሩ።',
+  },
+};

@@ -16,7 +16,7 @@ import {
   RefreshIcon,
   SectionIcon,
 } from './icons';
-import { API, KindBadge, initialsOf, padNum, relTime } from './shared';
+import { API, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
 
 type Lang = 'en' | 'am';
@@ -687,24 +687,6 @@ function postsSummary(posts: PostTally, am: boolean): string {
   return `${posts.total} (${parts.join(am ? '፣ ' : ', ')})`;
 }
 
-const LOOKUP_REASONS: Record<'not_started' | 'blocked' | 'deleted' | 'unavailable', { en: string; am: string }> = {
-  not_started: {
-    en: 'Telegram only shares a profile with bots the person has started, and this person hasn’t started the bot. It is still a real, verified Telegram account.',
-    am: 'ቴሌግራም መገለጫን የሚያጋራው ሰውየው ለጀመረው ቦት ብቻ ነው፤ ይህ ሰው ቦቱን አልጀመረም። ቢሆንም እውነተኛና የተረጋገጠ የቴሌግራም መለያ ነው።',
-  },
-  blocked: {
-    en: 'This person blocked the bot, so Telegram no longer shares their profile.',
-    am: 'ይህ ሰው ቦቱን አግዶታል፤ ስለዚህ ቴሌግራም መገለጫውን አያጋራም።',
-  },
-  deleted: {
-    en: 'This Telegram account has been deleted.',
-    am: 'ይህ የቴሌግራም መለያ ተሰርዟል።',
-  },
-  unavailable: {
-    en: 'Telegram didn’t answer. Try again in a moment.',
-    am: 'ቴሌግራም ምላሽ አልሰጠም። ትንሽ ቆይተው እንደገና ይሞክሩ።',
-  },
-};
 
 /* Who is behind a Telegram account, as Telegram describes it to the bot. Shown only after an admin asks. */
 function TelegramAccountPanel({

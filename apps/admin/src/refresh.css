@@ -2300,12 +2300,12 @@ a.user-handle:hover {
 }
 
 /* =====================================================================
-   Replies: what people write under confessions, and who wrote it.
+   Replies: each reply with its post, and who is behind it.
    ===================================================================== */
 
 .reply-list {
   display: grid;
-  gap: 10px;
+  gap: 14px;
 }
 
 .reply-list[aria-busy='true'] {
@@ -2313,62 +2313,55 @@ a.user-handle:hover {
 }
 
 .reply-card {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--hairline);
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
   border-radius: 16px;
-  background: var(--surface-sunk);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
 }
 
 .reply-card[data-removed='true'] {
   border-style: dashed;
-  background: transparent;
+  box-shadow: none;
 }
 
-.reply-card[data-removed='true'] .reply-text {
-  color: var(--tg-hint);
-  text-decoration: line-through;
-  text-decoration-color: var(--hairline-strong);
-}
-
-.reply-writer {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.reply-writer .user-avatar {
-  width: 36px;
-  height: 36px;
-  font-size: 12px;
-}
-
-.reply-writer-id {
-  flex: 1;
-  min-width: 0;
+.reply-section {
   display: grid;
-  gap: 4px;
+  gap: 8px;
+  padding: 14px 16px;
 }
 
-.reply-writer-title {
+.reply-section + .reply-section {
+  border-top: 1px solid var(--hairline);
+}
+
+.reply-section-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 6px 8px;
+  min-height: 22px;
 }
 
-.reply-writer-title strong {
-  color: var(--tg-heading);
-  font-size: 14.5px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.reply-writer-title .report-time {
+.reply-section-head .report-time {
   margin-left: auto;
 }
 
+.reply-label {
+  color: var(--tg-hint);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* The post sits on a sunk band so it reads as context, not as the reply. */
+.reply-post {
+  background: var(--surface-sunk);
+}
+
+.reply-post-cat,
+.reply-post-state,
 .reply-removed-badge {
   padding: 2px 9px;
   border-radius: 999px;
@@ -2378,49 +2371,152 @@ a.user-handle:hover {
   font-weight: 650;
 }
 
-.reply-alias {
-  color: var(--tg-hint);
-  font-size: 12px;
+.reply-post-state {
+  color: var(--tg-button);
+  background: var(--accent-soft);
 }
 
-.reply-text {
+.reply-post-state[data-deleted='true'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+
+.reply-post-text {
   margin: 0;
-  padding-left: 12px;
-  border-left: 3px solid var(--hairline-strong);
-  font-size: 14px;
+  color: var(--tg-text);
+  font-size: 13.5px;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.reply-on {
-  margin: 0;
-  color: var(--tg-hint);
+.reply-post-text[data-folded='true'] {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.reply-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tg-button);
+  font: inherit;
   font-size: 12.5px;
-  line-height: 1.45;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.reply-more:hover {
+  text-decoration: underline;
+}
+
+.reply-text {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--tg-button);
+  color: var(--tg-heading);
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.reply-on strong {
-  color: var(--tg-text);
-  font-family: var(--font-mono);
+.reply-card[data-removed='true'] .reply-text {
+  border-left-color: var(--hairline-strong);
+  color: var(--tg-hint);
+  text-decoration: line-through;
+  text-decoration-color: var(--hairline-strong);
+}
+
+/* Who replied: one labelled fact per row. */
+.reply-who-grid {
+  display: grid;
+  grid-template-columns: minmax(130px, max-content) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.reply-who-grid dt {
+  color: var(--tg-hint);
   font-weight: 600;
 }
 
-.reply-on em {
-  color: var(--danger);
-  font-style: normal;
+.reply-who-grid dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--tg-heading);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.reply-actions,
+.reply-mono {
+  font-family: var(--font-mono);
+  font-weight: 500 !important;
+}
+
+.reply-none {
+  color: var(--tg-hint);
+  font-style: italic;
+  font-weight: 500;
+}
+
+.reply-tg-handle {
+  color: var(--tg-blue);
+  text-decoration: none;
+}
+
+.reply-tg-handle:hover {
+  text-decoration: underline;
+}
+
+.reply-who-note {
+  margin: 0;
+  color: var(--tg-hint);
+  font-size: 13.5px;
+}
+
+.reply-who-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.reply-who-check small {
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-sunk);
+}
+
+@media (max-width: 520px) {
+  .reply-who-grid {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .reply-who-grid dd + dt {
+    margin-top: 6px;
+  }
+}
+
 .history-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.history-actions {
   margin-top: 10px;
 }
 
@@ -2428,10 +2524,6 @@ a.user-handle:hover {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--hairline);
-}
-
-.history-replies .reply-card {
-  background: var(--surface);
 }
 
 .reply-writer-filter {

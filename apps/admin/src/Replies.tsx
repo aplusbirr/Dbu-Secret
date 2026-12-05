@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { GlobeIcon } from './icons';
-import { API, KindBadge, initialsOf, padNum, relTime } from './shared';
+import { API, KindBadge, LOOKUP_REASONS, padNum, relTime } from './shared';
 
 /* Who wrote a reply. Only Telegram-verified accounts carry a name, @username and ID. */
 export interface Commenter {
   id: string;
+  /* The anonymous name students see next to the reply. */
   alias: string | null;
   name: string | null;
   username: string | null;
@@ -13,14 +13,24 @@ export interface Commenter {
   isBanned: boolean;
 }
 
+/* The post a reply was written under. */
+export interface ReplyPost {
+  id: string;
+  number: number | null;
+  status: string;
+  content: string;
+  createdAt: string;
+  category: { nameEn: string; nameAm: string } | null;
+}
+
 export interface AdminReply {
   id: string;
   content: string;
   status: string;
   createdAt: string;
   commenter: Commenter | null;
-  /* Present in the all-replies list; the per-confession list already knows its confession. */
-  confession?: { id: string; number: number | null; status: string; snippet: string };
+  /* Present in the all-replies list; a History card already shows its own post. */
+  confession?: ReplyPost;
 }
 
 export interface ReplyApiProps {
@@ -33,7 +43,16 @@ export interface ReplyApiProps {
 
 type ReplyFilter = 'published' | 'removed' | 'all';
 
+/* A "Check on Telegram" request for one writer. */
+type WriterCheck = { status: 'loading' } | { status: 'done'; note: string | null };
+
+type TelegramLookup =
+  | { reachable: true; firstName: string; lastName: string | null; username: string | null }
+  | { reachable: false; reason: keyof typeof LOOKUP_REASONS };
+
 const PAGE_SIZE = 25;
+/* Longer posts start folded so the reply stays in view. */
+const POST_FOLD_AT = 280;
 
 const REPLY_COPY = {
   en: {
@@ -47,18 +66,34 @@ const REPLY_COPY = {
     panelEmpty: 'No replies on this confession yet.',
     writerChip: (name: string) => `Replies by ${name}`,
     clearWriter: 'Show everyone',
-    unknownWriter: 'Unknown writer',
-    unknownName: 'Name not known yet',
-    noUsername: 'No @username',
+    postLabel: 'Post',
+    replyLabel: 'Reply',
+    whoLabel: 'Who replied',
+    postPublished: 'Published',
+    postDeleted: 'Deleted',
+    showFullPost: 'Show full post',
+    showLess: 'Show less',
+    anonName: 'Shown to students as',
+    tgUsername: 'Telegram username',
+    tgName: 'Telegram name',
+    tgId: 'Telegram ID',
+    account: 'Account',
+    reference: 'Reference',
+    none: 'None',
+    notKnown: 'Not known yet',
+    webAccount: 'Web visitor. Opened outside Telegram, so there is no Telegram account behind it.',
+    unknownWriter: 'This account no longer exists.',
     webRef: (id: string) => `Browser #${id.slice(0, 8).toUpperCase()}`,
-    inApp: (alias: string) => `In the app: ${alias}`,
+    telegramUser: (id: string) => `Telegram user ${id}`,
     banned: 'Banned',
     removed: 'Removed',
-    onConfession: (number: string) => `On ${number}`,
-    confessionDeleted: 'confession deleted',
+    checkTelegram: 'Check on Telegram',
+    checking: 'Checking…',
+    checkedNow: 'Up to date with Telegram.',
+    checkAudit: 'Each check is recorded in the audit log.',
     remove: 'Remove reply',
-    ban: 'Ban',
-    unban: 'Unban',
+    ban: 'Ban user',
+    unban: 'Unban user',
     byWriter: 'All replies by this person',
     confirmRemove: 'Remove this reply? It will no longer show in the app. The record is kept.',
     confirmBan: (name: string) => `Ban ${name}? They will no longer be able to post confessions, reply or react.`,
@@ -68,6 +103,7 @@ const REPLY_COPY = {
     unbannedToast: 'Ban lifted',
     loadFailed: 'Could not load replies.',
     actionFailed: 'Could not update this reply.',
+    checkFailed: 'Could not check this account on Telegram.',
     previous: 'Previous',
     next: 'Next',
   },
@@ -82,17 +118,33 @@ const REPLY_COPY = {
     panelEmpty: 'በዚህ ኑዛዜ ላይ እስካሁን ምላሽ የለም።',
     writerChip: (name: string) => `የ${name} ምላሾች`,
     clearWriter: 'ሁሉንም አሳይ',
-    unknownWriter: 'ያልታወቀ ጸሐፊ',
-    unknownName: 'ስሙ ገና አልታወቀም',
-    noUsername: 'የተጠቃሚ ስም የለም',
+    postLabel: 'ልጥፍ',
+    replyLabel: 'ምላሽ',
+    whoLabel: 'ምላሹን የጻፈው',
+    postPublished: 'የታተመ',
+    postDeleted: 'የተሰረዘ',
+    showFullPost: 'ሙሉውን ልጥፍ አሳይ',
+    showLess: 'አሳንስ',
+    anonName: 'ለተማሪዎች የሚታየው ስም',
+    tgUsername: 'የቴሌግራም የተጠቃሚ ስም',
+    tgName: 'የቴሌግራም ስም',
+    tgId: 'የቴሌግራም መለያ ቁጥር',
+    account: 'መለያ',
+    reference: 'መለያ ምልክት',
+    none: 'የለም',
+    notKnown: 'ገና አልታወቀም',
+    webAccount: 'የድር ጎብኚ። ከቴሌግራም ውጭ ስለገባ ከጀርባው የቴሌግራም መለያ የለም።',
+    unknownWriter: 'ይህ መለያ ከአሁን በኋላ የለም።',
     webRef: (id: string) => `አሳሽ #${id.slice(0, 8).toUpperCase()}`,
-    inApp: (alias: string) => `በመተግበሪያው፦ ${alias}`,
+    telegramUser: (id: string) => `የቴሌግራም ተጠቃሚ ${id}`,
     banned: 'የታገደ',
     removed: 'ተወግዷል',
-    onConfession: (number: string) => `በ${number} ላይ`,
-    confessionDeleted: 'ኑዛዜው ተሰርዟል',
+    checkTelegram: 'በቴሌግራም አረጋግጥ',
+    checking: 'በማረጋገጥ ላይ…',
+    checkedNow: 'ከቴሌግራም ጋር ተዘምኗል።',
+    checkAudit: 'እያንዳንዱ ማረጋገጫ በኦዲት መዝገብ ይመዘገባል።',
     remove: 'ምላሹን አስወግድ',
-    ban: 'አግድ',
+    ban: 'ተጠቃሚውን አግድ',
     unban: 'እገዳ አንሳ',
     byWriter: 'የዚህ ሰው ምላሾች በሙሉ',
     confirmRemove: 'ይህ ምላሽ ይወገድ? በመተግበሪያው ላይ ከእንግዲህ አይታይም። መዝገቡ ይቀመጣል።',
@@ -103,6 +155,7 @@ const REPLY_COPY = {
     unbannedToast: 'እገዳው ተነስቷል',
     loadFailed: 'ምላሾቹን መጫን አልተቻለም።',
     actionFailed: 'ይህን ምላሽ ማዘመን አልተቻለም።',
+    checkFailed: 'ይህን መለያ በቴሌግራም ማረጋገጥ አልተቻለም።',
     previous: 'የቀድሞ',
     next: 'ቀጣይ',
   },
@@ -110,10 +163,11 @@ const REPLY_COPY = {
 
 type ReplyCopy = (typeof REPLY_COPY)['en'];
 
-/* What the admin calls this writer in headings and confirmations. */
+/* How the admin refers to this writer in confirmations and the writer filter. */
 function writerTitle(commenter: Commenter, copy: ReplyCopy): string {
   if (commenter.kind === 'web') return copy.webRef(commenter.id);
-  return commenter.name ?? (commenter.username ? `@${commenter.username}` : commenter.telegramId ?? copy.unknownName);
+  if (commenter.username) return `@${commenter.username}`;
+  return commenter.name ?? copy.telegramUser(commenter.telegramId ?? '?');
 }
 
 /* Runs one staff request. Returns the body, or null after reporting the problem. 409 counts as done. */
@@ -146,10 +200,17 @@ async function staffRequest(
   }
 }
 
-/* Remove and ban, shared by the Replies page and a History card's replies. */
+/* Remove, ban and "Check on Telegram", shared by the Replies page and a History card's replies. */
 function useReplyActions(props: ReplyApiProps, setItems: (update: (prev: AdminReply[]) => AdminReply[]) => void) {
   const copy = REPLY_COPY[props.lang];
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, WriterCheck>>({});
+
+  /* Every reply by this person on screen shows the same, newest facts. */
+  const updateWriter = (writerId: string, change: Partial<Commenter>) =>
+    setItems((prev) =>
+      prev.map((item) => (item.commenter?.id === writerId ? { ...item, commenter: { ...item.commenter, ...change } } : item)),
+    );
 
   const removeReply = async (reply: AdminReply) => {
     if (!window.confirm(copy.confirmRemove)) return;
@@ -178,83 +239,177 @@ function useReplyActions(props: ReplyApiProps, setItems: (update: (prev: AdminRe
     );
     setBusyId(null);
     if (!done) return;
-    // Every reply this person wrote on screen shows the new state.
-    setItems((prev) =>
-      prev.map((item) =>
-        item.commenter?.id === commenter.id ? { ...item, commenter: { ...item.commenter, isBanned: banned } } : item,
-      ),
-    );
+    updateWriter(commenter.id, { isBanned: banned });
     props.onToast(banned ? copy.bannedToast : copy.unbannedToast);
   };
 
-  return { busyId, removeReply, changeBan };
+  /* Asks Telegram, through the bot, for the account's current @username and name. The API audit-logs it. */
+  const checkTelegram = async (commenter: Commenter) => {
+    if (commenter.kind !== 'telegram') return;
+    props.onError(null);
+    setChecks((prev) => ({ ...prev, [commenter.id]: { status: 'loading' } }));
+    const done = await staffRequest(props, `/staff/users/${encodeURIComponent(commenter.id)}/telegram`, { method: 'POST' }, copy.checkFailed);
+    const account = done?.body as TelegramLookup | null | undefined;
+    if (!account || typeof account.reachable !== 'boolean') {
+      setChecks((prev) => ({ ...prev, [commenter.id]: { status: 'done', note: done ? copy.checkFailed : null } }));
+      return;
+    }
+    if (account.reachable) {
+      updateWriter(commenter.id, {
+        username: account.username,
+        name: [account.firstName, account.lastName].filter(Boolean).join(' ').trim() || null,
+      });
+      setChecks((prev) => ({ ...prev, [commenter.id]: { status: 'done', note: copy.checkedNow } }));
+    } else {
+      const reason = LOOKUP_REASONS[account.reason] ?? LOOKUP_REASONS.unavailable;
+      setChecks((prev) => ({ ...prev, [commenter.id]: { status: 'done', note: reason[props.lang] } }));
+    }
+  };
+
+  return { busyId, checks, removeReply, changeBan, checkTelegram };
+}
+
+/* The post the reply was written under, folded when long. */
+function PostBlock({ post, lang }: { post: ReplyPost; lang: 'en' | 'am' }) {
+  const copy = REPLY_COPY[lang];
+  const am = lang === 'am';
+  const [open, setOpen] = useState(false);
+  const long = post.content.length > POST_FOLD_AT;
+  const deleted = post.status === 'removed';
+  return (
+    <section className="reply-section reply-post" aria-label={copy.postLabel}>
+      <div className="reply-section-head">
+        <span className="reply-label">{copy.postLabel}</span>
+        {post.number ? <span className="num-badge">{padNum(post.number)}</span> : null}
+        {post.category && <span className="reply-post-cat">{am ? post.category.nameAm : post.category.nameEn}</span>}
+        <span className="reply-post-state" data-deleted={deleted}>{deleted ? copy.postDeleted : copy.postPublished}</span>
+        <span className="report-time">{relTime(post.createdAt, am)}</span>
+      </div>
+      <p className="reply-post-text" data-folded={long && !open}>{post.content}</p>
+      {long && (
+        <button type="button" className="reply-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          {open ? copy.showLess : copy.showFullPost}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/* Who is really behind an anonymous reply. Admin-only data, laid out one fact per row. */
+function WhoReplied({
+  commenter,
+  lang,
+  check,
+  onCheck,
+}: {
+  commenter: Commenter | null;
+  lang: 'en' | 'am';
+  check: WriterCheck | undefined;
+  onCheck: () => void;
+}) {
+  const copy = REPLY_COPY[lang];
+  const am = lang === 'am';
+  if (!commenter) {
+    return (
+      <section className="reply-section reply-who" aria-label={copy.whoLabel}>
+        <div className="reply-section-head">
+          <span className="reply-label">{copy.whoLabel}</span>
+        </div>
+        <p className="reply-who-note">{copy.unknownWriter}</p>
+      </section>
+    );
+  }
+  const telegram = commenter.kind === 'telegram';
+  return (
+    <section className="reply-section reply-who" aria-label={copy.whoLabel}>
+      <div className="reply-section-head">
+        <span className="reply-label">{copy.whoLabel}</span>
+        <KindBadge kind={commenter.kind} am={am} />
+        {commenter.isBanned && <span className="managed-user-state" data-banned="true">{copy.banned}</span>}
+      </div>
+      <dl className="reply-who-grid">
+        <dt>{copy.anonName}</dt>
+        <dd>{commenter.alias ?? <span className="reply-none">{copy.notKnown}</span>}</dd>
+        {telegram ? (
+          <>
+            <dt>{copy.tgUsername}</dt>
+            <dd>
+              {commenter.username ? (
+                <a
+                  className="reply-tg-handle"
+                  href={`https://t.me/${encodeURIComponent(commenter.username)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  @{commenter.username} <span aria-hidden="true">↗</span>
+                </a>
+              ) : (
+                <span className="reply-none">{copy.none}</span>
+              )}
+            </dd>
+            <dt>{copy.tgName}</dt>
+            <dd>{commenter.name ?? <span className="reply-none">{copy.notKnown}</span>}</dd>
+            <dt>{copy.tgId}</dt>
+            <dd className="reply-mono">{commenter.telegramId}</dd>
+          </>
+        ) : (
+          <>
+            <dt>{copy.account}</dt>
+            <dd>{copy.webAccount}</dd>
+            <dt>{copy.reference}</dt>
+            <dd className="reply-mono">{copy.webRef(commenter.id)}</dd>
+          </>
+        )}
+      </dl>
+      {telegram && (
+        <div className="reply-who-check">
+          <button type="button" className="pill-btn" disabled={check?.status === 'loading'} onClick={onCheck}>
+            {check?.status === 'loading' ? copy.checking : copy.checkTelegram}
+          </button>
+          <small role="status">{check?.status === 'done' && check.note ? check.note : copy.checkAudit}</small>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function ReplyCard({
   reply,
   lang,
   busy,
+  check,
   onRemove,
   onBan,
+  onCheck,
   onShowWriter,
 }: {
   reply: AdminReply;
   lang: 'en' | 'am';
   busy: boolean;
+  check: WriterCheck | undefined;
   onRemove: () => void;
   onBan: () => void;
+  onCheck: () => void;
   onShowWriter?: () => void;
 }) {
   const copy = REPLY_COPY[lang];
   const am = lang === 'am';
   const commenter = reply.commenter;
   const removed = reply.status === 'removed';
-  const telegram = commenter?.kind === 'telegram';
   return (
     <article className="reply-card" data-removed={removed}>
-      <div className="reply-writer">
-        <span className="user-avatar" data-kind={commenter?.kind ?? 'web'} aria-hidden="true">
-          {telegram ? initialsOf(commenter.name ?? commenter.username ?? '#') : <GlobeIcon />}
-        </span>
-        <div className="reply-writer-id">
-          <div className="reply-writer-title">
-            <strong>{commenter ? writerTitle(commenter, copy) : copy.unknownWriter}</strong>
-            {commenter?.isBanned && <span className="managed-user-state" data-banned="true">{copy.banned}</span>}
-            {removed && <span className="reply-removed-badge">{copy.removed}</span>}
-            <span className="report-time">{relTime(reply.createdAt, am)}</span>
-          </div>
-          {commenter && (
-            <div className="managed-user-sub">
-              <KindBadge kind={commenter.kind} am={am} />
-              {telegram &&
-                (commenter.username ? (
-                  <a
-                    className="user-handle"
-                    href={`https://t.me/${encodeURIComponent(commenter.username)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    @{commenter.username}
-                  </a>
-                ) : (
-                  <span className="user-handle" data-none="true">{copy.noUsername}</span>
-                ))}
-              {commenter.telegramId && <span className="user-tgid">ID {commenter.telegramId}</span>}
-              {commenter.alias && <span className="reply-alias">{copy.inApp(commenter.alias)}</span>}
-            </div>
-          )}
+      {reply.confession && <PostBlock post={reply.confession} lang={lang} />}
+
+      <section className="reply-section reply-body" aria-label={copy.replyLabel}>
+        <div className="reply-section-head">
+          <span className="reply-label">{copy.replyLabel}</span>
+          {removed && <span className="reply-removed-badge">{copy.removed}</span>}
+          <span className="report-time">{relTime(reply.createdAt, am)}</span>
         </div>
-      </div>
+        <p className="reply-text">{reply.content}</p>
+      </section>
 
-      <p className="reply-text">{reply.content}</p>
-
-      {reply.confession && (
-        <p className="reply-on">
-          <strong>{copy.onConfession(padNum(reply.confession.number))}</strong>
-          {reply.confession.status === 'removed' && <em> · {copy.confessionDeleted}</em>}
-          <span> · “{reply.confession.snippet}”</span>
-        </p>
-      )}
+      <WhoReplied commenter={commenter} lang={lang} check={check} onCheck={onCheck} />
 
       <div className="reply-actions">
         {!removed && (
@@ -282,7 +437,7 @@ function ReplyCard({
   );
 }
 
-/* The Replies page: every reply in the app, newest first. */
+/* The Replies page: every reply in the app, newest first, each with its post. */
 export function RepliesSection(props: ReplyApiProps & { refreshKey?: number }) {
   const { token, lang, onUnauthorized, onError, refreshKey } = props;
   const copy = REPLY_COPY[lang];
@@ -292,7 +447,7 @@ export function RepliesSection(props: ReplyApiProps & { refreshKey?: number }) {
   const [items, setItems] = useState<AdminReply[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  const { busyId, removeReply, changeBan } = useReplyActions(props, setItems);
+  const { busyId, checks, removeReply, changeBan, checkTelegram } = useReplyActions(props, setItems);
 
   useEffect(() => {
     let active = true;
@@ -382,8 +537,10 @@ export function RepliesSection(props: ReplyApiProps & { refreshKey?: number }) {
               reply={reply}
               lang={lang}
               busy={busyId === reply.id}
+              check={reply.commenter ? checks[reply.commenter.id] : undefined}
               onRemove={() => void removeReply(reply)}
               onBan={() => void changeBan(reply)}
+              onCheck={() => reply.commenter && void checkTelegram(reply.commenter)}
               onShowWriter={reply.commenter && reply.commenter.id !== writer?.id ? () => showWriter(reply.commenter!) : undefined}
             />
           ))}
@@ -414,7 +571,7 @@ export function ConfessionReplies(props: ReplyApiProps & { confessionId: string;
     (update: (prev: AdminReply[]) => AdminReply[]) => setItems((prev) => update(prev ?? [])),
     [],
   );
-  const { busyId, removeReply, changeBan } = useReplyActions(props, updateItems);
+  const { busyId, checks, removeReply, changeBan, checkTelegram } = useReplyActions(props, updateItems);
 
   useEffect(() => {
     let active = true;
@@ -454,8 +611,10 @@ export function ConfessionReplies(props: ReplyApiProps & { confessionId: string;
               reply={reply}
               lang={lang}
               busy={busyId === reply.id}
+              check={reply.commenter ? checks[reply.commenter.id] : undefined}
               onRemove={() => void removeReply(reply)}
               onBan={() => void changeBan(reply)}
+              onCheck={() => reply.commenter && void checkTelegram(reply.commenter)}
             />
           ))}
         </div>

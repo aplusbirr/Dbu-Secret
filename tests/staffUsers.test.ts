@@ -557,7 +557,14 @@ describe('admin reply moderation', () => {
             telegramLastName: 'Kebede',
             isBanned: false,
           },
-          confession: { id: 'conf-1', confessionNumber: 12, status: 'published', content: CONFESSION_TEXT },
+          confession: {
+            id: 'conf-1',
+            confessionNumber: 12,
+            status: 'published',
+            content: CONFESSION_TEXT,
+            createdAt: new Date('2026-12-01T09:00:00Z'),
+            category: { nameEn: 'Love', nameAm: 'ፍቅር' },
+          },
         },
       ]);
     }
@@ -587,7 +594,14 @@ describe('admin reply moderation', () => {
           kind: 'telegram',
           isBanned: false,
         },
-        confession: { id: 'conf-1', number: 12, status: 'published', snippet: CONFESSION_TEXT.slice(0, 120) },
+        confession: {
+          id: 'conf-1',
+          number: 12,
+          status: 'published',
+          content: CONFESSION_TEXT,
+          createdAt: '2026-12-01T09:00:00.000Z',
+          category: { nameEn: 'Love', nameAm: 'ፍቅር' },
+        },
       });
       expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
         data: { adminId: 'admin-1', action: 'view_comments', entity: 'comment', entityId: null },
@@ -632,7 +646,7 @@ describe('admin reply moderation', () => {
             telegramLastName: null,
             isBanned: true,
           },
-          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short' },
+          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short', createdAt: new Date('2026-12-02T09:00:00Z'), category: null },
         },
         {
           id: 'comment-orphan',
@@ -640,7 +654,7 @@ describe('admin reply moderation', () => {
           status: 'published',
           createdAt: new Date('2026-12-05T08:00:00Z'),
           author: null,
-          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short' },
+          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short', createdAt: new Date('2026-12-02T09:00:00Z'), category: null },
         },
       ]);
 
@@ -657,7 +671,14 @@ describe('admin reply moderation', () => {
         kind: 'web',
         isBanned: true,
       });
-      expect(web.confession).toEqual({ id: 'conf-2', number: null, status: 'removed', snippet: 'short' });
+      expect(web.confession).toEqual({
+        id: 'conf-2',
+        number: null,
+        status: 'removed',
+        content: 'short',
+        createdAt: '2026-12-02T09:00:00.000Z',
+        category: null,
+      });
       expect(orphan.commenter).toBeNull();
     });
 
