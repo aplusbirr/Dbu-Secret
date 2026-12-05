@@ -1428,7 +1428,8 @@ var moderationRoutes = async (app) => {
       where: { status: { in: ["published", "rejected", "removed"] } },
       orderBy: { updatedAt: "desc" },
       take: 40,
-      include: { category: true }
+      // Admins open a confession's replies from History; the count says whether there are any.
+      include: { category: true, _count: { select: { comments: { where: { status: "published" } } } } }
     });
   });
   app.get("/broadcast/audience", async (req, reply) => {
@@ -2792,9 +2793,156 @@ function kindFilter(kind) {
 function errorShape3(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var REPLY_STATUSES = ["published", "removed", "all"];
+var SNIPPET_LENGTH = 120;
+var commenterSelect = {
+  id: true,
+  alias: true,
+  telegramId: true,
+  telegramUsername: true,
+  telegramFirstName: true,
+  telegramLastName: true,
+  isBanned: true
+};
+function commenterView(author) {
+  if (!author) return null;
+  const telegram = author.telegramId > 0n;
+  return {
+    id: author.id,
+    alias: author.alias,
+    name: telegram ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(" ") || null : null,
+    username: telegram ? author.telegramUsername : null,
+    telegramId: telegram ? String(author.telegramId) : null,
+    kind: telegram ? "telegram" : "web",
+    isBanned: author.isBanned
+  };
+}
 var staffRoutes = async (app) => {
   app.addHook("onRequest", async (req, reply) => {
     if (!await activeAdmin(req, reply)) return reply;
+  });
+  app.get("/confessions/:id/comments", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true } });
+    if (!confession) return reply.status(404).send(errorShape3("not_found", "Confession not found."));
+    const comments = await prisma.comment.findMany({
+      where: { confessionId: id },
+      orderBy: { createdAt: "asc" },
+      take: 200,
+      select: {
+        id: true,
+        content: true,
+        status: true,
+        createdAt: true,
+        author: { select: commenterSelect }
+      }
+    });
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: "view_confession_comments", entity: "confession", entityId: id }
+    });
+    return {
+      items: comments.map(({ author, ...comment }) => ({ ...comment, commenter: commenterView(author) }))
+    };
+  });
+  app.get("/comments", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const query = req.query ?? {};
+    const status = query.status ?? "published";
+    const userId = query.userId?.trim() || null;
+    const page = Number(query.page ?? 1);
+    if (!REPLY_STATUSES.includes(status)) {
+      return reply.status(400).send(errorShape3("validation_error", "Choose visible, removed, or all replies."));
+    }
+    if (!Number.isInteger(page) || page < 1 || page > 1e6) {
+      return reply.status(400).send(errorShape3("validation_error", "Page must be between 1 and 1,000,000."));
+    }
+    if (userId !== null && !UUID.test(userId)) {
+      return reply.status(400).send(errorShape3("validation_error", "That user id is not valid."));
+    }
+    const where = {
+      ...status === "all" ? {} : { status },
+      ...userId ? { authorId: userId } : {}
+    };
+    const [total, comments] = await Promise.all([
+      prisma.comment.count({ where }),
+      prisma.comment.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
+        select: {
+          id: true,
+          content: true,
+          status: true,
+          createdAt: true,
+          author: { select: commenterSelect },
+          confession: { select: { id: true, confessionNumber: true, status: true, content: true } }
+        }
+      })
+    ]);
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: "view_comments", entity: "comment", entityId: userId }
+    });
+    return {
+      items: comments.map(({ author, confession, ...comment }) => ({
+        ...comment,
+        commenter: commenterView(author),
+        confession: {
+          id: confession.id,
+          number: confession.confessionNumber,
+          status: confession.status,
+          snippet: confession.content.slice(0, SNIPPET_LENGTH)
+        }
+      })),
+      total,
+      page,
+      pageSize: PAGE_SIZE
+    };
+  });
+  app.post("/confessions/:id/remove", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true, status: true } });
+    if (!confession) return reply.status(404).send(errorShape3("not_found", "Confession not found."));
+    if (confession.status === "removed") {
+      return reply.status(409).send(errorShape3("already_removed", "This confession has already been removed."));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.confession.update({ where: { id }, data: { status: "removed" } });
+      await tx.report.updateMany({
+        where: { confessionId: id, status: "open" },
+        data: { status: "resolved", resolvedAt: /* @__PURE__ */ new Date() }
+      });
+      await tx.moderationAction.create({
+        data: { confessionId: id, adminId: actor.id, action: "remove" }
+      });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "remove_confession", entity: "confession", entityId: id }
+      });
+    });
+    return { ok: true, id, status: "removed" };
+  });
+  app.post("/comments/:id/remove", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const comment = await prisma.comment.findUnique({ where: { id }, select: { id: true, status: true } });
+    if (!comment) return reply.status(404).send(errorShape3("not_found", "Reply not found."));
+    if (comment.status === "removed") {
+      return reply.status(409).send(errorShape3("already_removed", "This reply has already been removed."));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.comment.update({ where: { id }, data: { status: "removed" } });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "remove_comment", entity: "comment", entityId: id }
+      });
+    });
+    return { ok: true, id, status: "removed" };
   });
   app.get("/users", async (req, reply) => {
     if (!await activeAdmin(req, reply, false, true)) return reply;

@@ -52,7 +52,8 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
       where: { status: { in: ['published', 'rejected', 'removed'] } },
       orderBy: { updatedAt: 'desc' },
       take: 40,
-      include: { category: true },
+      // Admins open a confession's replies from History; the count says whether there are any.
+      include: { category: true, _count: { select: { comments: { where: { status: 'published' } } } } },
     });
   });
 

@@ -2289,3 +2289,152 @@ a.user-handle:hover {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* =====================================================================
+   Replies: what people write under confessions, and who wrote it.
+   ===================================================================== */
+
+.reply-list {
+  display: grid;
+  gap: 10px;
+}
+
+.reply-list[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.reply-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--surface-sunk);
+}
+
+.reply-card[data-removed='true'] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.reply-card[data-removed='true'] .reply-text {
+  color: var(--tg-hint);
+  text-decoration: line-through;
+  text-decoration-color: var(--hairline-strong);
+}
+
+.reply-writer {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.reply-writer .user-avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 12px;
+}
+
+.reply-writer-id {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.reply-writer-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.reply-writer-title strong {
+  color: var(--tg-heading);
+  font-size: 14.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.reply-writer-title .report-time {
+  margin-left: auto;
+}
+
+.reply-removed-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--tg-hint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.reply-alias {
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.reply-text {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--hairline-strong);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reply-on {
+  margin: 0;
+  color: var(--tg-hint);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.reply-on strong {
+  color: var(--tg-text);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.reply-on em {
+  color: var(--danger);
+  font-style: normal;
+}
+
+.reply-actions,
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-actions {
+  margin-top: 10px;
+}
+
+.history-replies {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.history-replies .reply-card {
+  background: var(--surface);
+}
+
+.reply-writer-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--tg-button);
+  font-weight: 650;
+}

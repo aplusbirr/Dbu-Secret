@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   admin: { findUnique: vi.fn() },
   user: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-  confession: { findUnique: vi.fn(), groupBy: vi.fn() },
+  confession: { findUnique: vi.fn(), groupBy: vi.fn(), update: vi.fn() },
+  comment: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  report: { updateMany: vi.fn() },
+  moderationAction: { create: vi.fn() },
   auditLog: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -464,6 +467,278 @@ describe('POST /staff/confessions/:id/sender-ban', () => {
     expect(res.statusCode).toBe(403);
     expect(prismaMock.confession.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('admin reply moderation', () => {
+  it('shows replies with commenter profiles and audit-logs the admin view', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.confession.findUnique.mockResolvedValue({ id: 'conf-1' });
+    prismaMock.comment.findMany.mockResolvedValue([
+      {
+        id: 'comment-1',
+        content: 'Please stop messaging me.',
+        status: 'published',
+        createdAt: new Date('2026-12-05T10:00:00Z'),
+        author: {
+          id: TELEGRAM_USER.id,
+          alias: 'Quiet Cedar 123456',
+          telegramId: TELEGRAM_USER.telegramId,
+          telegramUsername: 'abebe_k',
+          telegramFirstName: 'Abebe',
+          telegramLastName: 'Kebede',
+          isBanned: false,
+        },
+      },
+    ]);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/staff/confessions/conf-1/comments',
+      headers,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0]).toMatchObject({
+      id: 'comment-1',
+      content: 'Please stop messaging me.',
+      commenter: {
+        id: TELEGRAM_USER.id,
+        alias: 'Quiet Cedar 123456',
+        name: 'Abebe Kebede',
+        username: 'abebe_k',
+        telegramId: '700000001',
+        kind: 'telegram',
+        isBanned: false,
+      },
+    });
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: { adminId: 'admin-1', action: 'view_confession_comments', entity: 'confession', entityId: 'conf-1' },
+    });
+  });
+
+  it('does not expose commenter profiles to moderators', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/staff/confessions/conf-1/comments',
+      headers: signedInAs('moderator'),
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  describe('GET /staff/comments', () => {
+    const CONFESSION_TEXT = 'I have been carrying this for a long time. '.repeat(5);
+    const WRITER_ID = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
+
+    function oneReply() {
+      prismaMock.comment.count.mockResolvedValue(1);
+      prismaMock.comment.findMany.mockResolvedValue([
+        {
+          id: 'comment-1',
+          content: 'Please stop messaging me.',
+          status: 'published',
+          createdAt: new Date('2026-12-05T10:00:00Z'),
+          author: {
+            id: TELEGRAM_USER.id,
+            alias: 'Quiet Cedar 123456',
+            telegramId: TELEGRAM_USER.telegramId,
+            telegramUsername: 'abebe_k',
+            telegramFirstName: 'Abebe',
+            telegramLastName: 'Kebede',
+            isBanned: false,
+          },
+          confession: { id: 'conf-1', confessionNumber: 12, status: 'published', content: CONFESSION_TEXT },
+        },
+      ]);
+    }
+
+    it('lists the newest replies across confessions with writer and confession', async () => {
+      const headers = signedInAs('admin');
+      oneReply();
+
+      const res = await app.inject({ method: 'GET', url: '/api/v1/staff/comments', headers });
+
+      expect(res.statusCode).toBe(200);
+      const args = prismaMock.comment.findMany.mock.calls[0]?.[0];
+      expect(args).toMatchObject({ where: { status: 'published' }, orderBy: { createdAt: 'desc' }, skip: 0, take: 25 });
+      const body = res.json();
+      expect(body).toMatchObject({ total: 1, page: 1, pageSize: 25 });
+      expect(body.items[0]).toEqual({
+        id: 'comment-1',
+        content: 'Please stop messaging me.',
+        status: 'published',
+        createdAt: '2026-12-05T10:00:00.000Z',
+        commenter: {
+          id: TELEGRAM_USER.id,
+          alias: 'Quiet Cedar 123456',
+          name: 'Abebe Kebede',
+          username: 'abebe_k',
+          telegramId: '700000001',
+          kind: 'telegram',
+          isBanned: false,
+        },
+        confession: { id: 'conf-1', number: 12, status: 'published', snippet: CONFESSION_TEXT.slice(0, 120) },
+      });
+      expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+        data: { adminId: 'admin-1', action: 'view_comments', entity: 'comment', entityId: null },
+      });
+    });
+
+    it('filters to one writer, in every status', async () => {
+      const headers = signedInAs('super_admin');
+      oneReply();
+
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/staff/comments?status=all&userId=${WRITER_ID}&page=2`,
+        headers,
+      });
+
+      expect(res.statusCode).toBe(200);
+      const args = prismaMock.comment.findMany.mock.calls[0]?.[0];
+      expect(args.where).toEqual({ authorId: WRITER_ID });
+      expect(args.skip).toBe(25);
+      expect(prismaMock.comment.count).toHaveBeenCalledWith({ where: { authorId: WRITER_ID } });
+      expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+        data: { adminId: 'admin-1', action: 'view_comments', entity: 'comment', entityId: WRITER_ID },
+      });
+    });
+
+    it('shows a web visitor without a Telegram identity, and a missing writer as null', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.comment.count.mockResolvedValue(2);
+      prismaMock.comment.findMany.mockResolvedValue([
+        {
+          id: 'comment-web',
+          content: 'hey',
+          status: 'removed',
+          createdAt: new Date('2026-12-05T09:00:00Z'),
+          author: {
+            id: WEB_USER.id,
+            alias: 'Calm River 1',
+            telegramId: WEB_USER.telegramId,
+            telegramUsername: 'should-not-show',
+            telegramFirstName: 'Hidden',
+            telegramLastName: null,
+            isBanned: true,
+          },
+          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short' },
+        },
+        {
+          id: 'comment-orphan',
+          content: 'ghost',
+          status: 'published',
+          createdAt: new Date('2026-12-05T08:00:00Z'),
+          author: null,
+          confession: { id: 'conf-2', confessionNumber: null, status: 'removed', content: 'short' },
+        },
+      ]);
+
+      const res = await app.inject({ method: 'GET', url: '/api/v1/staff/comments?status=all', headers });
+
+      expect(res.statusCode).toBe(200);
+      const [web, orphan] = res.json().items;
+      expect(web.commenter).toEqual({
+        id: WEB_USER.id,
+        alias: 'Calm River 1',
+        name: null,
+        username: null,
+        telegramId: null,
+        kind: 'web',
+        isBanned: true,
+      });
+      expect(web.confession).toEqual({ id: 'conf-2', number: null, status: 'removed', snippet: 'short' });
+      expect(orphan.commenter).toBeNull();
+    });
+
+    it.each([
+      ['status=foo'],
+      ['page=0'],
+      ['page=abc'],
+      ['userId=nope'],
+    ])('rejects a bad filter (%s) with 400', async (query) => {
+      const headers = signedInAs('admin');
+
+      const res = await app.inject({ method: 'GET', url: `/api/v1/staff/comments?${query}`, headers });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('validation_error');
+      expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps the reply list admin-only', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/comments',
+        headers: signedInAs('moderator'),
+      });
+
+      expect(res.statusCode).toBe(403);
+      expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it('removes a reply and records the action', async () => {
+    prismaMock.comment.findUnique.mockResolvedValue({ id: 'comment-1', status: 'published' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff/comments/comment-1/remove',
+      headers: signedInAs('admin'),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, id: 'comment-1', status: 'removed' });
+    expect(prismaMock.comment.update).toHaveBeenCalledWith({
+      where: { id: 'comment-1' },
+      data: { status: 'removed' },
+    });
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: { adminId: 'admin-1', action: 'remove_comment', entity: 'comment', entityId: 'comment-1' },
+    });
+  });
+
+  it('soft-removes a confession and resolves its open reports', async () => {
+    prismaMock.confession.findUnique.mockResolvedValue({ id: 'conf-1', status: 'published' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff/confessions/conf-1/remove',
+      headers: signedInAs('super_admin'),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, id: 'conf-1', status: 'removed' });
+    expect(prismaMock.confession.update).toHaveBeenCalledWith({
+      where: { id: 'conf-1' },
+      data: { status: 'removed' },
+    });
+    expect(prismaMock.report.updateMany).toHaveBeenCalledWith({
+      where: { confessionId: 'conf-1', status: 'open' },
+      data: expect.objectContaining({ status: 'resolved', resolvedAt: expect.any(Date) }),
+    });
+    expect(prismaMock.moderationAction.create).toHaveBeenCalledWith({
+      data: { confessionId: 'conf-1', adminId: 'admin-1', action: 'remove' },
+    });
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: { adminId: 'admin-1', action: 'remove_confession', entity: 'confession', entityId: 'conf-1' },
+    });
+  });
+
+  it('keeps confession removal admin-only', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/staff/confessions/conf-1/remove',
+      headers: signedInAs('moderator'),
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(prismaMock.confession.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.confession.update).not.toHaveBeenCalled();
   });
 });
 

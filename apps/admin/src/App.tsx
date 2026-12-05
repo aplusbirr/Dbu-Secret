@@ -16,14 +16,16 @@ import {
   RefreshIcon,
   SectionIcon,
 } from './icons';
+import { API, KindBadge, initialsOf, padNum, relTime } from './shared';
+import { ConfessionReplies, RepliesSection } from './Replies';
 
 type Lang = 'en' | 'am';
-type Section = 'overview' | 'queue' | 'reports' | 'history' | 'users' | 'staff' | 'broadcast' | 'buttons';
+type Section = 'overview' | 'queue' | 'reports' | 'history' | 'replies' | 'users' | 'staff' | 'broadcast' | 'buttons';
 type NavGroupId = 'moderation' | 'people' | 'outreach';
 
 /** How the console's pages are grouped in the sidebar. */
 const NAV_GROUPS: { id: NavGroupId; sections: Section[] }[] = [
-  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history'] },
+  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies'] },
   { id: 'people', sections: ['users', 'staff'] },
   { id: 'outreach', sections: ['broadcast', 'buttons'] },
 ];
@@ -222,6 +224,8 @@ interface HistoryItem {
   rejectionReason?: string | null;
   updatedAt: string;
   category?: CategoryRef | null;
+  /** Replies people can still see. */
+  _count?: { comments: number };
 }
 
 interface AdminNotification {
@@ -234,7 +238,6 @@ interface AdminNotification {
   unread: boolean;
 }
 
-const API = '/api/v1';
 const TOKEN_KEY = 'dbu-admin-jwt';
 const THEME_KEY = 'dbu-admin-theme';
 const LANG_KEY = 'dbu-admin-lang';
@@ -264,23 +267,6 @@ function personaFor(id: string) {
   const noun = NOUNS[Math.abs(h >> 8) % NOUNS.length] ?? 'Cedar';
   const color = AVATAR_TONES[Math.abs(h >> 16) % AVATAR_TONES.length] ?? '#245d43';
   return { name: `${adj} ${noun}`, initials: `${adj[0]}${noun[0]}`, color };
-}
-
-function relTime(iso: string, am: boolean): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const mins = Math.max(0, Math.floor((Date.now() - then) / 60000));
-  if (mins < 1) return am ? 'አሁን' : 'now';
-  if (mins < 60) return am ? `${mins} ደቂቃ` : `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return am ? `${hrs} ሰዓት` : `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  return am ? `${days} ቀን` : `${days}d`;
-}
-
-/* Rejected and pending posts have no public number; callers hide the badge for those. */
-function padNum(n: number | null | undefined): string {
-  return n && n > 0 ? `#${String(n).padStart(4, '0')}` : '—';
 }
 
 /* Day-month-year with a named month, so 4 Dec is never misread as 12 April. */
@@ -360,6 +346,10 @@ const ACTION_LABELS: Record<string, { en: string; am: string }> = {
   ban_sender: { en: 'Sender of a post banned', am: 'የልጥፍ ላኪ ታግዷል' },
   unban_sender: { en: 'Sender’s ban lifted', am: 'የላኪው እገዳ ተነስቷል' },
   view_telegram_account: { en: 'Telegram account looked up', am: 'የቴሌግራም መለያ ታይቷል' },
+  view_comments: { en: 'Replies list viewed', am: 'የምላሾች ዝርዝር ታይቷል' },
+  view_confession_comments: { en: 'Replies on a confession viewed', am: 'የኑዛዜ ምላሾች ታይተዋል' },
+  remove_comment: { en: 'Reply removed', am: 'ምላሽ ተወግዷል' },
+  remove_confession: { en: 'Confession deleted', am: 'ኑዛዜ ተሰርዟል' },
   message_user: { en: 'Message sent to a user', am: 'ለተጠቃሚ መልእክት ተልኳል' },
   create_admin: { en: 'Staff account created', am: 'የሰራተኛ አካውንት ተፈጥሯል' },
   activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
@@ -603,33 +593,6 @@ function Attachment({
 }
 
 /* Telegram accounts are verified by Telegram; a web visitor is a browser nobody vouches for. */
-function KindBadge({ kind, am }: { kind: 'telegram' | 'web'; am: boolean }) {
-  const telegram = kind === 'telegram';
-  return (
-    <span
-      className="user-kind"
-      data-kind={kind}
-      title={
-        telegram
-          ? am ? 'በቴሌግራም የተረጋገጠ እውነተኛ መለያ' : 'A real Telegram account, verified by Telegram'
-          : am ? 'ከቴሌግራም ውጭ በአሳሽ የገባ፤ ያልተረጋገጠ' : 'Opened in a browser outside Telegram, so not verified'
-      }
-    >
-      {telegram ? (
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M20 6 9 17l-5-5" />
-        </svg>
-      ) : (
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
-        </svg>
-      )}
-      {telegram ? (am ? 'ቴሌግራም' : 'Telegram') : am ? 'የድር ጎብኚ' : 'Web visitor'}
-    </span>
-  );
-}
-
 function senderLine(author: AuthorSummary, am: boolean): string {
   const joined = am ? `${shortDate(author.joinedAt, am)} ተቀላቅሏል` : `joined ${shortDate(author.joinedAt, am)}`;
   const { total, published, rejected, removed, waiting } = author.posts;
@@ -720,15 +683,6 @@ function postsSummary(posts: PostTally, am: boolean): string {
     posts.waiting > 0 ? (am ? `${posts.waiting} በመጠባበቅ ላይ` : `${posts.waiting} waiting`) : null,
   ].filter(Boolean);
   return `${posts.total} (${parts.join(am ? '፣ ' : ', ')})`;
-}
-
-function initialsOf(name: string): string {
-  const letters = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => [...word][0] ?? '');
-  return letters.join('').toUpperCase() || '?';
 }
 
 const LOOKUP_REASONS: Record<'not_started' | 'blocked' | 'deleted' | 'unavailable', { en: string; am: string }> = {
@@ -894,6 +848,9 @@ export default function App() {
   /* Telegram accounts an admin asked to see, by user id. They disappear with their row. */
   const [accountLookups, setAccountLookups] = useState<Record<string, AccountLookup>>({});
   const [senderBanBusy, setSenderBanBusy] = useState(false);
+  /* The History card whose replies are open, and the confession being deleted. */
+  const [openRepliesId, setOpenRepliesId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   /* Messages being written to people through the bot, by user id. */
   const [botMessages, setBotMessages] = useState<Record<string, BotMessageDraft>>({});
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
@@ -1381,6 +1338,33 @@ export default function App() {
       setLoginError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
       setLoggingIn(false);
+    }
+  };
+
+  /* Hides a published confession from the app. The API keeps the row and audit-logs who did it. */
+  const removeConfession = async (item: HistoryItem) => {
+    if (!token || !window.confirm(copy.confirmDeleteConfession(padNum(item.confessionNumber)))) return;
+    setError(null);
+    setDeletingId(item.id);
+    try {
+      const res = await fetch(`${API}/staff/confessions/${encodeURIComponent(item.id)}/remove`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      // 409: another admin already removed it, so the card should say so too.
+      if (!res.ok && res.status !== 409) throw new Error(body?.error?.message ?? `Delete failed (${res.status})`);
+      setHistory((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, status: 'removed' } : entry)));
+      if (res.status === 409) setError(body?.error?.message ?? null);
+      else showToast(copy.confessionDeleted);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete this confession.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -2027,12 +2011,13 @@ export default function App() {
         password: 'የይለፍ ቃል',
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
-        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች' },
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች' },
         sectionSubs: {
           overview: 'አሁን የእርስዎን ትኩረት የሚሹ ጉዳዮች',
           queue: 'ከመታተማቸው በፊት ኑዛዜዎችን ይገምግሙ',
           reports: 'ተማሪዎች ምልክት ያደረጉባቸው ልጥፎችና ምላሾች',
           history: 'ውሳኔ የተሰጠባቸው ሁሉ',
+          replies: 'ሰዎች የጻፏቸው ምላሾችና ማን እንደጻፋቸው',
           users: 'ከእያንዳንዱ መለያ ጀርባ ያለው ማን እንደሆነና መዳረሻ',
           staff: 'አወያዮች፣ አስተዳዳሪዎች እና መዳረሻቸው',
           broadcast: 'በቦቱ በኩል ለተማሪዎች መልእክት ይላኩ',
@@ -2217,6 +2202,12 @@ export default function App() {
         historySub: 'በቅርቡ የታተሙ፣ ውድቅ የተደረጉ እና የተወገዱ ኑዛዜዎች',
         historyEmptyTitle: 'እስካሁን ውሳኔ የለም',
         historyEmptyBody: 'የጸደቁ ወይም ውድቅ የተደረጉ ኑዛዜዎች እዚህ ይታያሉ።',
+        historyReplies: (count: number) => `ምላሾች (${count})`,
+        historyHideReplies: 'ምላሾችን ደብቅ',
+        deleteConfession: 'ኑዛዜውን ሰርዝ',
+        confirmDeleteConfession: (number: string) =>
+          `ኑዛዜ ${number} ይሰረዝ? ከመተግበሪያው ይጠፋል፤ ክፍት ሪፖርቶቹም ይዘጋሉ። መዝገቡ ይቀመጣል።`,
+        confessionDeleted: 'ኑዛዜው ተሰርዟል',
         noteShort: 'ማስታወሻ',
         loadingUsers: 'ተጠቃሚዎችን በመጫን ላይ…',
         loadingStaff: 'ሰራተኞችን በመጫን ላይ…',
@@ -2236,12 +2227,13 @@ export default function App() {
         password: 'Password',
         signIn: 'Sign in',
         signingIn: 'Signing in…',
-        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons' },
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons' },
         sectionSubs: {
           overview: 'What needs you right now',
           queue: 'Review confessions before they go live',
           reports: 'Posts and replies students flagged',
           history: 'Everything already decided',
+          replies: 'What people reply, and who wrote it',
           users: 'Who is behind each account, and who has access',
           staff: 'Moderators, admins and what they can do',
           broadcast: 'Message students through the bot',
@@ -2428,6 +2420,12 @@ export default function App() {
         historySub: 'Latest published, rejected and removed confessions',
         historyEmptyTitle: 'No decisions yet',
         historyEmptyBody: 'Approved or rejected confessions appear here.',
+        historyReplies: (count: number) => `Replies (${count})`,
+        historyHideReplies: 'Hide replies',
+        deleteConfession: 'Delete confession',
+        confirmDeleteConfession: (number: string) =>
+          `Delete confession ${number}? It disappears from the app and its open reports are closed. The record is kept.`,
+        confessionDeleted: 'Confession deleted',
         noteShort: 'Note',
         loadingUsers: 'Loading users…',
         loadingStaff: 'Loading staff…',
@@ -2520,6 +2518,7 @@ export default function App() {
   const canOpenSection = (key: Section) =>
     (key !== 'staff' || canManageStaff) &&
     (key !== 'users' || canManageUsers) &&
+    (key !== 'replies' || canManageUsers) &&
     (key !== 'broadcast' || canBroadcast) &&
     (key !== 'buttons' || canManageUsers);
   const navCount = (key: Section) => (key === 'queue' ? queue.length : key === 'reports' ? openReports.length : 0);
@@ -3700,6 +3699,25 @@ export default function App() {
           </>
         )}
 
+        {section === 'replies' && canManageUsers && token && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.sections.replies}</h2>
+                <span>{copy.sectionSubs.replies}</span>
+              </div>
+            </div>
+            <RepliesSection
+              token={token}
+              lang={lang}
+              refreshKey={sectionRefresh}
+              onUnauthorized={signOut}
+              onToast={showToast}
+              onError={setError}
+            />
+          </section>
+        )}
+
         {section === 'history' && (
           <section className="admin-card">
             <div className="admin-card-head">
@@ -3734,6 +3752,43 @@ export default function App() {
                       {am ? '፦ ' : ': '}
                       {item.rejectionReason || item.moderatorNote}
                     </div>
+                  )}
+                  {canManageUsers && token && (item.status === 'published' || openRepliesId === item.id) && (
+                    <div className="history-actions">
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        aria-expanded={openRepliesId === item.id}
+                        aria-controls={openRepliesId === item.id ? `history-replies-${item.id}` : undefined}
+                        onClick={() => setOpenRepliesId((open) => (open === item.id ? null : item.id))}
+                      >
+                        <ChatIcon />
+                        <span>
+                          {openRepliesId === item.id ? copy.historyHideReplies : copy.historyReplies(item._count?.comments ?? 0)}
+                        </span>
+                      </button>
+                      {item.status === 'published' && (
+                        <button
+                          type="button"
+                          className="mod-btn mod-btn-reject"
+                          disabled={deletingId === item.id}
+                          onClick={() => void removeConfession(item)}
+                        >
+                          {copy.deleteConfession}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {canManageUsers && token && openRepliesId === item.id && (
+                    <ConfessionReplies
+                      id={`history-replies-${item.id}`}
+                      confessionId={item.id}
+                      token={token}
+                      lang={lang}
+                      onUnauthorized={signOut}
+                      onToast={showToast}
+                      onError={setError}
+                    />
                   )}
                 </article>
               ))
