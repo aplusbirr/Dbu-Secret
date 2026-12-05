@@ -1,7 +1,7 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { prisma, Prisma } from '@dbu/database';
 import { commentSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
-import { verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
+import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
@@ -224,8 +224,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
     });
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot post right now.'));
@@ -309,8 +309,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true, isBanned: true },
     });
     if (user.isBanned) {
@@ -391,8 +391,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true, isBanned: true },
     });
     if (user.isBanned) {
@@ -452,8 +452,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
     const report = await prisma.report.create({

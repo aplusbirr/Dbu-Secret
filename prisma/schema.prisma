@@ -35,6 +35,10 @@ enum ReportStatus {
 model User {
   id            String    @id @default(uuid())
   telegramId    BigInt    @unique @map("telegram_id")
+  /// Who a verified Telegram account is, from Telegram's signed sign-in data. Shown to admins only.
+  telegramUsername  String? @map("telegram_username")
+  telegramFirstName String? @map("telegram_first_name")
+  telegramLastName  String? @map("telegram_last_name")
   alias         String?   @unique
   aliasKey      String?   @unique @map("alias_key")
   language      String    @default("en")

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { prisma } from '@dbu/database';
 import { anonymousUsernameSchema } from '@dbu/validation';
 import { env } from '../env.js';
-import { verifyInitData } from '../telegramAuth.js';
+import { telegramProfileData, verifyInitData } from '../telegramAuth.js';
 import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
 
 function errorShape(code: string, message: string) {
@@ -28,8 +28,8 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
     if (!identity) return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
     return { alias: await ensureUsername(user.id) };
@@ -45,8 +45,8 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
 
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
     try {

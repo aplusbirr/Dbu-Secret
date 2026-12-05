@@ -5,7 +5,7 @@ import { prisma } from '@dbu/database';
 import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
-import { lookupTelegramAccount } from '../telegramAccount.js';
+import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../telegramAccount.js';
 
 const PAGE_SIZE = 25;
 
@@ -48,15 +48,28 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (!Number.isInteger(pageValue) || pageValue < 1 || pageValue > 1000000) {
       return reply.status(400).send(errorShape('validation_error', 'Page must be between 1 and 1,000,000.'));
     }
-    if (search && (!/^\d{1,19}$/.test(search) || BigInt(search) < 1n || BigInt(search) > 9223372036854775807n)) {
-      return reply.status(400).send(errorShape('validation_error', 'Search with a Telegram numeric ID.'));
+    if (search.length > 64) {
+      return reply.status(400).send(errorShape('validation_error', 'Search with a Telegram ID, @username or name.'));
     }
+    const numeric = /^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n;
+    const text = search.replace(/^@/, '');
 
     const statusWhere: Prisma.UserWhereInput = status === 'all' ? {} : { isBanned: status === 'banned' };
-    // A Telegram ID search finds that one account, whichever kind is selected.
-    const where: Prisma.UserWhereInput = search
-      ? { telegramId: BigInt(search), ...statusWhere }
-      : { ...kindFilter(kind), ...statusWhere };
+    // A Telegram ID finds that one account, whichever kind is selected. Other text
+    // matches the @username or name Telegram signed, so it only finds Telegram accounts.
+    const where: Prisma.UserWhereInput = !search
+      ? { ...kindFilter(kind), ...statusWhere }
+      : numeric
+        ? { telegramId: BigInt(search), ...statusWhere }
+        : {
+            ...kindFilter('telegram'),
+            ...statusWhere,
+            OR: [
+              { telegramUsername: { contains: text, mode: 'insensitive' } },
+              { telegramFirstName: { contains: text, mode: 'insensitive' } },
+              { telegramLastName: { contains: text, mode: 'insensitive' } },
+            ],
+          };
     const [total, users, telegram, web] = await Promise.all([
       prisma.user.count({ where }),
       prisma.user.findMany({
@@ -67,6 +80,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         select: {
           id: true,
           telegramId: true,
+          telegramUsername: true,
+          telegramFirstName: true,
+          telegramLastName: true,
           language: true,
           isBanned: true,
           createdAt: true,
@@ -90,6 +106,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           kind: verified ? 'telegram' : 'web',
           // A web visitor's number is only a hash of their browser's device ID.
           telegramId: verified ? String(user.telegramId) : null,
+          // What Telegram last signed about the account; null until they use the Mini App or an admin looks them up.
+          username: verified ? user.telegramUsername : null,
+          name: verified ? [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(' ') || null : null,
           language: user.language,
           isBanned: user.isBanned,
           createdAt: user.createdAt,
@@ -120,7 +139,48 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     await prisma.auditLog.create({
       data: { adminId: actor.id, action: 'view_telegram_account', entity: 'user', entityId: user.id },
     });
-    return lookupTelegramAccount(user.telegramId);
+    const account = await lookupTelegramAccount(user.telegramId);
+    if (account.reachable) {
+      // Keeps the list current for people who only use the bot. The bio and photo are not kept.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          telegramUsername: account.username,
+          telegramFirstName: account.firstName || null,
+          telegramLastName: account.lastName,
+        },
+      });
+    }
+    return account;
+  });
+
+  // Sends one person a message from the team through the bot. Admins only; each
+  // delivered message is audit-logged (the text itself is not kept).
+  app.post('/users/:id/message', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { text?: unknown };
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text || text.length > STAFF_MESSAGE_MAX) {
+      return reply
+        .status(400)
+        .send(errorShape('validation_error', `Write a message of 1 to ${STAFF_MESSAGE_MAX} characters.`));
+    }
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true, language: true } });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    if (user.telegramId <= 0n) {
+      return reply
+        .status(409)
+        .send(errorShape('web_visitor', 'This is a web visitor, so the bot has no Telegram chat to send to.'));
+    }
+    const result = await sendStaffMessage(user.telegramId, text, user.language);
+    if (result.delivered) {
+      await prisma.auditLog.create({
+        data: { adminId: actor.id, action: 'message_user', entity: 'user', entityId: user.id },
+      });
+    }
+    return result;
   });
 
   // Bans or unbans whoever sent a confession, without telling the admin who that is.

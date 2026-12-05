@@ -48,7 +48,7 @@ const copy = {
     ],
     staff: 'Moderators only see what you write.',
     staffAdmins:
-      'To stop abuse, admins can look up the Telegram name, username and photo behind a profile, and every lookup is logged.',
+      'To keep the community safe, admins can see the Telegram name and @username behind a profile, look up the account, and message you through the bot. Lookups are logged, and none of this is shown to other students.',
     close: 'Close',
   },
   am: {
@@ -93,7 +93,7 @@ const copy = {
     ],
     staff: 'ገምጋሚዎች የሚያዩት የጻፉትን ብቻ ነው።',
     staffAdmins:
-      'በደልን ለማስቆም አስተዳዳሪዎች ከመገለጫው ጀርባ ያለውን የቴሌግራም ስም፣ የተጠቃሚ ስምና ፎቶ ማየት ይችላሉ፤ እያንዳንዱ ፍለጋ ይመዘገባል።',
+      'ማህበረሰቡን ለመጠበቅ አስተዳዳሪዎች ከመገለጫው ጀርባ ያለውን የቴሌግራም ስምና @የተጠቃሚ ስም ማየት፣ መለያውን መፈለግና በቦቱ በኩል መልእክት መላክ ይችላሉ። ፍለጋዎች ይመዘገባሉ፤ ይህ ለሌሎች ተማሪዎች አይታይም።',
     close: 'ዝጋ',
   },
 };

@@ -168,6 +168,19 @@ var authRoutes = async (app) => {
 
 // apps/api/src/telegramAuth.ts
 import { createHmac, timingSafeEqual } from "node:crypto";
+function profileText(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().slice(0, 64);
+  return text || null;
+}
+function telegramProfileData(identity) {
+  if (!identity.profile) return {};
+  return {
+    telegramUsername: identity.profile.username,
+    telegramFirstName: identity.profile.firstName,
+    telegramLastName: identity.profile.lastName
+  };
+}
 function parseInitData(initData) {
   const params = /* @__PURE__ */ new Map();
   for (const part of initData.split("&")) {
@@ -203,7 +216,13 @@ function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
   return {
     telegramId: BigInt(user.id),
     language: user.language_code === "am" ? "am" : "en",
-    isTelegram: true
+    isTelegram: true,
+    profile: {
+      // The console builds t.me links from it, so only Telegram's own username format is kept.
+      username: typeof user.username === "string" && /^[A-Za-z0-9_]{4,32}$/.test(user.username) ? user.username : null,
+      firstName: profileText(user.first_name),
+      lastName: profileText(user.last_name)
+    }
   };
 }
 
@@ -1072,8 +1091,8 @@ var confessionRoutes = async (app) => {
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language }
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) }
     });
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot post right now."));
@@ -1144,8 +1163,8 @@ var confessionRoutes = async (app) => {
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true, isBanned: true }
     });
     if (user.isBanned) {
@@ -1216,8 +1235,8 @@ var confessionRoutes = async (app) => {
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true, isBanned: true }
     });
     if (user.isBanned) {
@@ -1271,8 +1290,8 @@ var confessionRoutes = async (app) => {
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
     const report = await prisma.report.create({
@@ -1823,7 +1842,6 @@ function anonymousNameFor(seed) {
 // apps/bot/src/index.ts
 var MIN_LEN = 10;
 var DEFAULT_MINIAPP_URL = "https://dbu-secret-bot.vercel.app/";
-var DEFAULT_CHANNEL_URL = "https://t.me/dbuconfessions";
 var SUBMITTED_LOCK_MS = 10 * 60 * 1e3;
 var LONG_CATEGORY_NAME = 14;
 var CATEGORY_EMOJI = {
@@ -2057,6 +2075,11 @@ It is used to identify your posts in the app; your Telegram profile details are 
 function miniAppUrl2() {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
+function miniAppActionUrl(params) {
+  const url = new URL(miniAppUrl2());
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.toString();
+}
 function miniAppPostUrl2(number) {
   const base = miniAppUrl2();
   if (!number) return base;
@@ -2085,14 +2108,14 @@ async function mainMenu(lang2) {
   const enabled = (id) => buttons.get(id)?.enabled === true;
   const rowsToShow = [
     enabled("open") ? [Markup.button.webApp(label("open"), miniAppUrl2())] : [],
-    enabled("write") ? [Markup.button.callback(label("write"), "write")] : [],
+    enabled("write") ? [Markup.button.webApp(label("write"), miniAppActionUrl({ compose: "write" }))] : [],
     [
-      ...enabled("privacy") ? [Markup.button.callback(label("privacy"), "privacy")] : [],
-      ...enabled("help") ? [Markup.button.callback(label("help"), "help")] : []
+      ...enabled("privacy") ? [Markup.button.webApp(label("privacy"), miniAppActionUrl({ tab: "profile", view: "privacy" }))] : [],
+      ...enabled("help") ? [Markup.button.webApp(label("help"), miniAppActionUrl({ tab: "profile", view: "rules" }))] : []
     ],
     [
-      ...enabled("channel") ? [Markup.button.url(label("channel"), process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL)] : [],
-      ...enabled("language") ? [Markup.button.callback(label("language"), "lang")] : []
+      ...enabled("channel") ? [Markup.button.webApp(label("channel"), miniAppActionUrl({ tab: "feed" }))] : [],
+      ...enabled("language") ? [Markup.button.webApp(label("language"), miniAppActionUrl({ tab: "profile", lang: lang2 === "am" ? "en" : "am" }))] : []
     ]
   ].filter((row) => row.length > 0);
   return Markup.inlineKeyboard(rowsToShow);
@@ -2697,6 +2720,7 @@ function unreachableReason(code, description) {
   if (text.includes("deactivated")) return "deleted";
   if (text.includes("blocked")) return "blocked";
   if (code === 400 && text.includes("chat not found")) return "not_started";
+  if (text.includes("can't initiate")) return "not_started";
   return "unavailable";
 }
 async function lookupTelegramAccount(telegramId) {
@@ -2715,6 +2739,25 @@ async function lookupTelegramAccount(telegramId) {
     bio: chat.result.bio || null,
     photo: photoId ? await profilePhoto(photoId) : null
   };
+}
+var SEND_TIMEOUT_MS = 6e3;
+var STAFF_MESSAGE_MAX = 1e3;
+var MESSAGE_HEADER = {
+  en: "\u{1F4E9} Message from the DBU Secret team",
+  am: "\u{1F4E9} \u12A8DBU Secret \u1261\u12F5\u1295 \u12E8\u1270\u120B\u12A8 \u1218\u120D\u12A5\u12AD\u1275"
+};
+async function sendStaffMessage(telegramId, text, lang2) {
+  if (!env.TELEGRAM_BOT_TOKEN) return { delivered: false, reason: "unavailable" };
+  const header = lang2 === "am" ? MESSAGE_HEADER.am : MESSAGE_HEADER.en;
+  const sent = await botApi(
+    "sendMessage",
+    { chat_id: String(telegramId), text: `${header}
+
+${text}`, link_preview_options: { is_disabled: true } },
+    AbortSignal.timeout(SEND_TIMEOUT_MS)
+  );
+  if (sent.ok) return { delivered: true };
+  return { delivered: false, reason: unreachableReason(sent.code, sent.description) };
 }
 
 // apps/api/src/routes/staff.ts
@@ -2748,11 +2791,21 @@ var staffRoutes = async (app) => {
     if (!Number.isInteger(pageValue) || pageValue < 1 || pageValue > 1e6) {
       return reply.status(400).send(errorShape3("validation_error", "Page must be between 1 and 1,000,000."));
     }
-    if (search && (!/^\d{1,19}$/.test(search) || BigInt(search) < 1n || BigInt(search) > 9223372036854775807n)) {
-      return reply.status(400).send(errorShape3("validation_error", "Search with a Telegram numeric ID."));
+    if (search.length > 64) {
+      return reply.status(400).send(errorShape3("validation_error", "Search with a Telegram ID, @username or name."));
     }
+    const numeric = /^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n;
+    const text = search.replace(/^@/, "");
     const statusWhere = status === "all" ? {} : { isBanned: status === "banned" };
-    const where = search ? { telegramId: BigInt(search), ...statusWhere } : { ...kindFilter(kind), ...statusWhere };
+    const where = !search ? { ...kindFilter(kind), ...statusWhere } : numeric ? { telegramId: BigInt(search), ...statusWhere } : {
+      ...kindFilter("telegram"),
+      ...statusWhere,
+      OR: [
+        { telegramUsername: { contains: text, mode: "insensitive" } },
+        { telegramFirstName: { contains: text, mode: "insensitive" } },
+        { telegramLastName: { contains: text, mode: "insensitive" } }
+      ]
+    };
     const [total, users, telegram, web] = await Promise.all([
       prisma.user.count({ where }),
       prisma.user.findMany({
@@ -2763,6 +2816,9 @@ var staffRoutes = async (app) => {
         select: {
           id: true,
           telegramId: true,
+          telegramUsername: true,
+          telegramFirstName: true,
+          telegramLastName: true,
           language: true,
           isBanned: true,
           createdAt: true,
@@ -2785,6 +2841,9 @@ var staffRoutes = async (app) => {
           kind: verified ? "telegram" : "web",
           // A web visitor's number is only a hash of their browser's device ID.
           telegramId: verified ? String(user.telegramId) : null,
+          // What Telegram last signed about the account; null until they use the Mini App or an admin looks them up.
+          username: verified ? user.telegramUsername : null,
+          name: verified ? [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ") || null : null,
           language: user.language,
           isBanned: user.isBanned,
           createdAt: user.createdAt,
@@ -2810,7 +2869,40 @@ var staffRoutes = async (app) => {
     await prisma.auditLog.create({
       data: { adminId: actor.id, action: "view_telegram_account", entity: "user", entityId: user.id }
     });
-    return lookupTelegramAccount(user.telegramId);
+    const account = await lookupTelegramAccount(user.telegramId);
+    if (account.reachable) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          telegramUsername: account.username,
+          telegramFirstName: account.firstName || null,
+          telegramLastName: account.lastName
+        }
+      });
+    }
+    return account;
+  });
+  app.post("/users/:id/message", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const body = req.body ?? {};
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text || text.length > STAFF_MESSAGE_MAX) {
+      return reply.status(400).send(errorShape3("validation_error", `Write a message of 1 to ${STAFF_MESSAGE_MAX} characters.`));
+    }
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true, language: true } });
+    if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
+    if (user.telegramId <= 0n) {
+      return reply.status(409).send(errorShape3("web_visitor", "This is a web visitor, so the bot has no Telegram chat to send to."));
+    }
+    const result = await sendStaffMessage(user.telegramId, text, user.language);
+    if (result.delivered) {
+      await prisma.auditLog.create({
+        data: { adminId: actor.id, action: "message_user", entity: "user", entityId: user.id }
+      });
+    }
+    return result;
   });
   app.post("/confessions/:id/sender-ban", async (req, reply) => {
     const actor = await activeAdmin(req, reply, false, true);
@@ -3020,8 +3112,8 @@ var profileRoutes = async (app) => {
     if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
     return { alias: await ensureUsername(user.id) };
@@ -3035,8 +3127,8 @@ var profileRoutes = async (app) => {
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: {},
-      create: { telegramId: identity.telegramId, language: identity.language },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
     try {

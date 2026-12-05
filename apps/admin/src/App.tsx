@@ -6,9 +6,27 @@ import {
   type BotMenuButtonId,
   type BotMenuConfig,
 } from '@dbu/shared';
+import {
+  BotIcon,
+  ChatIcon,
+  GlobeIcon,
+  LogoutIcon,
+  MoreIcon,
+  ProfileIcon,
+  RefreshIcon,
+  SectionIcon,
+} from './icons';
 
 type Lang = 'en' | 'am';
 type Section = 'overview' | 'queue' | 'reports' | 'history' | 'users' | 'staff' | 'broadcast' | 'buttons';
+type NavGroupId = 'moderation' | 'people' | 'outreach';
+
+/** How the console's pages are grouped in the sidebar. */
+const NAV_GROUPS: { id: NavGroupId; sections: Section[] }[] = [
+  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history'] },
+  { id: 'people', sections: ['users', 'staff'] },
+  { id: 'outreach', sections: ['broadcast', 'buttons'] },
+];
 type QueueFilter = 'queue' | 'reported';
 type ReportsFilter = 'open' | 'resolved';
 type BroadcastAudience = 'all' | 'en' | 'am';
@@ -62,6 +80,9 @@ interface ManagedUser {
   kind: 'telegram' | 'web';
   /** Only for Telegram accounts; a web visitor's number is a hash of its device ID. */
   telegramId: string | null;
+  /** What Telegram last signed about the account (admins only); null until the person uses the Mini App. */
+  username: string | null;
+  name: string | null;
   language: string;
   isBanned: boolean;
   createdAt: string;
@@ -82,6 +103,12 @@ type TelegramAccount =
     }
   | { telegramId: string; reachable: false; reason: 'not_started' | 'blocked' | 'deleted' | 'unavailable' };
 
+/** A message an admin is writing to one person, delivered through the bot. */
+interface BotMessageDraft {
+  text: string;
+  status: 'editing' | 'sending' | 'failed';
+  note?: string;
+}
 type AccountLookup =
   | { status: 'loading' }
   | { status: 'done'; account: TelegramAccount }
@@ -331,6 +358,7 @@ const ACTION_LABELS: Record<string, { en: string; am: string }> = {
   ban_sender: { en: 'Sender of a post banned', am: 'የልጥፍ ላኪ ታግዷል' },
   unban_sender: { en: 'Sender’s ban lifted', am: 'የላኪው እገዳ ተነስቷል' },
   view_telegram_account: { en: 'Telegram account looked up', am: 'የቴሌግራም መለያ ታይቷል' },
+  message_user: { en: 'Message sent to a user', am: 'ለተጠቃሚ መልእክት ተልኳል' },
   create_admin: { en: 'Staff account created', am: 'የሰራተኛ አካውንት ተፈጥሯል' },
   activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
   deactivate_admin: { en: 'Staff account deactivated', am: 'የሰራተኛ አካውንት ቦዝኗል' },
@@ -829,6 +857,17 @@ export default function App() {
 
   const [section, setSection] = useState<Section>('overview');
   const [sectionRefresh, setSectionRefresh] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreCardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    moreCardRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('queue');
   const [reportsFilter, setReportsFilter] = useState<ReportsFilter>('open');
   const [selectedDay, setSelectedDay] = useState(6);
@@ -850,6 +889,8 @@ export default function App() {
   /* Telegram accounts an admin asked to see, by user id. They disappear with their row. */
   const [accountLookups, setAccountLookups] = useState<Record<string, AccountLookup>>({});
   const [senderBanBusy, setSenderBanBusy] = useState(false);
+  /* Messages being written to people through the bot, by user id. */
+  const [botMessages, setBotMessages] = useState<Record<string, BotMessageDraft>>({});
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [staffActivity, setStaffActivity] = useState<StaffActivity[]>([]);
   const [staffLoading, setStaffLoading] = useState(false);
@@ -961,7 +1002,9 @@ export default function App() {
     setManagedUsers([]);
     setManagedUsersTotal(0);
     setUserCounts(null);
+    setMoreOpen(false);
     setAccountLookups({});
+    setBotMessages({});
     setStaffAccounts([]);
     setStaffActivity([]);
     setBroadcastCounts(null);
@@ -1173,6 +1216,7 @@ export default function App() {
   // A revealed Telegram account stays on screen only while its row does.
   useEffect(() => {
     setAccountLookups({});
+    setBotMessages({});
   }, [token, section, usersSearch, usersStatus, usersKind, usersPage]);
 
   useEffect(() => {
@@ -1388,6 +1432,58 @@ export default function App() {
     }
     // If the admin hid the panel or the list changed meanwhile, the answer is dropped.
     setAccountLookups((prev) => (user.id in prev ? { ...prev, [user.id]: next } : prev));
+    if (next.status === 'done' && next.account.reachable) {
+      const { username, firstName, lastName } = next.account;
+      const name = [firstName, lastName].filter(Boolean).join(' ') || null;
+      setManagedUsers((prev) => prev.map((item) => (item.id === user.id ? { ...item, username, name } : item)));
+    }
+  };
+
+  const openBotMessage = (id: string) =>
+    setBotMessages((prev) => (id in prev ? prev : { ...prev, [id]: { text: '', status: 'editing' } }));
+  const closeBotMessage = (id: string) =>
+    setBotMessages((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  const editBotMessage = (id: string, text: string) =>
+    setBotMessages((prev) => (id in prev ? { ...prev, [id]: { text, status: 'editing' } } : prev));
+
+  /* Sends one person a message from the team through the bot. The API audit-logs each delivered message. */
+  const sendBotMessage = async (user: ManagedUser) => {
+    const draft = botMessages[user.id];
+    if (!token || !draft || !draft.text.trim() || draft.status === 'sending') return;
+    setBotMessages((prev) => ({ ...prev, [user.id]: { ...draft, status: 'sending', note: undefined } }));
+    let note: string;
+    try {
+      const res = await fetch(`${API}/staff/users/${encodeURIComponent(user.id)}/message`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text: draft.text }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok || !body || typeof body.delivered !== 'boolean') {
+        throw new Error(body?.error?.message ?? `Message failed (${res.status})`);
+      }
+      if (body.delivered) {
+        closeBotMessage(user.id);
+        showToast(copy.messageDelivered);
+        return;
+      }
+      const reason = body.reason as keyof typeof copy.notDelivered;
+      note = copy.notDelivered[reason] ?? copy.notDelivered.unavailable;
+    } catch (err) {
+      note = err instanceof Error ? err.message : 'Message failed.';
+    }
+    setBotMessages((prev) => {
+      const current = prev[user.id];
+      return current ? { ...prev, [user.id]: { ...current, status: 'failed', note } } : prev;
+    });
   };
 
   const hideTelegramAccount = (id: string) => {
@@ -1792,6 +1888,22 @@ export default function App() {
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
         sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች' },
+        sectionSubs: {
+          overview: 'አሁን የእርስዎን ትኩረት የሚሹ ጉዳዮች',
+          queue: 'ከመታተማቸው በፊት ኑዛዜዎችን ይገምግሙ',
+          reports: 'ተማሪዎች ምልክት ያደረጉባቸው ልጥፎችና ምላሾች',
+          history: 'ውሳኔ የተሰጠባቸው ሁሉ',
+          users: 'ከእያንዳንዱ መለያ ጀርባ ያለው ማን እንደሆነና መዳረሻ',
+          staff: 'አወያዮች፣ አስተዳዳሪዎች እና መዳረሻቸው',
+          broadcast: 'በቦቱ በኩል ለተማሪዎች መልእክት ይላኩ',
+          buttons: 'የቦቱን ምናሌ ቁልፎች ያስተካክሉ',
+        },
+        navGroups: { moderation: 'ቁጥጥር', people: 'ሰዎች', outreach: 'ግንኙነት' },
+        consoleName: 'የአስተዳዳሪ ማዕከል',
+        more: 'ተጨማሪ',
+        themeLabel: 'ገጽታ',
+        themeLight: 'ብሩህ',
+        themeDark: 'ጨለማ',
         pending: 'በመጠበቅ ላይ',
         published: 'የታተሙ',
         reports: 'ሪፖርቶች',
@@ -1830,7 +1942,7 @@ export default function App() {
         live: 'ቀጥታ',
         paused: 'ቆሟል',
         usersTitle: 'የተጠቃሚ አስተዳደር',
-        usersDescription: 'የትኞቹ እውነተኛ የቴሌግራም መለያዎች እንደሆኑ ይመልከቱ፣ ከመለያው ጀርባ ያለውን ሰው ይፈልጉ፣ መዳረሻን ይቆጣጠሩ።',
+        usersDescription: 'ከእያንዳንዱ የቴሌግራም መለያ ጀርባ ያለውን ሰው ይመልከቱ፣ መልእክት ይላኩ፣ መዳረሻን ይቆጣጠሩ።',
         accountKind: 'የመለያ ዓይነት',
         kindAll: 'ሁሉም',
         kindTelegram: 'የቴሌግራም መለያዎች',
@@ -1839,13 +1951,33 @@ export default function App() {
         kindTelegramNote: 'በቴሌግራም የተረጋገጡ። «የቴሌግራም መለያ አሳይ» ከመለያው ጀርባ ያለውን ሰው ቴሌግራምን ይጠይቃል፤ እያንዳንዱ ፍለጋ በኦዲት መዝገብ ይመዘገባል።',
         kindWebNote: 'ከቴሌግራም ውጭ የተከፈቱ ስለሆኑ ማንነታቸውን የሚያረጋግጥ የለም። እገዳው የአሳሹ ውሂብ እስኪጸዳ ድረስ ይቆያል።',
         webRef: (id: string) => `አሳሽ #${id.slice(0, 8).toUpperCase()}`,
-        showAccount: 'የቴሌግራም መለያ አሳይ',
-        hideAccount: 'መለያውን ደብቅ',
+        showAccount: 'መገለጫ',
+        hideAccount: 'መገለጫ ደብቅ',
+        messageLink: 'መልእክት',
+        messageLinkHint: 'በእርስዎ ቴሌግራም ውይይት ይከፍታል፤ እርስዎን ያዩዎታል።',
+        messageLinkHintNoUsername: 'የተጠቃሚ ስም የለውም፤ ይህ በቴሌግራም መተግበሪያ ውስጥ ብቻ ሊሠራ ይችላል።',
+        sendViaBot: 'በቦቱ ላክ',
+        botComposerLabel: (who: string) => `ለ${who} በቦቱ የሚላክ መልእክት`,
+        botComposerHint: 'ከ@dbusecretbot “ከDBU Secret ቡድን የተላከ መልእክት” በሚል ይደርሳቸዋል፤ ማንነትዎ አይታይም። ቦቱን የጀመሩ ብቻ ይቀበላሉ።',
+        botComposerPlaceholder: 'መልእክትዎን ይጻፉ…',
+        send: 'ላክ',
+        sending: 'በመላክ ላይ…',
+        messageDelivered: 'መልእክቱ ደርሷል',
+        unknownName: 'ስሙ ገና አልታወቀም',
+        noUsername: 'የተጠቃሚ ስም የለም',
+        notDelivered: {
+          not_started: 'አልደረሰም፤ ይህ ሰው ቦቱን አልጀመረም። በምትኩ “መልእክት”ን ይጠቀሙ።',
+          blocked: 'አልደረሰም፤ ይህ ሰው ቦቱን አግዶታል።',
+          deleted: 'አልደረሰም፤ የቴሌግራም መለያው ተሰርዟል።',
+          unavailable: 'ቴሌግራም ምላሽ አልሰጠም። እንደገና ይሞክሩ።',
+        },
         confirmBanWeb: (ref: string) => `${ref} ይታገድ? የአሳሹ ውሂብ እስኪጸዳ ድረስ ኑዛዜ መላክ፣ አስተያየት መስጠትና ምላሽ መስጠት አይችልም።`,
         confirmUnbanWeb: (ref: string) => `${ref} እገዳ ይነሳ?`,
         confirmBanSender: 'የዚህ ኑዛዜ ላኪ ይታገድ? ኑዛዜ መላክ፣ አስተያየት መስጠትና ምላሽ መስጠት አይችልም። ማንነቱ እንደተደበቀ ይቆያል።',
         confirmUnbanSender: 'የዚህ ኑዛዜ ላኪ እገዳ ይነሳ?',
-        userSearch: 'የቴሌግራም መለያ ቁጥር',
+        userSearch: 'ተጠቃሚ ፈልግ',
+        userSearchPlaceholder: '@username፣ ስም ወይም የቴሌግራም መለያ ቁጥር',
+        noUsersFor: (q: string) => `“${q}” የሚዛመድ መለያ የለም። ስሞችና የተጠቃሚ ስሞች የሚገኙት ሰዎቹ ሚኒ አፑን ከከፈቱ በኋላ ነው።`,
         userFilter: 'የመለያ ሁኔታ',
         allUsers: 'ሁሉም',
         activeUsers: 'ንቁ',
@@ -1965,6 +2097,22 @@ export default function App() {
         signIn: 'Sign in',
         signingIn: 'Signing in…',
         sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons' },
+        sectionSubs: {
+          overview: 'What needs you right now',
+          queue: 'Review confessions before they go live',
+          reports: 'Posts and replies students flagged',
+          history: 'Everything already decided',
+          users: 'Who is behind each account, and who has access',
+          staff: 'Moderators, admins and what they can do',
+          broadcast: 'Message students through the bot',
+          buttons: 'Edit the bot menu buttons',
+        },
+        navGroups: { moderation: 'Moderation', people: 'People', outreach: 'Outreach' },
+        consoleName: 'Admin console',
+        more: 'More',
+        themeLabel: 'Theme',
+        themeLight: 'Light',
+        themeDark: 'Dark',
         pending: 'Pending',
         published: 'Published',
         reports: 'Reports',
@@ -2003,7 +2151,7 @@ export default function App() {
         live: 'Live',
         paused: 'Paused',
         usersTitle: 'User management',
-        usersDescription: 'See which accounts are real Telegram users, look up the person behind one, and control access.',
+        usersDescription: 'See who is behind each Telegram account, message them, and control access.',
         accountKind: 'Account type',
         kindAll: 'All',
         kindTelegram: 'Telegram accounts',
@@ -2012,15 +2160,35 @@ export default function App() {
         kindTelegramNote: 'Verified by Telegram. “Show Telegram account” asks Telegram who is behind one, and every lookup is recorded in the audit log.',
         kindWebNote: 'Opened outside Telegram, so nobody verifies who they are. A ban holds until they clear their browser data.',
         webRef: (id: string) => `Browser #${id.slice(0, 8).toUpperCase()}`,
-        showAccount: 'Show Telegram account',
-        hideAccount: 'Hide account',
+        showAccount: 'Profile',
+        hideAccount: 'Hide profile',
+        messageLink: 'Message',
+        messageLinkHint: 'Opens a chat in your own Telegram; they will see your account.',
+        messageLinkHintNoUsername: 'No @username, so this may only work in the Telegram app.',
+        sendViaBot: 'Send via bot',
+        botComposerLabel: (who: string) => `Message to ${who} through the bot`,
+        botComposerHint: 'It arrives from @dbusecretbot as “Message from the DBU Secret team”, so they won’t see who you are. Only people who pressed Start can receive it.',
+        botComposerPlaceholder: 'Write your message…',
+        send: 'Send',
+        sending: 'Sending…',
+        messageDelivered: 'Message delivered',
+        unknownName: 'Name not known yet',
+        noUsername: 'No @username',
+        notDelivered: {
+          not_started: 'Not delivered: this person hasn’t pressed Start in the bot. Use “Message” instead.',
+          blocked: 'Not delivered: this person blocked the bot.',
+          deleted: 'Not delivered: this Telegram account was deleted.',
+          unavailable: 'Telegram didn’t answer. Try again.',
+        },
         confirmBanWeb: (ref: string) =>
           `Ban ${ref}? This browser will no longer be able to submit, comment or react until its data is cleared.`,
         confirmUnbanWeb: (ref: string) => `Unban ${ref}?`,
         confirmBanSender:
           'Ban the sender of this confession? They will no longer be able to submit, comment or react. Who they are stays hidden.',
         confirmUnbanSender: 'Lift the ban on the sender of this confession?',
-        userSearch: 'Search Telegram ID',
+        userSearch: 'Search users',
+        userSearchPlaceholder: '@username, name or Telegram ID',
+        noUsersFor: (q: string) => `No account matches “${q}”. Names and usernames appear once people open the Mini App.`,
         userFilter: 'Account status',
         allUsers: 'All users',
         activeUsers: 'Active',
@@ -2209,6 +2377,20 @@ export default function App() {
   const canManageStaff = adminProfile?.role === 'super_admin';
   const canManageUsers = adminProfile?.role === 'admin' || canManageStaff;
   const canBroadcast = canManageUsers;
+  const canOpenSection = (key: Section) =>
+    (key !== 'staff' || canManageStaff) &&
+    (key !== 'users' || canManageUsers) &&
+    (key !== 'broadcast' || canBroadcast) &&
+    (key !== 'buttons' || canManageUsers);
+  const navCount = (key: Section) => (key === 'queue' ? queue.length : key === 'reports' ? openReports.length : 0);
+  // The phone tab bar keeps the four pages used most; everything else sits behind "More".
+  const primaryTabs: Section[] = canManageUsers ? ['overview', 'queue', 'reports', 'users'] : ['overview', 'queue', 'reports', 'history'];
+  const moreSections = NAV_GROUPS.flatMap((group) => group.sections).filter((key) => canOpenSection(key) && !primaryTabs.includes(key));
+  const goToSection = (key: Section) => {
+    setSection(key);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0 });
+  };
   const userPages = Math.max(1, Math.ceil(managedUsersTotal / 25));
   const botButtonNames: Record<BotMenuButtonId, string> = {
     open: copy.botButtonOpen,
@@ -2221,14 +2403,59 @@ export default function App() {
 
   return (
     <div className="admin-shell">
+      <aside className="admin-sidebar" aria-label={copy.title}>
+        <a href="/" className="sidebar-brand" title={copy.backToFeed}>
+          <img className="brand-logo" width={34} height={34} src={LOGO_SRC} alt="" />
+          <span>
+            <strong>DBU Secret</strong>
+            <small>{copy.consoleName}</small>
+          </span>
+        </a>
+        <nav className="sidebar-nav" aria-label={copy.title}>
+          {NAV_GROUPS.map((group) => {
+            const keys = group.sections.filter(canOpenSection);
+            if (keys.length === 0) return null;
+            return (
+              <div className="sidebar-group" key={group.id}>
+                <span className="sidebar-group-label">{copy.navGroups[group.id]}</span>
+                {keys.map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className="admin-nav-btn"
+                    aria-current={section === key ? 'page' : undefined}
+                    onClick={() => goToSection(key)}
+                  >
+                    <SectionIcon name={key} />
+                    <span className="admin-nav-label">{copy.sections[key]}</span>
+                    {navCount(key) > 0 && <i>{navCount(key)}</i>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+        <div className="sidebar-account">
+          <span className="sidebar-avatar" aria-hidden="true">{initialsOf(adminProfile?.username ?? '?')}</span>
+          <span className="sidebar-account-text">
+            <strong>{adminProfile?.username ?? copy.staffFallback}</strong>
+            <small>{adminProfile ? roleLabel(adminProfile.role, am) : ''}</small>
+          </span>
+          <button type="button" className="icon-btn" onClick={signOut} aria-label={copy.signOut} title={copy.signOut}>
+            <LogoutIcon />
+          </button>
+        </div>
+      </aside>
+
+      <div className="admin-main">
       <header className="admin-topbar" ref={headerRef}>
         <div className="admin-topbar-inner">
-          <a href="/" className="icon-btn" aria-label={copy.backToFeed} title={copy.backToFeed}>
+          <a href="/" className="icon-btn topbar-brand" aria-label={copy.backToFeed} title={copy.backToFeed}>
             <img className="brand-logo" style={{ width: 28, height: 28 }} src={LOGO_SRC} alt="" />
           </a>
           <div className="admin-head-text">
-            <h1>{copy.title}</h1>
-            <span>{copy.sub}</span>
+            <h1>{copy.sections[section]}</h1>
+            <span>{copy.sectionSubs[section]}</span>
           </div>
 
           <div className="admin-topbar-right">
@@ -2240,8 +2467,8 @@ export default function App() {
               title={copy.autoSyncHint}
             >
               <span className="live-dot" aria-hidden="true" />
-              <span>{liveSync ? copy.live : copy.paused}</span>
-              {lastSync && <span style={{ color: 'var(--tg-hint)' }}>{lastSync.toLocaleTimeString(am ? 'am-ET' : [], { hour: '2-digit', minute: '2-digit' })}</span>}
+              <span className="live-label">{liveSync ? copy.live : copy.paused}</span>
+              {lastSync && <span className="live-time">{lastSync.toLocaleTimeString(am ? 'am-ET' : [], { hour: '2-digit', minute: '2-digit' })}</span>}
             </button>
 
             <div className="bell-wrap" ref={notifBoxRef}>
@@ -2310,56 +2537,25 @@ export default function App() {
 
             <button
               type="button"
-              className="pill-btn"
+              className="pill-btn topbar-refresh"
               onClick={() => {
                 void loadAll(token, false);
                 setSectionRefresh((value) => value + 1);
               }}
+              aria-label={copy.refresh}
             >
-              {copy.refresh}
+              <RefreshIcon size={15} />
+              <span>{copy.refresh}</span>
             </button>
-            <button type="button" className="pill-btn" onClick={() => setLang(am ? 'en' : 'am')}>
+            <button type="button" className="pill-btn topbar-wide" onClick={() => setLang(am ? 'en' : 'am')}>
               {am ? 'EN' : 'አማ'}
             </button>
-            <button type="button" className="icon-btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label={copy.toggleTheme}>
+            <button type="button" className="icon-btn topbar-wide" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label={copy.toggleTheme}>
               <ThemeIcon theme={theme} />
             </button>
-            <button type="button" className="pill-btn" onClick={signOut}>
-              {copy.signOut}
-            </button>
-            <span className="admin-role" title={adminProfile ? roleLabel(adminProfile.role, am) : copy.staffFallback}>
-              {adminProfile ? `${adminProfile.username} · ${roleLabel(adminProfile.role, am)}` : copy.staffFallback}
-            </span>
           </div>
         </div>
       </header>
-
-      <div className="admin-nav-wrap">
-        <nav className="admin-nav" aria-label={copy.title}>
-          {(['overview', 'queue', 'reports', 'history', 'users', 'staff', 'broadcast', 'buttons'] as Section[])
-            .filter((key) =>
-              (key !== 'staff' || canManageStaff) &&
-              (key !== 'users' || canManageUsers) &&
-              (key !== 'broadcast' || canBroadcast) &&
-              (key !== 'buttons' || canManageUsers),
-            )
-            .map((key) => {
-            const count = key === 'queue' ? queue.length : key === 'reports' ? openReports.length : key === 'history' ? history.length : 0;
-            return (
-              <button
-                type="button"
-                key={key}
-                className="admin-nav-btn"
-                aria-current={section === key ? 'page' : undefined}
-                onClick={() => setSection(key)}
-              >
-                <span>{copy.sections[key]}</span>
-                {count > 0 && <i>{count}</i>}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
 
       <main className="admin-body">
         {error && (
@@ -2410,12 +2606,13 @@ export default function App() {
                 <input
                   className="field-input"
                   type="search"
-                  inputMode="numeric"
                   value={usersSearch}
-                  maxLength={19}
-                  placeholder="123456789"
+                  maxLength={64}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={copy.userSearchPlaceholder}
                   onChange={(e) => {
-                    setUsersSearch(e.target.value.replace(/\D/g, '').slice(0, 19));
+                    setUsersSearch(e.target.value.slice(0, 64));
                     setUsersPage(1);
                   }}
                 />
@@ -2442,21 +2639,49 @@ export default function App() {
             ) : managedUsers.length === 0 ? (
               <div className="admin-empty">
                 <strong>{copy.noUsers}</strong>
-                {usersSearch ? copy.userSearch : copy.usersDescription}
+                {usersSearch.trim() ? copy.noUsersFor(usersSearch.trim()) : copy.usersDescription}
               </div>
             ) : (
               <div className="managed-user-list">
                 {managedUsers.map((user) => {
                   const lookup = accountLookups[user.id];
+                  const draft = botMessages[user.id];
                   const panelId = `tg-account-${user.id}`;
+                  const composerId = `bot-message-${user.id}`;
+                  const telegram = user.kind === 'telegram';
+                  const title = telegram ? user.name ?? (user.username ? `@${user.username}` : copy.unknownName) : copy.webRef(user.id);
+                  const chatLink = user.username
+                    ? `https://t.me/${encodeURIComponent(user.username)}`
+                    : user.telegramId
+                      ? `tg://user?id=${encodeURIComponent(user.telegramId)}`
+                      : null;
                   return (
-                    <article className="managed-user-row" key={user.id} data-kind={user.kind}>
+                    <article className="managed-user-row" key={user.id} data-kind={user.kind} data-banned={user.isBanned}>
                       <div className="managed-user-main">
-                        <KindBadge kind={user.kind} am={am} />
-                        <strong>{user.telegramId ?? copy.webRef(user.id)}</strong>
-                        <span className="managed-user-state" data-banned={user.isBanned}>
-                          {user.isBanned ? copy.bannedUsers : copy.activeUsers}
+                        <span className="user-avatar" data-kind={user.kind} aria-hidden="true">
+                          {telegram ? initialsOf(user.name ?? user.username ?? '#') : <GlobeIcon />}
                         </span>
+                        <div className="managed-user-id">
+                          <div className="managed-user-title">
+                            <strong data-unknown={telegram && !user.name && !user.username}>{title}</strong>
+                            <span className="managed-user-state" data-banned={user.isBanned}>
+                              {user.isBanned ? copy.bannedUsers : copy.activeUsers}
+                            </span>
+                          </div>
+                          <div className="managed-user-sub">
+                            <KindBadge kind={user.kind} am={am} />
+                            {telegram && (
+                              user.username ? (
+                                <a className="user-handle" href={`https://t.me/${encodeURIComponent(user.username)}`} target="_blank" rel="noopener noreferrer">
+                                  @{user.username}
+                                </a>
+                              ) : (
+                                <span className="user-handle" data-none="true">{copy.noUsername}</span>
+                              )
+                            )}
+                            {user.telegramId && <span className="user-tgid">ID {user.telegramId}</span>}
+                          </div>
+                        </div>
                       </div>
                       <div className="managed-user-meta">
                         <span>{copy.language}: {user.language.toUpperCase()}</span>
@@ -2467,26 +2692,103 @@ export default function App() {
                         <span>{copy.lastPost}: {user.lastSubmitAt ? shortDate(user.lastSubmitAt, am) : '—'}</span>
                       </div>
                       <div className="managed-user-actions">
-                        {user.kind === 'telegram' && (
+                        {telegram && chatLink && (
+                          <a
+                            className="pill-btn user-action-btn"
+                            data-tone="tg"
+                            href={chatLink}
+                            target={user.username ? '_blank' : undefined}
+                            rel="noopener noreferrer"
+                            title={user.username ? copy.messageLinkHint : copy.messageLinkHintNoUsername}
+                          >
+                            <ChatIcon />
+                            <span>{copy.messageLink}</span>
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                        )}
+                        {telegram && (
                           <button
                             type="button"
-                            className="pill-btn user-lookup-btn"
+                            className="pill-btn user-action-btn"
+                            aria-expanded={Boolean(draft)}
+                            aria-controls={draft ? composerId : undefined}
+                            onClick={() => (draft ? closeBotMessage(user.id) : openBotMessage(user.id))}
+                          >
+                            <BotIcon />
+                            <span>{copy.sendViaBot}</span>
+                          </button>
+                        )}
+                        {telegram && (
+                          <button
+                            type="button"
+                            className="pill-btn user-action-btn user-lookup-btn"
                             aria-expanded={Boolean(lookup)}
                             aria-controls={lookup ? panelId : undefined}
                             disabled={lookup?.status === 'loading'}
                             onClick={() => (lookup ? hideTelegramAccount(user.id) : void lookUpTelegramAccount(user))}
                           >
-                            {lookup ? copy.hideAccount : copy.showAccount}
+                            <ProfileIcon />
+                            <span>{lookup ? copy.hideAccount : copy.showAccount}</span>
                           </button>
                         )}
                         <button
                           type="button"
-                          className={`mod-btn ${user.isBanned ? 'mod-btn-approve' : 'mod-btn-reject'}`}
+                          className={`mod-btn user-ban-btn ${user.isBanned ? 'mod-btn-approve' : 'mod-btn-reject'}`}
                           onClick={() => void changeUserBan(user)}
                         >
                           {user.isBanned ? copy.unbanUser : copy.banUser}
                         </button>
                       </div>
+                      {draft && (
+                        <form
+                          id={composerId}
+                          className="bot-composer"
+                          data-status={draft.status}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void sendBotMessage(user);
+                          }}
+                        >
+                          <label className="bot-composer-label" htmlFor={`${composerId}-text`}>
+                            {copy.botComposerLabel(title)}
+                          </label>
+                          <textarea
+                            id={`${composerId}-text`}
+                            className="field-input bot-composer-text"
+                            rows={3}
+                            maxLength={1000}
+                            value={draft.text}
+                            placeholder={copy.botComposerPlaceholder}
+                            disabled={draft.status === 'sending'}
+                            autoFocus
+                            onChange={(e) => editBotMessage(user.id, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                                e.preventDefault();
+                                void sendBotMessage(user);
+                              }
+                              if (e.key === 'Escape') closeBotMessage(user.id);
+                            }}
+                          />
+                          <p className="bot-composer-hint">{copy.botComposerHint}</p>
+                          {draft.status === 'failed' && draft.note && (
+                            <p className="bot-composer-note" role="alert">{draft.note}</p>
+                          )}
+                          <div className="bot-composer-foot">
+                            <span className="bot-composer-count" aria-live="polite">{draft.text.length}/1000</span>
+                            <button type="button" className="pill-btn" onClick={() => closeBotMessage(user.id)}>
+                              {copy.cancel}
+                            </button>
+                            <button
+                              type="submit"
+                              className="admin-cta bot-composer-send"
+                              disabled={!draft.text.trim() || draft.status === 'sending'}
+                            >
+                              {draft.status === 'sending' ? copy.sending : copy.send}
+                            </button>
+                          </div>
+                        </form>
+                      )}
                       {lookup && (
                         <TelegramAccountPanel
                           id={panelId}
@@ -3016,14 +3318,6 @@ export default function App() {
                   ))}
                 </div>
               )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="admin-cta" style={{ flex: 1 }} onClick={() => setSection('queue')}>
-                  {copy.openQueue} ({queue.length})
-                </button>
-                <button type="button" className="admin-cta admin-cta-ghost" style={{ flex: 1 }} onClick={() => setSection('reports')}>
-                  {copy.openReports} ({openReports.length})
-                </button>
-              </div>
             </section>
           </>
         )}
@@ -3352,6 +3646,97 @@ export default function App() {
           </section>
         )}
       </main>
+      </div>
+
+      <nav className="admin-tabbar" aria-label={copy.title}>
+        {primaryTabs.map((key) => (
+          <button
+            type="button"
+            key={key}
+            className="admin-nav-btn"
+            aria-current={section === key ? 'page' : undefined}
+            onClick={() => goToSection(key)}
+          >
+            <SectionIcon name={key} />
+            <span className="admin-nav-label">{copy.sections[key]}</span>
+            {navCount(key) > 0 && <i>{navCount(key)}</i>}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="admin-nav-btn"
+          aria-expanded={moreOpen}
+          aria-haspopup="dialog"
+          aria-current={!primaryTabs.includes(section) ? 'page' : undefined}
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          <MoreIcon size={18} />
+          <span className="admin-nav-label">{copy.more}</span>
+        </button>
+      </nav>
+
+      {moreOpen && (
+        <div
+          className="more-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label={copy.more}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setMoreOpen(false);
+          }}
+        >
+          <div className="more-card" tabIndex={-1} ref={moreCardRef}>
+            <div className="more-account">
+              <span className="sidebar-avatar" aria-hidden="true">{initialsOf(adminProfile?.username ?? '?')}</span>
+              <span className="sidebar-account-text">
+                <strong>{adminProfile?.username ?? copy.staffFallback}</strong>
+                <small>{adminProfile ? roleLabel(adminProfile.role, am) : ''}</small>
+              </span>
+            </div>
+            {moreSections.length > 0 && (
+              <div className="more-list">
+                {moreSections.map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className="more-row"
+                    aria-current={section === key ? 'page' : undefined}
+                    onClick={() => goToSection(key)}
+                  >
+                    <SectionIcon name={key} />
+                    <span>
+                      <strong>{copy.sections[key]}</strong>
+                      <small>{copy.sectionSubs[key]}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="more-list">
+              <button type="button" className="more-row" onClick={() => setLang(am ? 'en' : 'am')}>
+                <GlobeIcon size={18} />
+                <span>
+                  <strong>{copy.language}</strong>
+                  <small>{am ? 'አማርኛ → English' : 'English → አማርኛ'}</small>
+                </span>
+              </button>
+              <button type="button" className="more-row" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+                <ThemeIcon theme={theme} />
+                <span>
+                  <strong>{copy.themeLabel}</strong>
+                  <small>{theme === 'light' ? copy.themeLight : copy.themeDark}</small>
+                </span>
+              </button>
+              <button type="button" className="more-row" data-danger="true" onClick={signOut}>
+                <LogoutIcon size={18} />
+                <span>
+                  <strong>{copy.signOut}</strong>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {reviewTarget && (
         <div

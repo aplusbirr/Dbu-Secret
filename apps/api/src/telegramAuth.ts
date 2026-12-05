@@ -1,14 +1,45 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+/** Who a Telegram account is, as Telegram signed it. Admins see it; nobody else does. */
+export interface TelegramProfile {
+  username: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}
+
 export interface TelegramIdentity {
   telegramId: bigint;
   language: 'en' | 'am';
   isTelegram: boolean;
+  /** Only for verified Telegram accounts. */
+  profile?: TelegramProfile;
 }
 
 interface InitDataUser {
   id: number;
   language_code?: string;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+}
+
+function profileText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().slice(0, 64);
+  return text || null;
+}
+
+/**
+ * The user-row columns that record who a verified Telegram account is, for an
+ * upsert's create and update. Empty for web visitors, so nothing is overwritten.
+ */
+export function telegramProfileData(identity: { telegramId: bigint; profile?: TelegramProfile }) {
+  if (!identity.profile) return {};
+  return {
+    telegramUsername: identity.profile.username,
+    telegramFirstName: identity.profile.firstName,
+    telegramLastName: identity.profile.lastName,
+  };
 }
 
 function parseInitData(initData: string): Map<string, string> {
@@ -62,5 +93,11 @@ export function verifyInitData(initData: string, botToken: string, maxAgeSeconds
     telegramId: BigInt(user.id),
     language: user.language_code === 'am' ? 'am' : 'en',
     isTelegram: true,
+    profile: {
+      // The console builds t.me links from it, so only Telegram's own username format is kept.
+      username: typeof user.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(user.username) ? user.username : null,
+      firstName: profileText(user.first_name),
+      lastName: profileText(user.last_name),
+    },
   };
 }

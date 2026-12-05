@@ -112,6 +112,78 @@ describe('GET /staff/users', () => {
     expect(res.json().items[0]).toMatchObject({ kind: 'telegram', telegramId: '700000001', isBanned: true });
   });
 
+  it('shows admins the @username and name Telegram signed, and nothing for web visitors', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.user.count.mockResolvedValue(2);
+    prismaMock.user.findMany.mockResolvedValue([
+      {
+        ...TELEGRAM_USER,
+        telegramUsername: 'abebe_k',
+        telegramFirstName: 'Abebe',
+        telegramLastName: 'Kebede',
+        language: 'en',
+        isBanned: false,
+        createdAt: new Date('2026-12-02T08:00:00Z'),
+        confessions: [],
+      },
+      {
+        ...WEB_USER,
+        telegramUsername: null,
+        telegramFirstName: null,
+        telegramLastName: null,
+        language: 'en',
+        isBanned: false,
+        createdAt: new Date('2026-12-02T09:00:00Z'),
+        confessions: [],
+      },
+    ]);
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/staff/users', headers });
+
+    const [telegram, web] = res.json().items;
+    expect(telegram).toMatchObject({ kind: 'telegram', username: 'abebe_k', name: 'Abebe Kebede' });
+    expect(web).toMatchObject({ kind: 'web', username: null, name: null });
+  });
+
+  it('finds Telegram accounts by @username or name', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.user.count.mockResolvedValue(0);
+    prismaMock.user.findMany.mockResolvedValue([]);
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/staff/users?search=%40Abebe&kind=web', headers });
+
+    expect(res.statusCode).toBe(200);
+    // Text only matches what Telegram signed, so web visitors are never searched, whichever tab is open.
+    expect(prismaMock.user.findMany.mock.calls[0]?.[0].where).toEqual({
+      telegramId: { gt: 0n },
+      OR: [
+        { telegramUsername: { contains: 'Abebe', mode: 'insensitive' } },
+        { telegramFirstName: { contains: 'Abebe', mode: 'insensitive' } },
+        { telegramLastName: { contains: 'Abebe', mode: 'insensitive' } },
+      ],
+    });
+  });
+
+  it('still finds one account by its Telegram ID', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.user.count.mockResolvedValue(0);
+    prismaMock.user.findMany.mockResolvedValue([]);
+
+    await app.inject({ method: 'GET', url: '/api/v1/staff/users?search=700000001&status=active', headers });
+
+    expect(prismaMock.user.findMany.mock.calls[0]?.[0].where).toEqual({ telegramId: 700000001n, isBanned: false });
+  });
+
+  it('rejects a search that is too long', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/staff/users?search=${'a'.repeat(65)}`,
+      headers: signedInAs('admin'),
+    });
+    expect(res.statusCode).toBe(400);
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
   it('rejects an unknown account kind', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/staff/users?kind=bots', headers: signedInAs('admin') });
     expect(res.statusCode).toBe(400);
@@ -159,6 +231,11 @@ describe('POST /staff/users/:id/telegram', () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['getChat', 'getFile', 'file_7.jpg']);
     // The bot token is used server-side only.
     expect(res.body).not.toContain(BOT_TOKEN);
+    // The name and username are kept for the list; the bio and photo are not.
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: TELEGRAM_USER.id },
+      data: { telegramUsername: 'abebe_k', telegramFirstName: 'Abebe', telegramLastName: 'Kebede' },
+    });
   });
 
   it('explains when Telegram will not describe the account, and still records the lookup', async () => {
@@ -171,6 +248,7 @@ describe('POST /staff/users/:id/telegram', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ telegramId: '700000001', reachable: false, reason: 'not_started' });
     expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -210,6 +288,115 @@ describe('POST /staff/users/:id/telegram', () => {
     expect(res.statusCode).toBe(403);
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
     expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /staff/users/:id/message', () => {
+  /** Answers sendMessage with the given Bot API reply and records what was sent. */
+  function fakeSend(answer: unknown) {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => json(answer));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+  const sentBody = (fetchMock: ReturnType<typeof fakeSend>) => JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+
+  it('delivers a message from the team through the bot and records it', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.user.findUnique.mockResolvedValue({ ...TELEGRAM_USER, language: 'en' });
+    const fetchMock = fakeSend({ ok: true, result: { message_id: 9 } });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${TELEGRAM_USER.id}/message`,
+      headers,
+      payload: { text: '  Please stop posting names of lecturers.  ' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ delivered: true });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/sendMessage$/);
+    expect(sentBody(fetchMock)).toMatchObject({
+      chat_id: '700000001',
+      text: '📩 Message from the DBU Secret team\n\nPlease stop posting names of lecturers.',
+    });
+    // Plain text: what the admin types is never read as formatting.
+    expect(sentBody(fetchMock).parse_mode).toBeUndefined();
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: { adminId: 'admin-1', action: 'message_user', entity: 'user', entityId: TELEGRAM_USER.id },
+    });
+    expect(res.body).not.toContain(BOT_TOKEN);
+  });
+
+  it('writes the header in the student’s language', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TELEGRAM_USER, language: 'am' });
+    const fetchMock = fakeSend({ ok: true, result: { message_id: 10 } });
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${TELEGRAM_USER.id}/message`,
+      headers: signedInAs('super_admin'),
+      payload: { text: 'ሰላም' },
+    });
+
+    expect(sentBody(fetchMock).text).toBe('📩 ከDBU Secret ቡድን የተላከ መልእክት\n\nሰላም');
+  });
+
+  it('says so when the person never started the bot, and records nothing', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...TELEGRAM_USER, language: 'en' });
+    fakeSend({ ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${TELEGRAM_USER.id}/message`,
+      headers: signedInAs('admin'),
+      payload: { text: 'Hello' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ delivered: false, reason: 'not_started' });
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('has no chat to send to for a web visitor', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ ...WEB_USER, language: 'en' });
+    const fetchMock = fakeSend({ ok: true, result: {} });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${WEB_USER.id}/message`,
+      headers: signedInAs('admin'),
+      payload: { text: 'Hello' },
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([[''], ['   '], ['x'.repeat(1001)], [42]])('rejects the message %j', async (text) => {
+    const fetchMock = fakeSend({ ok: true, result: {} });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${TELEGRAM_USER.id}/message`,
+      headers: signedInAs('admin'),
+      payload: { text },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('is not available to moderators', async () => {
+    const fetchMock = fakeSend({ ok: true, result: {} });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/staff/users/${TELEGRAM_USER.id}/message`,
+      headers: signedInAs('moderator'),
+      payload: { text: 'Hello' },
+    });
+
+    expect(res.statusCode).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

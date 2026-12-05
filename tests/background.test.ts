@@ -21,7 +21,8 @@ vi.mock('../apps/api/src/env.js', () => ({
 }));
 vi.mock('../apps/api/src/notify.js', () => notifyMock);
 // "tg:<id>" stands in for initData that Telegram signed for that account.
-vi.mock('../apps/api/src/telegramAuth.js', () => ({
+vi.mock('../apps/api/src/telegramAuth.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../apps/api/src/telegramAuth.js')>()),
   verifyInitData: (raw: string) =>
     raw.startsWith('tg:') ? { telegramId: BigInt(raw.slice(3)), language: 'en', isTelegram: true } : null,
 }));

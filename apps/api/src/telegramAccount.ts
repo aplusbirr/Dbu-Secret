@@ -1,9 +1,9 @@
 import { env } from './env.js';
 
 /**
- * What Telegram tells the bot about an account, fetched when an admin asks.
- * Nothing here is stored: each lookup asks Telegram again and is audit-logged
- * by the caller.
+ * What Telegram tells the bot about an account, fetched when an admin asks and
+ * audit-logged by the caller. The caller keeps the name and username; the bio
+ * and photo are never stored.
  */
 export type TelegramAccountLookup =
   | {
@@ -42,7 +42,7 @@ interface ChatInfo {
   photo?: { small_file_id?: string };
 }
 
-async function botApi<T>(method: string, params: Record<string, string>, signal: AbortSignal): Promise<BotApiResult<T>> {
+async function botApi<T>(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<BotApiResult<T>> {
   try {
     const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
       method: 'POST',
@@ -93,6 +93,7 @@ function unreachableReason(code: number, description: string): 'not_started' | '
   if (text.includes('deactivated')) return 'deleted';
   if (text.includes('blocked')) return 'blocked';
   if (code === 400 && text.includes('chat not found')) return 'not_started';
+  if (text.includes("can't initiate")) return 'not_started';
   return 'unavailable';
 }
 
@@ -115,4 +116,33 @@ export async function lookupTelegramAccount(telegramId: bigint): Promise<Telegra
     bio: chat.result.bio || null,
     photo: photoId ? await profilePhoto(photoId) : null,
   };
+}
+
+export type TelegramDelivery =
+  | { delivered: true }
+  | { delivered: false; reason: 'not_started' | 'blocked' | 'deleted' | 'unavailable' };
+
+const SEND_TIMEOUT_MS = 6000;
+export const STAFF_MESSAGE_MAX = 1000;
+
+const MESSAGE_HEADER = {
+  en: '📩 Message from the DBU Secret team',
+  am: '📩 ከDBU Secret ቡድን የተላከ መልእክት',
+};
+
+/**
+ * Sends a staff message to one person through the bot, as plain text under a
+ * header saying who it is from. Telegram only lets a bot write to people who
+ * have started it.
+ */
+export async function sendStaffMessage(telegramId: bigint, text: string, lang: string): Promise<TelegramDelivery> {
+  if (!env.TELEGRAM_BOT_TOKEN) return { delivered: false, reason: 'unavailable' };
+  const header = lang === 'am' ? MESSAGE_HEADER.am : MESSAGE_HEADER.en;
+  const sent = await botApi<{ message_id: number }>(
+    'sendMessage',
+    { chat_id: String(telegramId), text: `${header}\n\n${text}`, link_preview_options: { is_disabled: true } },
+    AbortSignal.timeout(SEND_TIMEOUT_MS),
+  );
+  if (sent.ok) return { delivered: true };
+  return { delivered: false, reason: unreachableReason(sent.code, sent.description) };
 }

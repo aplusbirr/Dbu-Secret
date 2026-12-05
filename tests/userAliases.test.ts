@@ -15,10 +15,13 @@ const prismaMock = vi.hoisted(() => ({
 
 vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
 vi.mock('../apps/api/src/env.js', () => ({ env: { TELEGRAM_BOT_TOKEN: 'test-token' } }));
-vi.mock('../apps/api/src/telegramAuth.js', () => ({
+vi.mock('../apps/api/src/telegramAuth.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../apps/api/src/telegramAuth.js')>()),
   verifyInitData: (raw: string) => raw === 'valid-init-data'
     ? { telegramId: 77n, language: 'en', isTelegram: true }
-    : null,
+    : raw === 'init-data-with-profile'
+      ? { telegramId: 78n, language: 'am', isTelegram: true, profile: { username: 'sara_t', firstName: 'Sara', lastName: null } }
+      : null,
 }));
 
 import { profileRoutes } from '../apps/api/src/routes/profile';
@@ -30,6 +33,24 @@ describe('unique account usernames', () => {
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.$executeRaw.mockResolvedValue(1);
     prismaMock.$transaction.mockImplementation((work: (tx: typeof prismaMock) => unknown) => work(prismaMock));
+  });
+
+  it('keeps the @username and name Telegram signed, for admins', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ alias: 'Quiet Cedar 204204' });
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    await app.inject({ method: 'GET', url: '/alias', headers: { 'x-telegram-init-data': 'init-data-with-profile' } });
+
+    const profile = { telegramUsername: 'sara_t', telegramFirstName: 'Sara', telegramLastName: null };
+    expect(prismaMock.user.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { telegramId: 78n },
+        update: profile,
+        create: { telegramId: 78n, language: 'am', ...profile },
+      }),
+    );
+    await app.close();
   });
 
   it('creates one persistent username when an account does not have one yet', async () => {
