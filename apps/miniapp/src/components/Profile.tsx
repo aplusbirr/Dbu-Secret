@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { tgUser, haptic } from '../telegram';
 import {
   ALIAS_MAX,
-  aliasOwned,
-  aliasTaken,
   ensureAlias,
   generateAnonName,
   readOwnConfessions,
@@ -11,6 +9,7 @@ import {
   validateAlias,
   writeAlias,
 } from '../storage';
+import { loadMyUsername, saveMyUsername } from '../api';
 import {
   avatarHandle,
   ensureAvatarLook,
@@ -57,7 +56,9 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
   const [studioOpen, setStudioOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draft, setDraft] = useState('');
-  const [nameError, setNameError] = useState<'empty' | 'long' | 'taken' | null>(null);
+  const [nameError, setNameError] = useState<'empty' | 'long' | 'taken' | 'unavailable' | null>(null);
+  const [aliasReady, setAliasReady] = useState(false);
+  const [savingName, setSavingName] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [privacyTab, setPrivacyTab] = useState<'identity' | 'rules' | null>(null);
@@ -99,8 +100,23 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
   }, [look]);
 
   useEffect(() => {
-    writeAlias(alias);
-  }, [alias]);
+    let active = true;
+    loadMyUsername()
+      .then((serverAlias) => {
+        if (!active) return;
+        writeAlias(serverAlias);
+        setAlias(serverAlias);
+        setAliasReady(true);
+      })
+      .catch(() => {
+        if (active) setAliasReady(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (aliasReady) writeAlias(alias);
+  }, [alias, aliasReady]);
 
   useEffect(() => {
     if (editingName) nameRef.current?.focus();
@@ -128,9 +144,11 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         randomName: 'አዲስ ስም',
         nameLabel: 'ስም-አልባ ስም',
         namePlaceholder: 'ለምሳሌ፡ ጸጥተኛ ንስር',
-        nameHint: `በአስተያየቶችዎ ላይ የሚታየው ስም · እስከ ${ALIAS_MAX} ፊደል`,
+        nameHint: `በልጥፎችና በአስተያየቶች ላይ የሚታይ ልዩ ስም · እስከ ${ALIAS_MAX} ፊደል`,
+        nameSyncing: 'ልዩ ስምዎ ከመለያዎ ጋር እየተመሳሰለ ነው…',
         errEmpty: 'መጀመሪያ ስም ይጻፉ',
         errTaken: 'ይህ ስም ተይዟል። ሌላ ይሞክሩ።',
+        errUnavailable: 'ልዩነቱን ማረጋገጥ አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።',
         errLong: `${ALIAS_MAX} ፊደል ብቻ`,
         sent: 'የተላኩ',
         inReview: 'በግምገማ',
@@ -149,7 +167,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         alerts: 'የምላሽ ማሳወቂያ',
         alertsSub: 'አዲስ ምላሾች ሲኖሩ ማሳወቂያ',
         privacy: 'ማንነትና ግላዊነት',
-        privacySub: 'ስምዎና ፎቶዎ በጭራሽ አይታተሙም',
+        privacySub: 'የቴሌግራም ማንነትዎ ይደበቃል፤ ይህ ስም በልጥፎችና ምላሾች ላይ ይታያል',
         privacyVal: 'ተጠብቋል',
         rules: 'የማህበረሰብ ደንቦች',
         rulesSub: 'ምን ይታተማል፣ ምን አይታተምም',
@@ -168,9 +186,11 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         randomName: 'Random name',
         nameLabel: 'Anonymous name',
         namePlaceholder: 'e.g. Amber Falcon',
-        nameHint: `Shown in threads instead of your Telegram name · max ${ALIAS_MAX} chars`,
+        nameHint: `Your unique username appears on your posts and replies · max ${ALIAS_MAX} chars`,
+        nameSyncing: 'Syncing your unique username with your account…',
         errEmpty: 'Pick a name first',
         errTaken: 'That name is already taken. Try another.',
+        errUnavailable: 'Could not verify uniqueness. Check your connection and try again.',
         errLong: `Keep it under ${ALIAS_MAX} characters`,
         sent: 'Sent',
         inReview: 'In review',
@@ -189,7 +209,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         alerts: 'Reply alerts',
         alertsSub: 'Notify when someone replies to your thread',
         privacy: 'Anonymity & privacy',
-        privacySub: 'Your Telegram name and photo are never published',
+        privacySub: 'Your Telegram identity stays hidden; this username appears across your posts and replies',
         privacyVal: 'Protected',
         rules: 'Community rules',
         rulesSub: 'What gets published and what does not',
@@ -205,7 +225,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
     setEditingName(true);
   }
 
-  function saveName() {
+  async function saveName() {
     const result = validateAlias(draft);
     if (result.error) {
       setNameError(result.error);
@@ -217,16 +237,26 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
       haptic('error');
       return;
     }
-    const current = (alias ?? '').toLowerCase();
-    if (result.value.toLowerCase() !== current && aliasTaken(result.value) && !aliasOwned(result.value)) {
-      setNameError('taken');
+    if (!aliasReady) {
+      setNameError('unavailable');
       haptic('error');
       return;
     }
-    setAlias(result.value);
-    setEditingName(false);
-    onToast(lang === 'am' ? 'ስምዎ ተቀይሯል' : 'Anonymous name updated');
-    haptic('success');
+    setSavingName(true);
+    try {
+      const saved = await saveMyUsername(result.value);
+      setAlias(saved);
+      writeAlias(saved);
+      setEditingName(false);
+      onToast(lang === 'am' ? 'ልዩ ስምዎ ተቀይሯል' : 'Unique username updated');
+      haptic('success');
+    } catch (error) {
+      const failure = error as Error & { status?: number };
+      setNameError(failure.status === 409 ? 'taken' : 'unavailable');
+      haptic('error');
+    } finally {
+      setSavingName(false);
+    }
   }
 
   function rollNewName() {
@@ -353,18 +383,24 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
               </div>
               {nameError ? (
                 <p className="name-hint name-error" id="alias-error" role="alert">
-                  {nameError === 'empty' ? t.errEmpty : nameError === 'taken' ? t.errTaken : t.errLong}
+                    {nameError === 'empty'
+                      ? t.errEmpty
+                      : nameError === 'taken'
+                        ? t.errTaken
+                        : nameError === 'unavailable'
+                          ? t.errUnavailable
+                          : t.errLong}
                 </p>
               ) : (
                 <p className="name-hint" id="alias-hint">
-                  {t.nameHint}
+                    {aliasReady ? t.nameHint : t.nameSyncing}
                 </p>
               )}
               <div className="you-name-actions">
                 <button type="button" className="you-btn-ghost" onClick={() => setEditingName(false)}>
                   {t.cancel}
                 </button>
-                <button type="submit" className="you-btn-primary">
+                <button type="submit" className="you-btn-primary" disabled={savingName || !aliasReady}>
                   <IconCheck width={14} height={14} />
                   <span>{t.save}</span>
                 </button>

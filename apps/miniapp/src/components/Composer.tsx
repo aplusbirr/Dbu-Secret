@@ -67,7 +67,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
 
   const trimmed = text.trim();
   const selectedMature = categories.some((c) => c.slug === category && c.mature === true);
-  const withinBounds = trimmed.length >= MIN && trimmed.length <= MAX;
+  const withinBounds = trimmed.length <= MAX && (trimmed.length >= MIN || Boolean(attachment));
   const valid = withinBounds && !sending && !done && (!selectedMature || adultOk);
   const percent = progress === null ? null : Math.round(progress * 100);
   const sendingLabel =
@@ -107,6 +107,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
         categorySlug: category,
         createdAt: created.createdAt,
         status: created.status,
+        hasMedia: Boolean(attachment),
       });
       clearComposerDraft();
       setRestoredDraft(false);
@@ -127,12 +128,6 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       setProgress(null);
     }
   }, [valid, trimmed, category, lang, onSent, attachment]);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    areaRef.current?.focus();
-    return () => previous?.focus();
-  }, []);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -184,7 +179,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     if (!busyRef.current) onClose();
   });
 
-  const remaining = MIN - trimmed.length;
+  const remaining = Math.max(0, MIN - trimmed.length);
 
   return (
     <div
@@ -227,7 +222,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
         ) : (
           <>
             <div className="sheet-head">
-              <button type="button" className="icon-btn" disabled={sending} onClick={onClose} aria-label="Close">
+              <button type="button" className="icon-btn" disabled={sending} onClick={onClose} aria-label="Close" autoFocus>
                 <IconClose width={19} height={19} />
               </button>
               <span className="sheet-title">{lang === 'am' ? 'አዲስ ማሳወቂያ' : 'New confession'}</span>
@@ -245,15 +240,19 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                   disabled={sending}
                   maxLength={MAX}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder={lang === 'am' ? 'ዛሬ ልብህ ላይ ያለውን ጻፍ…' : 'What’s on your mind today? No names, no details that could identify anyone.'}
+                  placeholder={lang === 'am' ? 'መግለጫ ጻፍ… ፎቶ ወይም ቪዲዮ ካከሉ ጽሑፉ አማራጭ ነው።' : 'Add a caption… it’s optional when you attach a photo or video.'}
                   aria-label="Confession text"
                   aria-describedby="caption-help"
                   style={{ height: areaHeight }}
                 />
                 <div className="field-foot">
-                  <span id="caption-help" data-ready={remaining <= 0}>
-                    {remaining > 0
+                  <span id="caption-help" data-ready={remaining <= 0 || Boolean(attachment)}>
+                    {remaining > 0 && !attachment
                       ? (lang === 'am' ? `ቢያንስ ${remaining} ፊደል ቀርቷል` : `${remaining} more characters needed`)
+                      : remaining > 0
+                        ? (trimmed.length === 0
+                            ? (lang === 'am' ? 'ሚዲያው ብቻውን ለመላክ ዝግጁ ነው' : 'Media-only post ready')
+                            : (lang === 'am' ? 'መግለጫው አማራጭ ነው' : 'Caption is optional'))
                       : trimmed.length >= 450
                         ? (lang === 'am'
                             ? `ለመላክ ዝግጁ · ~${Math.max(1, Math.round(trimmed.split(/\s+/).length / 200))} ደቂቃ ንባብ`
@@ -291,22 +290,22 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                   <h2 id="attachment-title">{lang === 'am' ? 'ፎቶ ወይም ቪዲዮ' : 'Add media'}</h2>
                   <span>{lang === 'am' ? 'አማራጭ' : 'Optional'}</span>
                 </div>
-                <p className="attachment-help">{lang === 'am' ? 'አንድ ፎቶ ወይም ቪዲዮ ያክሉ።' : 'Attach one image or video, or keep it text-only.'}</p>
-                <input ref={imageRef} hidden type="file" accept="image/jpeg,image/png,image/webp" aria-label="Choose image" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
-                <input ref={videoRef} hidden type="file" accept="video/mp4,video/webm" aria-label="Choose video" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
+                <p className="attachment-help">{lang === 'am' ? 'መግለጫ ያክሉ ወይም ፎቶ/ቪዲዮውን ብቻ ይላኩ። ጽሑፍ ብቻ ለመላክ ቢያንስ 10 ፊደል ያስፈልጋል።' : 'Add a caption or post the photo/video by itself. Text-only posts need at least 10 characters.'}</p>
+                <input ref={imageRef} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Choose image" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
+                <input ref={videoRef} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mov" aria-label="Choose video" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
                 <div className="attachment-actions">
                   <button type="button" className="attachment-button" disabled={sending} onClick={() => imageRef.current?.click()}>
                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
-                    <span>{lang === 'am' ? 'ፎቶ ያክሉ' : 'Add image'}<small>JPG, PNG, WebP · 10 MB</small></span>
+                    <span>{lang === 'am' ? 'ፎቶ ያክሉ' : 'Add image'}<small>JPG, PNG, WebP, GIF · 10 MB</small></span>
                   </button>
                   <button type="button" className="attachment-button" disabled={sending} onClick={() => videoRef.current?.click()}>
                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m10 8 6 4-6 4z"/></svg>
-                    <span>{lang === 'am' ? 'ቪዲዮ ያክሉ' : 'Add video'}<small>MP4, WebM · 20 MB</small></span>
+                    <span>{lang === 'am' ? 'ቪዲዮ ያክሉ' : 'Add video'}<small>MP4, MOV, WebM · 20 MB</small></span>
                   </button>
                 </div>
                 {attachment && preview && (
                   <div className="attachment-preview">
-                    <ConfessionMedia key={preview} media={{ type: attachment.type.startsWith('image/') ? 'image' : 'video', url: preview }} description="Your attachment preview" />
+                    <ConfessionMedia key={preview} media={{ type: attachment.type.startsWith('image/') ? 'image' : 'video', url: preview }} description="Your attachment preview" lang={lang} />
                     <div className="attachment-details">
                       <span>
                         <strong>{attachment.name}</strong>

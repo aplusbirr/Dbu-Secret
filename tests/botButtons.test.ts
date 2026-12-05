@@ -6,6 +6,7 @@ const prismaMock = vi.hoisted(() => ({
   category: { findMany: vi.fn(), findUnique: vi.fn() },
   confession: { create: vi.fn(), findUnique: vi.fn() },
   comment: { create: vi.fn() },
+  $queryRaw: vi.fn(),
 }));
 vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
 
@@ -106,6 +107,7 @@ beforeEach(() => {
   vi.stubEnv('MINIAPP_URL', 'https://app.example/');
   prismaMock.user.findUnique.mockResolvedValue({ language: 'en' });
   prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', isBanned: false, language: 'en' });
+  prismaMock.$queryRaw.mockResolvedValue([]);
   prismaMock.category.findMany.mockResolvedValue(CATEGORIES);
   prismaMock.category.findUnique.mockImplementation(async ({ where }: { where: { slug: string } }) =>
     CATEGORIES.find((category) => category.slug === where.slug) ?? null);
@@ -137,6 +139,29 @@ describe('bot buttons', () => {
     await bot.handleUpdate(messageUpdate(1, 1, '/start') as never);
 
     expect(labels(last('sendMessage'))[1]).toEqual(['✍️ ምስጢር ጻፍ']);
+  });
+
+  it('uses the saved button labels and visibility in the Telegram welcome menu', async () => {
+    const config = {
+      buttons: [
+        { id: 'open', enabled: true, labelEn: 'Open stories', labelAm: 'ታሪኮችን ክፈት' },
+        { id: 'write', enabled: true, labelEn: 'Share privately', labelAm: 'በስም-አልባ አጋራ' },
+        { id: 'privacy', enabled: false, labelEn: 'Privacy', labelAm: 'ግላዊነት' },
+        { id: 'help', enabled: true, labelEn: 'Support', labelAm: 'እገዛ' },
+        { id: 'channel', enabled: true, labelEn: 'Updates', labelAm: 'ዜና' },
+        { id: 'language', enabled: true, labelEn: 'Switch language', labelAm: 'ቋንቋ ቀይር' },
+      ],
+    };
+    prismaMock.$queryRaw.mockResolvedValue([{ config }]);
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/start') as never);
+
+    expect(labels(last('sendMessage'))).toEqual([
+      ['Open stories'],
+      ['Share privately'],
+      ['Support'],
+      ['Updates', 'Switch language'],
+    ]);
   });
 
   it('shows a placeholder in the message box when asking for a confession', async () => {

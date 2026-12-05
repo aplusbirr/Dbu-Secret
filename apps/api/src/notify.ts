@@ -22,12 +22,16 @@ function tag(number: number | null | undefined): string {
   return number ? `#${String(number).padStart(4, '0')}` : 'your confession';
 }
 
-function channelUrl(): string {
-  return process.env.TELEGRAM_CHANNEL_URL ?? 'https://t.me/dbuconfessions';
-}
-
 function miniAppUrl(): string {
   return process.env.MINIAPP_URL?.trim() || 'https://dbu-secret-bot.vercel.app/';
+}
+
+function miniAppPostUrl(number: number | null): string {
+  const base = miniAppUrl();
+  if (!number) return base;
+  const url = new URL(base);
+  url.searchParams.set('post', String(number));
+  return url.toString();
 }
 
 /**
@@ -37,7 +41,7 @@ function miniAppUrl(): string {
 async function deliver(
   telegramId: bigint | string | null | undefined,
   html: string,
-  button?: { label: string; url: string },
+  button?: { label: string; url: string; webApp?: boolean },
   callbackButton?: { label: string; data: string },
 ): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN || telegramId === null || telegramId === undefined) return false;
@@ -48,7 +52,12 @@ async function deliver(
     disable_web_page_preview: true,
   };
   const buttons = [
-    ...(button ? [{ text: button.label, url: button.url }] : []),
+    ...(button
+      ? [{
+          text: button.label,
+          ...(button.webApp ? { web_app: { url: button.url } } : { url: button.url }),
+        }]
+      : []),
     ...(callbackButton ? [{ text: callbackButton.label, callback_data: callbackButton.data }] : []),
   ];
   if (buttons.length > 0) payload.reply_markup = { inline_keyboard: [buttons] };
@@ -94,7 +103,11 @@ export async function notifyComment(input: {
   const text = isAm
     ? `💬 <b>አዲስ አስተያየት</b>\n\nበምስጢርዎ ${tag(input.number)} ላይ አዲስ አስተያየት ተጽፏል፦\n\n${quote}\n\nሙሉውን ውይይት ለማንበብ ሚኒ አፑን ይክፈቱ።`
     : `💬 <b>New comment</b>\n\nA comment has been added to your confession ${tag(input.number)}:\n\n${quote}\n\nOpen the Mini App to view the full discussion.`;
-  return deliver(input.telegramId, text);
+  return deliver(input.telegramId, text, {
+    label: isAm ? '💬 ውይይቱን ይክፈቱ' : '💬 Open discussion',
+    url: miniAppPostUrl(input.number),
+    webApp: true,
+  });
 }
 
 export async function notifyPublished(input: {
@@ -106,7 +119,11 @@ export async function notifyPublished(input: {
   const text = isAm
     ? `✅ <b>ምስጢርዎ ታትሟል</b>\n\n${tag(input.number)} ከግምገማ በኋላ ጸድቆ አሁን በምግቡ ውስጥ ይገኛል።\n\nለማህበረሰቡ አስተዋጽኦ ስላደረጉ እናመሰግናለን። የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`
     : `✅ <b>Your confession has been published</b>\n\n${tag(input.number)} has been approved and is now available in the feed.\n\nThank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
-  return deliver(input.telegramId, text, { label: isAm ? 'ምስጢሩን ይመልከቱ' : 'View the confession', url: channelUrl() });
+  return deliver(input.telegramId, text, {
+    label: isAm ? 'ምስጢሩን ይመልከቱ' : 'View the confession',
+    url: miniAppPostUrl(input.number),
+    webApp: true,
+  });
 }
 
 export async function notifyNewConfessionToUsers(input: {
@@ -125,21 +142,22 @@ export async function notifyNewConfessionToUsers(input: {
       select: { telegramId: true, language: true },
     });
     const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);
-    const url = miniAppUrl();
-
     for (let offset = 0; offset < audience.length; offset += 20) {
       const batch = audience.slice(offset, offset + 20);
       await Promise.allSettled(
         batch.map((user) => {
           const isAm = lang(user.language) === 'am';
           const category = isAm ? input.categoryAm : input.categoryEn;
-          const teaser = escapeHtml(preview(input.content));
+          const teaser = input.content.trim()
+            ? `<i>“${escapeHtml(preview(input.content))}”</i>`
+            : isAm ? '<i>📎 የፎቶ/ቪዲዮ ልጥፍ</i>' : '<i>📎 Photo or video confession</i>';
           const text = isAm
-            ? `📰 <b>አዲስ ምስጢር ታትሟል</b>\n\n<b>ምስጢር #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>ምድብ:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>\n\nከታች በመንካት ያንብቡ ወይም ምላሽ ይስጡ።`
-            : `📰 <b>New confession published</b>\n\n<b>Confession #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>Category:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>\n\nRead it or reply below.`;
+            ? `📰 <b>አዲስ ምስጢር ታትሟል</b>\n\n<b>ምስጢር #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>ምድብ:</b> ${escapeHtml(category)}` : ''}\n\n${teaser}\n\nከታች በመንካት ያንብቡ ወይም ምላሽ ይስጡ።`
+            : `📰 <b>New confession published</b>\n\n<b>Confession #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>Category:</b> ${escapeHtml(category)}` : ''}\n\n${teaser}\n\nRead it or reply below.`;
           return deliver(user.telegramId, text, {
             label: isAm ? '📖 ለማንበብ ይክፈቱ' : '📖 Read confession',
-            url,
+            url: miniAppPostUrl(input.number),
+            webApp: true,
           }, {
             label: isAm ? '💬 ምላሽ ይስጡ' : '💬 Reply',
             data: `reply:${input.confessionId}`,
@@ -186,6 +204,7 @@ export async function broadcastToUsers(input: {
       deliver(user.telegramId, text, {
         label: '✨ Open DBU Secret',
         url: miniAppUrl(),
+        webApp: true,
       }),
     ),
   );
@@ -216,7 +235,11 @@ export async function notifyRejected(input: {
   const text = isAm
     ? `📝 <b>ምስጢርዎ አልታተመም</b>\n\n${tag(input.number)} ከተገመገመ በኋላ ለህትመት አልተፈቀደም።${reasonAm}\n\nየቴሌግራም የመገለጫ መረጃዎ አልተጋራም። ከማህበረሰቡ መመሪያ ጋር የሚስማማ አዲስ ምስጢር ማቅረብ ይችላሉ።`
     : `📝 <b>Your confession was not published</b>\n\n${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}\n\nYour Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
-  return deliver(input.telegramId, text);
+  return deliver(input.telegramId, text, {
+    label: isAm ? '💬 ውይይቱን ይክፈቱ' : '💬 Open discussion',
+    url: miniAppPostUrl(input.number),
+    webApp: true,
+  });
 }
 
 export async function notifyRevision(input: {
@@ -242,8 +265,10 @@ export async function notifyAdminsNewSubmission(input: {
   if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
   const cat = input.category ? escapeHtml(input.category) : 'Other';
   const mediaNote = input.hasMedia ? ' · 📎 Attachment' : '';
-  const excerpt = escapeHtml(preview(input.content, 200));
-  const text = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}${mediaNote}\n\n<i>“${excerpt}”</i>`;
+  const excerpt = input.content.trim()
+    ? `<i>“${escapeHtml(preview(input.content, 200))}”</i>`
+    : '<i>📎 Media-only submission</i>';
+  const text = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}${mediaNote}\n\n${excerpt}`;
   const reviewUrl = new URL(env.ADMIN_URL);
   reviewUrl.searchParams.set('review', input.confessionId);
   await Promise.allSettled(

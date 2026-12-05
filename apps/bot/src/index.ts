@@ -2,7 +2,13 @@ import { Telegraf, Markup, session, Context } from 'telegraf';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prisma } from '@dbu/database';
-import { anonymousNameFor } from '@dbu/shared';
+import {
+  DEFAULT_BOT_MENU_CONFIG,
+  anonymousNameFor,
+  validateBotMenuConfig,
+  type BotMenuButton,
+  type BotMenuButtonId,
+} from '@dbu/shared';
 
 const MIN_LEN = 10;
 const DEFAULT_MINIAPP_URL = 'https://dbu-secret-bot.vercel.app/';
@@ -265,17 +271,36 @@ function miniAppPostUrl(number: number | null): string {
   }
 }
 
-function mainMenu(lang: Lang) {
-  const b = tr(lang).buttons;
-  return Markup.inlineKeyboard([
-    [Markup.button.webApp(b.open, miniAppUrl())],
-    [Markup.button.callback(b.write, 'write')],
-    [Markup.button.callback(b.privacy, 'privacy'), Markup.button.callback(b.help, 'help')],
+async function mainMenu(lang: Lang) {
+  const rows = await prisma.$queryRaw<Array<{ config: unknown }>>`
+    SELECT config FROM bot_menu_settings WHERE id = 'main' LIMIT 1
+  `;
+  const saved = rows[0] ? validateBotMenuConfig(rows[0].config) : null;
+  if (saved && !saved.ok) {
+    console.warn(`[bot] Ignoring invalid saved menu buttons: ${saved.message}`);
+  }
+  const config = saved?.ok ? saved.config : DEFAULT_BOT_MENU_CONFIG;
+  const buttons = new Map<BotMenuButtonId, BotMenuButton>(config.buttons.map((button) => [button.id, button]));
+  const label = (id: BotMenuButtonId) => {
+    const button = buttons.get(id);
+    return lang === 'am' ? button?.labelAm : button?.labelEn;
+  };
+  const enabled = (id: BotMenuButtonId) => buttons.get(id)?.enabled === true;
+  const rowsToShow = [
+    enabled('open') ? [Markup.button.webApp(label('open')!, miniAppUrl())] : [],
+    enabled('write') ? [Markup.button.callback(label('write')!, 'write')] : [],
     [
-      Markup.button.url(b.channel, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL),
-      Markup.button.callback(b.switchLanguage, 'lang'),
+      ...(enabled('privacy') ? [Markup.button.callback(label('privacy')!, 'privacy')] : []),
+      ...(enabled('help') ? [Markup.button.callback(label('help')!, 'help')] : []),
     ],
-  ]);
+    [
+      ...(enabled('channel')
+        ? [Markup.button.url(label('channel')!, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL)]
+        : []),
+      ...(enabled('language') ? [Markup.button.callback(label('language')!, 'lang')] : []),
+    ],
+  ].filter((row) => row.length > 0);
+  return Markup.inlineKeyboard(rowsToShow);
 }
 
 /** Under Privacy and Help: a way back, plus the main action. */
@@ -470,7 +495,7 @@ export function createBot(token: string): Telegraf<Ctx> {
   }
 
   async function showWelcome(ctx: Ctx, lang: Lang) {
-    await ctx.reply(welcomeText(ctx, lang), { parse_mode: 'Markdown', ...mainMenu(lang) });
+    await ctx.reply(welcomeText(ctx, lang), { parse_mode: 'Markdown', ...await mainMenu(lang) });
   }
 
   async function startWriting(ctx: Ctx, lang: Lang) {
@@ -631,7 +656,7 @@ export function createBot(token: string): Telegraf<Ctx> {
   bot.action('menu', async (ctx) => {
     await ack(ctx);
     const lang = await userLanguage(ctx);
-    await show(ctx, welcomeText(ctx, lang), mainMenu(lang), true);
+    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang), true);
   });
 
   bot.action('privacy', async (ctx) => {
@@ -655,7 +680,7 @@ export function createBot(token: string): Telegraf<Ctx> {
     });
     // Confirm with a toast and redraw the same menu in the new language.
     await ack(ctx, tr(lang).language(lang));
-    await show(ctx, welcomeText(ctx, lang), mainMenu(lang), true);
+    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang), true);
   });
 
   bot.action(/^cat:(.+)$/, async (ctx) => {

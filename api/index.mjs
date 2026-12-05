@@ -60,12 +60,13 @@ var LANGUAGES = ["en", "am"];
 // packages/validation/src/index.ts
 var confessionContentSchema = z.string().trim().min(10, { message: "A confession must be at least 10 characters." }).max(1e4, { message: "A confession must be 10,000 characters or fewer." });
 var categorySlugSchema = z.enum(CATEGORY_SLUGS);
+var anonymousUsernameSchema = z.string().trim().min(1, { message: "Choose a username." }).transform((value) => value.normalize("NFKC").replace(/\s+/g, " ")).pipe(z.string().min(1, { message: "Choose a username." }).max(24, { message: "Usernames must be 24 characters or fewer." }));
 var submitConfessionSchema = z.object({
-  content: confessionContentSchema,
+  content: z.string().trim().max(1e4, { message: "A confession must be 10,000 characters or fewer." }).default(""),
   categorySlug: categorySlugSchema.nullable().optional(),
   language: z.enum(LANGUAGES),
   media: z.object({
-    mime: z.enum(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"]),
+    mime: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"]),
     data: z.string().min(1).max(28 * 1024 * 1024)
   }).optional(),
   /** A file already sent straight to storage with a presigned upload. */
@@ -73,6 +74,14 @@ var submitConfessionSchema = z.object({
     id: z.string().uuid(),
     token: z.string().min(16).max(200)
   }).optional()
+}).superRefine(({ content, media, upload }, ctx) => {
+  if (content.length < 10 && !media && !upload) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["content"],
+      message: "A text-only confession must be at least 10 characters. Add an image or video to post without text."
+    });
+  }
 });
 var reviewDecisionSchema = z.object({
   decision: z.enum(["approve", "reject", "request_revision"]),
@@ -235,7 +244,7 @@ import {
   S3Client
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-var MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
+var MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 var MB = 1024 * 1024;
 var MEDIA_LIMITS = { image: 10 * MB, video: 20 * MB };
 var UNSUPPORTED = "Choose a JPG, PNG, WebP, MP4 or WebM file.";
@@ -263,7 +272,10 @@ function signatureMatches(mime, bytes) {
       return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     case "image/webp":
       return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "image/gif":
+      return bytes.toString("ascii", 0, 6) === "GIF87a" || bytes.toString("ascii", 0, 6) === "GIF89a";
     case "video/mp4":
+    case "video/quicktime":
       return bytes.toString("ascii", 4, 8) === "ftyp";
     case "video/webm":
       return bytes.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]));
@@ -547,11 +559,15 @@ function preview(text, max = 160) {
 function tag(number) {
   return number ? `#${String(number).padStart(4, "0")}` : "your confession";
 }
-function channelUrl() {
-  return process.env.TELEGRAM_CHANNEL_URL ?? "https://t.me/dbuconfessions";
-}
 function miniAppUrl() {
   return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
+}
+function miniAppPostUrl(number) {
+  const base = miniAppUrl();
+  if (!number) return base;
+  const url = new URL(base);
+  url.searchParams.set("post", String(number));
+  return url.toString();
 }
 async function deliver(telegramId, html, button, callbackButton) {
   if (!env.TELEGRAM_BOT_TOKEN || telegramId === null || telegramId === void 0) return false;
@@ -562,7 +578,10 @@ async function deliver(telegramId, html, button, callbackButton) {
     disable_web_page_preview: true
   };
   const buttons = [
-    ...button ? [{ text: button.label, url: button.url }] : [],
+    ...button ? [{
+      text: button.label,
+      ...button.webApp ? { web_app: { url: button.url } } : { url: button.url }
+    }] : [],
     ...callbackButton ? [{ text: callbackButton.label, callback_data: callbackButton.data }] : []
   ];
   if (buttons.length > 0) payload.reply_markup = { inline_keyboard: [buttons] };
@@ -604,7 +623,11 @@ A comment has been added to your confession ${tag(input.number)}:
 ${quote}
 
 Open the Mini App to view the full discussion.`;
-  return deliver(input.telegramId, text);
+  return deliver(input.telegramId, text, {
+    label: isAm ? "\u{1F4AC} \u12CD\u12ED\u12ED\u1271\u1295 \u12ED\u12AD\u1348\u1271" : "\u{1F4AC} Open discussion",
+    url: miniAppPostUrl(input.number),
+    webApp: true
+  });
 }
 async function notifyPublished(input) {
   const isAm = lang(input.language) === "am";
@@ -617,7 +640,11 @@ ${tag(input.number)} \u12A8\u130D\u121D\u1308\u121B \u1260\u128B\u120B \u1338\u1
 ${tag(input.number)} has been approved and is now available in the feed.
 
 Thank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
-  return deliver(input.telegramId, text, { label: isAm ? "\u121D\u1235\u1322\u1229\u1295 \u12ED\u1218\u120D\u12A8\u1271" : "View the confession", url: channelUrl() });
+  return deliver(input.telegramId, text, {
+    label: isAm ? "\u121D\u1235\u1322\u1229\u1295 \u12ED\u1218\u120D\u12A8\u1271" : "View the confession",
+    url: miniAppPostUrl(input.number),
+    webApp: true
+  });
 }
 async function notifyNewConfessionToUsers(input) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
@@ -627,32 +654,32 @@ async function notifyNewConfessionToUsers(input) {
       select: { telegramId: true, language: true }
     });
     const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);
-    const url = miniAppUrl();
     for (let offset = 0; offset < audience.length; offset += 20) {
       const batch = audience.slice(offset, offset + 20);
       await Promise.allSettled(
         batch.map((user) => {
           const isAm = lang(user.language) === "am";
           const category = isAm ? input.categoryAm : input.categoryEn;
-          const teaser = escapeHtml(preview(input.content));
+          const teaser = input.content.trim() ? `<i>\u201C${escapeHtml(preview(input.content))}\u201D</i>` : isAm ? "<i>\u{1F4CE} \u12E8\u134E\u1276/\u126A\u12F2\u12EE \u120D\u1325\u134D</i>" : "<i>\u{1F4CE} Photo or video confession</i>";
           const text = isAm ? `\u{1F4F0} <b>\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1273\u1275\u121F\u120D</b>
 
 <b>\u121D\u1235\u1322\u122D #${String(input.number).padStart(4, "0")}</b>${category ? `
 <b>\u121D\u12F5\u1265:</b> ${escapeHtml(category)}` : ""}
 
-<i>\u201C${teaser}\u201D</i>
+${teaser}
 
 \u12A8\u1273\u127D \u1260\u1218\u1295\u12AB\u1275 \u12EB\u1295\u1265\u1261 \u12C8\u12ED\u121D \u121D\u120B\u123D \u12ED\u1235\u1321\u1362` : `\u{1F4F0} <b>New confession published</b>
 
 <b>Confession #${String(input.number).padStart(4, "0")}</b>${category ? `
 <b>Category:</b> ${escapeHtml(category)}` : ""}
 
-<i>\u201C${teaser}\u201D</i>
+${teaser}
 
 Read it or reply below.`;
           return deliver(user.telegramId, text, {
             label: isAm ? "\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271" : "\u{1F4D6} Read confession",
-            url
+            url: miniAppPostUrl(input.number),
+            webApp: true
           }, {
             label: isAm ? "\u{1F4AC} \u121D\u120B\u123D \u12ED\u1235\u1321" : "\u{1F4AC} Reply",
             data: `reply:${input.confessionId}`
@@ -693,7 +720,8 @@ ${escapeHtml(input.message.trim())}`;
     users.map(
       (user) => deliver(user.telegramId, text, {
         label: "\u2728 Open DBU Secret",
-        url: miniAppUrl()
+        url: miniAppUrl(),
+        webApp: true
       })
     )
   );
@@ -727,7 +755,11 @@ ${tag(input.number)} \u12A8\u1270\u1308\u1218\u1308\u1218 \u1260\u128B\u120B \u1
 ${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}
 
 Your Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
-  return deliver(input.telegramId, text);
+  return deliver(input.telegramId, text, {
+    label: isAm ? "\u{1F4AC} \u12CD\u12ED\u12ED\u1271\u1295 \u12ED\u12AD\u1348\u1271" : "\u{1F4AC} Open discussion",
+    url: miniAppPostUrl(input.number),
+    webApp: true
+  });
 }
 async function notifyRevision(input) {
   const isAm = lang(input.language) === "am";
@@ -751,12 +783,12 @@ async function notifyAdminsNewSubmission(input) {
   if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
   const cat = input.category ? escapeHtml(input.category) : "Other";
   const mediaNote = input.hasMedia ? " \xB7 \u{1F4CE} Attachment" : "";
-  const excerpt = escapeHtml(preview(input.content, 200));
+  const excerpt = input.content.trim() ? `<i>\u201C${escapeHtml(preview(input.content, 200))}\u201D</i>` : "<i>\u{1F4CE} Media-only submission</i>";
   const text = `\u{1F4E5} <b>New confession for review</b>
 
 <b>Category:</b> ${cat}${mediaNote}
 
-<i>\u201C${excerpt}\u201D</i>`;
+${excerpt}`;
   const reviewUrl = new URL(env.ADMIN_URL);
   reviewUrl.searchParams.set("review", input.confessionId);
   await Promise.allSettled(
@@ -803,6 +835,83 @@ function inBackground(work) {
     warnedMissingContext = true;
     console.warn("[background] No Vercel request context: work that runs after the response may be cut off.");
   }
+}
+
+// apps/api/src/userAliases.ts
+import { randomInt } from "node:crypto";
+var adjectives = ["Quiet", "Amber", "Gentle", "Brave", "Golden", "Curious", "Kind", "Bright", "Calm", "Lucky"];
+var nouns = ["Cedar", "River", "Falcon", "Willow", "Comet", "Maple", "Lantern", "Wren", "Acacia", "Sparrow"];
+function usernameKey(alias) {
+  return alias.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+function randomUsername() {
+  const adjective = adjectives[randomInt(adjectives.length)] ?? "Quiet";
+  const noun = nouns[randomInt(nouns.length)] ?? "Cedar";
+  return `${adjective} ${noun} ${randomInt(1e5, 1e6)}`;
+}
+function isUniqueConflict(error) {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "P2002");
+}
+async function ensureUsername(userId) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { alias: true }
+    });
+    if (user?.alias) return user.alias;
+    const alias = randomUsername();
+    const key = usernameKey(alias);
+    try {
+      const owner = await prisma.$queryRaw`
+        SELECT user_id AS "userId" FROM username_claims WHERE alias_key = ${key}
+      `;
+      if (owner[0] && owner[0].userId !== userId) continue;
+      if (!owner[0]) {
+        await prisma.$executeRaw`
+          INSERT INTO username_claims (alias_key, alias, user_id) VALUES (${key}, ${alias}, ${userId})
+        `;
+      }
+      const updated = await prisma.user.updateMany({
+        where: { id: userId, alias: null },
+        data: { alias, aliasKey: key }
+      });
+      if (updated.count === 1) return alias;
+      const current2 = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { alias: true }
+      });
+      if (current2?.alias) return current2.alias;
+    } catch (error) {
+      if (!isUniqueConflict(error)) throw error;
+    }
+  }
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { alias: true }
+  });
+  if (existing?.alias) return existing.alias;
+  throw new Error("Could not allocate a unique username after multiple attempts.");
+}
+var UsernameTakenError = class extends Error {
+};
+async function updateUsername(userId, alias) {
+  const key = usernameKey(alias);
+  await prisma.$transaction(async (tx) => {
+    const claims = await tx.$queryRaw`
+      SELECT user_id AS "userId" FROM username_claims WHERE alias_key = ${key}
+    `;
+    const claim = claims[0];
+    if (claim && claim.userId !== userId) throw new UsernameTakenError();
+    if (!claim) {
+      await tx.$executeRaw`
+        INSERT INTO username_claims (alias_key, alias, user_id) VALUES (${key}, ${alias}, ${userId})
+      `;
+    }
+    await tx.user.update({
+      where: { id: userId },
+      data: { alias, aliasKey: key }
+    });
+  });
 }
 
 // apps/api/src/routes/confessions.ts
@@ -885,7 +994,10 @@ var confessionRoutes = async (app) => {
         orderBy: { createdAt: "desc" },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { category: true }
+        include: {
+          category: true,
+          author: { select: { id: true, alias: true } }
+        }
       }),
       prisma.confession.count({ where })
     ]);
@@ -893,12 +1005,16 @@ var confessionRoutes = async (app) => {
     const ids = rows.map((item) => item.id);
     const [reactions, comments] = await Promise.all([reactionTotals(ids), commentCounts(ids)]);
     return {
-      items: await Promise.all(rows.map(async (item) => ({
-        ...item,
-        media: await mediaInfo(item.id),
-        reactions: reactions.get(item.id) ?? emptyTotals(),
-        comments: comments.get(item.id) ?? 0
-      }))),
+      items: await Promise.all(rows.map(async (item) => {
+        const { author, ...publicItem } = item;
+        return {
+          ...publicItem,
+          authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          media: await mediaInfo(item.id),
+          reactions: reactions.get(item.id) ?? emptyTotals(),
+          comments: comments.get(item.id) ?? 0
+        };
+      })),
       total,
       page,
       pageSize
@@ -962,6 +1078,7 @@ var confessionRoutes = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot post right now."));
     }
+    await ensureUsername(user.id);
     let uploaded = null;
     if (upload) {
       const existing = await prisma.confession.findUnique({
@@ -1059,9 +1176,22 @@ var confessionRoutes = async (app) => {
       where: { confessionId: id, status: "published" },
       orderBy: { createdAt: "asc" },
       take: 200,
-      select: { id: true, content: true, createdAt: true }
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        author: { select: { id: true, alias: true } }
+      }
     });
-    return { items };
+    return {
+      items: await Promise.all(items.map(async (item) => {
+        const { author, ...publicItem } = item;
+        return {
+          ...publicItem,
+          authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null
+        };
+      }))
+    };
   });
   app.post("/:id/comments", async (req, reply) => {
     const { id } = req.params;
@@ -1093,6 +1223,7 @@ var confessionRoutes = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot comment right now."));
     }
+    const authorAlias = await ensureUsername(user.id);
     const comment = await prisma.comment.create({
       data: { confessionId: id, authorId: user.id, content: parsed.data.content },
       select: { id: true, content: true, createdAt: true }
@@ -1105,7 +1236,7 @@ var confessionRoutes = async (app) => {
         body: parsed.data.content
       }));
     }
-    return reply.status(201).send(comment);
+    return reply.status(201).send({ ...comment, authorAlias });
   });
   app.post("/:id/report", async (req, reply) => {
     const { id } = req.params;
@@ -1558,6 +1689,59 @@ import { Telegraf, Markup, session } from "telegraf";
 import { resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// packages/shared/src/botMenu.ts
+var BOT_MENU_BUTTON_IDS = ["open", "write", "privacy", "help", "channel", "language"];
+var DEFAULT_BOT_MENU_CONFIG = {
+  buttons: [
+    { id: "open", enabled: true, labelEn: "\u2728 Open DBU Secret", labelAm: "\u2728 DBU Secret \u12AD\u1348\u1275" },
+    { id: "write", enabled: true, labelEn: "\u270D\uFE0F Write a confession", labelAm: "\u270D\uFE0F \u121D\u1235\u1322\u122D \u133B\u134D" },
+    { id: "privacy", enabled: true, labelEn: "\u{1F512} Privacy", labelAm: "\u{1F512} \u130D\u120B\u12CA\u1290\u1275" },
+    { id: "help", enabled: true, labelEn: "\u2753 Help", labelAm: "\u2753 \u12A5\u1308\u12DB" },
+    { id: "channel", enabled: true, labelEn: "\u{1F4E3} Channel", labelAm: "\u{1F4E3} \u127B\u1293\u120D" },
+    { id: "language", enabled: true, labelEn: "\u{1F310} \u12A0\u121B\u122D\u129B", labelAm: "\u{1F310} English" }
+  ]
+};
+function validateBotMenuConfig(value) {
+  if (!value || typeof value !== "object" || !("buttons" in value) || !Array.isArray(value.buttons)) {
+    return { ok: false, message: "Provide a list of bot menu buttons." };
+  }
+  const submitted = value.buttons;
+  if (submitted.length !== BOT_MENU_BUTTON_IDS.length) {
+    return { ok: false, message: "All six built-in buttons must be provided." };
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const item of submitted) {
+    if (!item || typeof item !== "object") {
+      return { ok: false, message: "Each button must have an ID, enabled state, and English and Amharic labels." };
+    }
+    const button = item;
+    if (typeof button.id !== "string" || !BOT_MENU_BUTTON_IDS.includes(button.id) || typeof button.enabled !== "boolean" || typeof button.labelEn !== "string" || typeof button.labelAm !== "string") {
+      return { ok: false, message: "Each button must have a valid ID, enabled state, and English and Amharic labels." };
+    }
+    if (byId.has(button.id)) {
+      return { ok: false, message: "Button IDs must be unique." };
+    }
+    for (const [label, language] of [[button.labelEn, "English"], [button.labelAm, "Amharic"]]) {
+      if (!label.trim() || label.length > 64) {
+        return { ok: false, message: `${language} button labels must be between 1 and 64 characters.` };
+      }
+    }
+    byId.set(button.id, {
+      id: button.id,
+      enabled: button.enabled,
+      labelEn: button.labelEn.trim(),
+      labelAm: button.labelAm.trim()
+    });
+  }
+  if (!byId.get("open")?.enabled && !byId.get("write")?.enabled) {
+    return { ok: false, message: "Keep at least one primary button enabled: Open app or Write a confession." };
+  }
+  return {
+    ok: true,
+    config: { buttons: BOT_MENU_BUTTON_IDS.map((id) => byId.get(id)) }
+  };
+}
+
 // packages/shared/src/index.ts
 var ANON_ADJECTIVES = [
   "Quiet",
@@ -1873,7 +2057,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
 function miniAppUrl2() {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
-function miniAppPostUrl(number) {
+function miniAppPostUrl2(number) {
   const base = miniAppUrl2();
   if (!number) return base;
   try {
@@ -1884,17 +2068,34 @@ function miniAppPostUrl(number) {
     return base;
   }
 }
-function mainMenu(lang2) {
-  const b = tr(lang2).buttons;
-  return Markup.inlineKeyboard([
-    [Markup.button.webApp(b.open, miniAppUrl2())],
-    [Markup.button.callback(b.write, "write")],
-    [Markup.button.callback(b.privacy, "privacy"), Markup.button.callback(b.help, "help")],
+async function mainMenu(lang2) {
+  const rows = await prisma.$queryRaw`
+    SELECT config FROM bot_menu_settings WHERE id = 'main' LIMIT 1
+  `;
+  const saved = rows[0] ? validateBotMenuConfig(rows[0].config) : null;
+  if (saved && !saved.ok) {
+    console.warn(`[bot] Ignoring invalid saved menu buttons: ${saved.message}`);
+  }
+  const config = saved?.ok ? saved.config : DEFAULT_BOT_MENU_CONFIG;
+  const buttons = new Map(config.buttons.map((button) => [button.id, button]));
+  const label = (id) => {
+    const button = buttons.get(id);
+    return lang2 === "am" ? button?.labelAm : button?.labelEn;
+  };
+  const enabled = (id) => buttons.get(id)?.enabled === true;
+  const rowsToShow = [
+    enabled("open") ? [Markup.button.webApp(label("open"), miniAppUrl2())] : [],
+    enabled("write") ? [Markup.button.callback(label("write"), "write")] : [],
     [
-      Markup.button.url(b.channel, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL),
-      Markup.button.callback(b.switchLanguage, "lang")
+      ...enabled("privacy") ? [Markup.button.callback(label("privacy"), "privacy")] : [],
+      ...enabled("help") ? [Markup.button.callback(label("help"), "help")] : []
+    ],
+    [
+      ...enabled("channel") ? [Markup.button.url(label("channel"), process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL)] : [],
+      ...enabled("language") ? [Markup.button.callback(label("language"), "lang")] : []
     ]
-  ]);
+  ].filter((row) => row.length > 0);
+  return Markup.inlineKeyboard(rowsToShow);
 }
 function infoKeyboard(lang2, openedFrom) {
   const b = tr(lang2).buttons;
@@ -1921,7 +2122,7 @@ function commentNoticeKeyboard(lang2, confession) {
   const b = tr(lang2).buttons;
   return Markup.inlineKeyboard([[
     Markup.button.callback(b.reply, `reply:${confession.id}`),
-    Markup.button.webApp(b.viewComments, miniAppPostUrl(confession.confessionNumber))
+    Markup.button.webApp(b.viewComments, miniAppPostUrl2(confession.confessionNumber))
   ]]);
 }
 function confessionTag(number, lang2) {
@@ -2047,7 +2248,7 @@ function createBot(token) {
     return tr(lang2).welcome(anonymousNameFor(ctx.from?.id ?? 0));
   }
   async function showWelcome(ctx, lang2) {
-    await ctx.reply(welcomeText(ctx, lang2), { parse_mode: "Markdown", ...mainMenu(lang2) });
+    await ctx.reply(welcomeText(ctx, lang2), { parse_mode: "Markdown", ...await mainMenu(lang2) });
   }
   async function startWriting(ctx, lang2) {
     ctx.session.reply = void 0;
@@ -2184,7 +2385,7 @@ function createBot(token) {
   bot.action("menu", async (ctx) => {
     await ack(ctx);
     const lang2 = await userLanguage(ctx);
-    await show(ctx, welcomeText(ctx, lang2), mainMenu(lang2), true);
+    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2), true);
   });
   bot.action("privacy", async (ctx) => {
     await ack(ctx);
@@ -2204,7 +2405,7 @@ function createBot(token) {
       create: { telegramId: ctx.from?.id ?? 0, language: lang2 }
     });
     await ack(ctx, tr(lang2).language(lang2));
-    await show(ctx, welcomeText(ctx, lang2), mainMenu(lang2), true);
+    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2), true);
   });
   bot.action(/^cat:(.+)$/, async (ctx) => {
     const slug = ctx.match[1] ?? "skip";
@@ -2345,7 +2546,7 @@ function createBot(token) {
       await ctx.reply(
         tr(replyState.language).replyPosted(tag2),
         Markup.inlineKeyboard([[
-          Markup.button.webApp(tr(replyState.language).buttons.viewInApp, miniAppPostUrl(confession.confessionNumber))
+          Markup.button.webApp(tr(replyState.language).buttons.viewInApp, miniAppPostUrl2(confession.confessionNumber))
         ]])
       );
       if (confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
@@ -2663,6 +2864,38 @@ var staffRoutes = async (app) => {
     });
     return { ok: true, id, isBanned: banned };
   });
+  app.get("/bot-menu", async (req, reply) => {
+    if (!await activeAdmin(req, reply, false, true)) return reply;
+    const rows = await prisma.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = 'main' LIMIT 1
+    `;
+    return rows[0]?.config ?? DEFAULT_BOT_MENU_CONFIG;
+  });
+  app.put("/bot-menu", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const result = validateBotMenuConfig(req.body);
+    if (!result.ok) {
+      return reply.status(400).send(errorShape3("validation_error", result.message));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO bot_menu_settings (id, config, updated_at)
+        VALUES ('main', ${JSON.stringify(result.config)}::jsonb, NOW())
+        ON CONFLICT (id) DO UPDATE
+        SET config = EXCLUDED.config, updated_at = NOW()
+      `;
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: "update_bot_menu",
+          entity: "bot_menu",
+          entityId: "main"
+        }
+      });
+    });
+    return { ok: true, config: result.config };
+  });
   app.get("/admins", async (req, reply) => {
     const actor = await activeAdmin(req, reply, true);
     if (!actor) return reply;
@@ -2765,6 +2998,59 @@ var staffRoutes = async (app) => {
   });
 };
 
+// apps/api/src/routes/profile.ts
+import { createHash as createHash2 } from "node:crypto";
+function errorShape4(code, message) {
+  return { error: { code, message, requestId: "n/a" } };
+}
+function identityFrom2(req) {
+  const telegram = req.headers["x-telegram-init-data"];
+  if (typeof telegram === "string") {
+    const identity = verifyInitData(telegram, env.TELEGRAM_BOT_TOKEN);
+    if (identity) return identity;
+  }
+  const anonymous = req.headers["x-anonymous-id"];
+  if (typeof anonymous !== "string" || !anonymous.trim()) return null;
+  const hash = createHash2("sha256").update(anonymous.trim()).digest("hex").slice(0, 15);
+  return { telegramId: -BigInt(`0x${hash}`), language: "en", isTelegram: false };
+}
+var profileRoutes = async (app) => {
+  app.get("/alias", async (req, reply) => {
+    const identity = identityFrom2(req);
+    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    const user = await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: {},
+      create: { telegramId: identity.telegramId, language: identity.language },
+      select: { id: true }
+    });
+    return { alias: await ensureUsername(user.id) };
+  });
+  app.put("/alias", async (req, reply) => {
+    const identity = identityFrom2(req);
+    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    const parsed = anonymousUsernameSchema.safeParse(req.body?.alias);
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape4("validation_error", parsed.error.issues[0]?.message ?? "Choose a valid username."));
+    }
+    const user = await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: {},
+      create: { telegramId: identity.telegramId, language: identity.language },
+      select: { id: true }
+    });
+    try {
+      await updateUsername(user.id, parsed.data);
+    } catch (error) {
+      if (error instanceof UsernameTakenError || error && typeof error === "object" && "code" in error && error.code === "P2002") {
+        return reply.status(409).send(errorShape4("username_taken", "That username is already in use. Choose another."));
+      }
+      throw error;
+    }
+    return { alias: parsed.data };
+  });
+};
+
 // apps/api/src/server.ts
 async function buildApp() {
   const app = Fastify({ logger: true });
@@ -2796,6 +3082,7 @@ async function buildApp() {
   await app.register(analyticsRoutes, { prefix: "/api/v1/analytics" });
   await app.register(telegramRoutes, { prefix: "/api/v1/telegram" });
   await app.register(staffRoutes, { prefix: "/api/v1/staff" });
+  await app.register(profileRoutes, { prefix: "/api/v1/profile" });
   return app;
 }
 var isDirectRun2 = process.argv[1] !== void 0 && resolve3(process.argv[1]) === fileURLToPath2(import.meta.url);

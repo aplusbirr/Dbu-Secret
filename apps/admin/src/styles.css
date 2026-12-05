@@ -832,6 +832,63 @@ button {
   padding-bottom: 14px;
 }
 
+.bot-menu-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.bot-menu-button-list {
+  display: grid;
+  gap: 10px;
+}
+
+.bot-menu-button-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(180px, 1fr) minmax(180px, 1fr);
+  align-items: end;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 14px;
+  background: var(--tg-card);
+}
+
+.bot-menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  cursor: pointer;
+}
+
+.bot-menu-toggle input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--tg-button);
+}
+
+.bot-menu-toggle span {
+  display: grid;
+  gap: 2px;
+}
+
+.bot-menu-toggle strong {
+  color: var(--tg-heading);
+  font-size: 12px;
+}
+
+.bot-menu-toggle small {
+  color: var(--tg-hint);
+  font-size: 10.5px;
+}
+
+.bot-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .staff-role-select {
   width: min(100%, 200px);
 }
@@ -1793,6 +1850,11 @@ button {
   .user-toolbar,
   .staff-create-form {
     grid-template-columns: 1fr;
+  }
+
+  .bot-menu-button-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
   }
 
   .managed-user-row,

@@ -133,7 +133,7 @@ function readClaimed(): string[] {
 
 /** Same normal form `validateAlias` produces, so spacing cannot dodge a reserved name. */
 function aliasKey(alias: string): string {
-  return alias.trim().replace(/\s+/g, ' ').toLowerCase();
+  return alias.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function claimAlias(alias: string): void {
@@ -214,7 +214,7 @@ export function ensureAlias(): string {
 export const ALIAS_MAX = 24;
 
 export function validateAlias(raw: string): { value: string | null; error: 'empty' | 'long' | null } {
-  const value = raw.trim().replace(/\s+/g, ' ');
+  const value = raw.normalize('NFKC').trim().replace(/\s+/g, ' ');
   if (!value) return { value: null, error: 'empty' };
   if (value.length > ALIAS_MAX) return { value: null, error: 'long' };
   return { value, error: null };
@@ -230,6 +230,7 @@ export interface OwnConfession {
   categorySlug: string | null;
   createdAt: string;
   status: 'pending' | 'published' | 'rejected';
+  hasMedia?: boolean;
   media?: { type: 'image' | 'video'; url: string };
 }
 

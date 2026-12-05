@@ -2,6 +2,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@dbu/database';
+import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
 import { lookupTelegramAccount } from '../telegramAccount.js';
@@ -177,6 +178,41 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       });
     });
     return { ok: true, id, isBanned: banned };
+  });
+
+  app.get('/bot-menu', async (req, reply) => {
+    if (!(await activeAdmin(req, reply, false, true))) return reply;
+    const rows = await prisma.$queryRaw<Array<{ config: unknown }>>`
+      SELECT config FROM bot_menu_settings WHERE id = 'main' LIMIT 1
+    `;
+    return rows[0]?.config ?? DEFAULT_BOT_MENU_CONFIG;
+  });
+
+  app.put('/bot-menu', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const result = validateBotMenuConfig(req.body);
+    if (!result.ok) {
+      return reply.status(400).send(errorShape('validation_error', result.message));
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO bot_menu_settings (id, config, updated_at)
+        VALUES ('main', ${JSON.stringify(result.config)}::jsonb, NOW())
+        ON CONFLICT (id) DO UPDATE
+        SET config = EXCLUDED.config, updated_at = NOW()
+      `;
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: 'update_bot_menu',
+          entity: 'bot_menu',
+          entityId: 'main',
+        },
+      });
+    });
+    return { ok: true, config: result.config };
   });
 
   app.get('/admins', async (req, reply) => {

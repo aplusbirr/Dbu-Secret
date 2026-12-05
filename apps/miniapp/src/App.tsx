@@ -8,7 +8,7 @@ import { Composer } from './components/Composer';
 import { Admin } from './components/Admin';
 import { TabBar, type Tab } from './components/TabBar';
 import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
-import { applyTelegramTheme, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
+import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, ensureAlias } from './storage';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
@@ -230,6 +230,19 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {!inTelegram && (
+        <aside className="telegram-launch-banner">
+          <span>
+            {lang === 'am'
+              ? 'ሙሉ ሚኒ አፑን ለመጠቀም በቴሌግራም ይቀጥሉ።'
+              : 'For the full Mini App and reliable media uploads, continue in Telegram.'}
+          </span>
+          <a href={botMiniAppLink('home')}>
+            {lang === 'am' ? 'ቴሌግራምን ክፈት' : 'Continue in Telegram'}
+          </a>
+        </aside>
+      )}
 
       <div className="screen" ref={scrollRef}>
         <main className="main-container">

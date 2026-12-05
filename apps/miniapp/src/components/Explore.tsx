@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadFeed } from '../api';
 import { categories, isMature, type Confession } from '../data';
-import { confessionAuthorPersona } from '../avatar';
+import { confessionAuthorPersona, personaForSeed } from '../avatar';
 import { ConfessionCard } from './ConfessionCard';
 import { IconChevron, IconClose, IconComment, IconEye, IconEyeOff, IconHeart, IconSearch, IconSend, IconShield, IconSparkle, IconTrend } from './Icons';
 import { ExploreSkeleton } from './Skeletons';
@@ -286,7 +286,9 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
               const shown = !mature || Boolean(revealedMature[post.id]);
               const parts = snippet(post.content, q);
               const slug = categories.find((c) => c.en === post.category || c.am === post.categoryAm)?.slug ?? 'other';
-              const author = confessionAuthorPersona(post.id);
+              const author = post.authorAlias
+                ? personaForSeed(`username:${post.authorAlias}`)
+                : confessionAuthorPersona(post.id);
               return (
                 <article
                   key={post.id}

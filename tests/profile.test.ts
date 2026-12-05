@@ -19,6 +19,7 @@ import {
   DEFAULT_LOOK,
   avatarHandle,
   readAvatarLook,
+  resolveThreadPersonas,
   themeById,
   writeAvatarLook,
 } from '../apps/miniapp/src/avatar';
@@ -69,6 +70,25 @@ describe('alias validation', () => {
 describe('avatar look', () => {
   it('defaults when nothing is stored', () => {
     expect(readAvatarLook()).toEqual(DEFAULT_LOOK);
+  });
+
+  describe('persistent usernames in confession threads', () => {
+    it('uses the same username-based persona for one account across different replies', () => {
+      const first = resolveThreadPersonas(
+        'confession-1',
+        [{ id: 'comment-1', authorAlias: 'Quiet Fox 123456' }],
+        'My Alias',
+        DEFAULT_LOOK,
+      ).get('comment-1');
+      const second = resolveThreadPersonas(
+        'confession-2',
+        [{ id: 'comment-2', authorAlias: 'Quiet Fox 123456' }],
+        'My Alias',
+        DEFAULT_LOOK,
+      ).get('comment-2');
+
+      expect(second).toEqual(first);
+    });
   });
 
   it('keeps a valid look and repairs each invalid field', () => {

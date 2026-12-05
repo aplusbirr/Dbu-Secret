@@ -1008,7 +1008,7 @@ export function Admin({ lang, onClose, onToast, onFeedChange }: Props) {
         </div>
 
         <p className="mod-text" data-expanded="true">
-          {item.content}
+          {item.content || (lang === 'am' ? '📎 የፎቶ/ቪዲዮ ልጥፍ' : '📎 Media-only confession')}
         </p>
 
         {item.media && (

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   categorySlugSchema,
+  anonymousUsernameSchema,
   commentSchema,
   confessionContentSchema,
   loginSchema,
@@ -40,6 +41,14 @@ describe('category contract between the Mini App and the API', () => {
   });
 });
 
+describe('unique username input', () => {
+  it('normalizes Unicode and spacing and enforces the post-normalization limit', () => {
+    expect(anonymousUsernameSchema.parse('  Amber   Falcon  ')).toBe('Amber Falcon');
+    expect(anonymousUsernameSchema.parse('Ａｍｂｅｒ')).toBe('Amber');
+    expect(anonymousUsernameSchema.safeParse('x'.repeat(25)).success).toBe(false);
+  });
+});
+
 describe('submit payload', () => {
   const base = { content: 'A real confession for the feed.', language: 'en' as const };
 
@@ -49,13 +58,30 @@ describe('submit payload', () => {
     expect(submitConfessionSchema.safeParse({ ...base, categorySlug: null }).success).toBe(true);
   });
 
+  it('allows media-only posts and short captions only when media is attached', () => {
+    expect(submitConfessionSchema.safeParse({
+      language: 'en',
+      upload: { id: '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b', token: '0123456789abcdef' },
+    }).data?.content).toBe('');
+    expect(submitConfessionSchema.safeParse({
+      content: 'Nice photo',
+      language: 'en',
+      media: { mime: 'image/png', data: 'x' },
+    }).success).toBe(true);
+    expect(submitConfessionSchema.safeParse({ content: '', language: 'en' }).success).toBe(false);
+    expect(submitConfessionSchema.safeParse({ content: 'Too short', language: 'en' }).success).toBe(false);
+  });
+
   it('rejects an unknown language and an unsupported media type', () => {
     expect(submitConfessionSchema.safeParse({ ...base, language: 'fr' }).success).toBe(false);
     expect(
-      submitConfessionSchema.safeParse({ ...base, media: { mime: 'image/gif', data: 'x' } }).success,
+      submitConfessionSchema.safeParse({ ...base, media: { mime: 'image/avif', data: 'x' } }).success,
     ).toBe(false);
     expect(
       submitConfessionSchema.safeParse({ ...base, media: { mime: 'image/webp', data: 'x' } }).success,
+    ).toBe(true);
+    expect(
+      submitConfessionSchema.safeParse({ ...base, media: { mime: 'video/quicktime', data: 'x' } }).success,
     ).toBe(true);
   });
 });

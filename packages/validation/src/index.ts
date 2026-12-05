@@ -8,17 +8,22 @@ export const confessionContentSchema = z
   .max(10000, { message: 'A confession must be 10,000 characters or fewer.' });
 
 export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
+export const anonymousUsernameSchema = z.string()
+  .trim()
+  .min(1, { message: 'Choose a username.' })
+  .transform((value) => value.normalize('NFKC').replace(/\s+/g, ' '))
+  .pipe(z.string().min(1, { message: 'Choose a username.' }).max(24, { message: 'Usernames must be 24 characters or fewer.' }));
 
 export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
 export const submitConfessionSchema = z.object({
-  content: confessionContentSchema,
+  content: z.string().trim().max(10000, { message: 'A confession must be 10,000 characters or fewer.' }).default(''),
   categorySlug: categorySlugSchema.nullable().optional(),
   language: z.enum(LANGUAGES),
   media: z.object({
-    mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']),
+    mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime']),
     data: z.string().min(1).max(28 * 1024 * 1024),
   }).optional(),
   /** A file already sent straight to storage with a presigned upload. */
@@ -26,6 +31,14 @@ export const submitConfessionSchema = z.object({
     id: z.string().uuid(),
     token: z.string().min(16).max(200),
   }).optional(),
+}).superRefine(({ content, media, upload }, ctx) => {
+  if (content.length < 10 && !media && !upload) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['content'],
+      message: 'A text-only confession must be at least 10 characters. Add an image or video to post without text.',
+    });
+  }
 });
 
 export const reviewDecisionSchema = z.object({

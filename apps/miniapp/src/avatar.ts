@@ -295,7 +295,7 @@ export function confessionAuthorPersona(confessionId: string): UserPersona {
 /** Assigns collision-free names and distinct avatars to every participant in a confession thread. */
 export function resolveThreadPersonas(
   confessionId: string,
-  items: ReadonlyArray<{ id: string; mine?: boolean; asConfessor?: boolean }>,
+  items: ReadonlyArray<{ id: string; mine?: boolean; asConfessor?: boolean; authorAlias?: string }>,
   youName: string,
   youLook: AvatarLook,
 ): Map<string, UserPersona> {
@@ -312,6 +312,8 @@ export function resolveThreadPersonas(
       map.set(item.id, author);
     } else if (item.mine) {
       map.set(item.id, { name: youName, look: youLook });
+    } else if (item.authorAlias) {
+      map.set(item.id, personaForSeed(`username:${item.authorAlias}`, takenNames, takenCombos));
     } else {
       map.set(item.id, personaForSeed(`${confessionId}:${item.id}`, takenNames, takenCombos));
     }

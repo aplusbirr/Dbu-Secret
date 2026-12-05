@@ -20,7 +20,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
  * belongs to one function instance and disappears when it is recycled.
  */
 
-export const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm'] as const;
+export const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'] as const;
 export type MediaMime = (typeof MEDIA_TYPES)[number];
 export type MediaKind = 'image' | 'video';
 export interface MediaInfo {
@@ -66,7 +66,10 @@ export function signatureMatches(mime: MediaMime, bytes: Buffer): boolean {
       return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     case 'image/webp':
       return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+    case 'image/gif':
+      return bytes.toString('ascii', 0, 6) === 'GIF87a' || bytes.toString('ascii', 0, 6) === 'GIF89a';
     case 'video/mp4':
+    case 'video/quicktime':
       return bytes.toString('ascii', 4, 8) === 'ftyp';
     case 'video/webm':
       return bytes.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]));

@@ -1,3 +1,13 @@
+export {
+  BOT_MENU_BUTTON_IDS,
+  DEFAULT_BOT_MENU_CONFIG,
+  validateBotMenuConfig,
+  type BotMenuButton,
+  type BotMenuButtonId,
+  type BotMenuConfig,
+  type BotMenuConfigResult,
+} from './botMenu.js';
+
 export function formatConfessionPost(number: number, content: string, categorySlug: string | null): string {
   const tag = categorySlug ? `\n#${categorySlug.replace(/-/g, '')}` : '';
   return `Confession #${String(number).padStart(4, '0')}\n\n${content}${tag}\n\n💬 Reply in the discussion group.\n🚫 Anonymous — identities are never published.`;

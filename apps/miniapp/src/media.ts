@@ -1,7 +1,7 @@
-export const MEDIA_ACCEPT = 'image/jpeg,image/png,image/webp,video/mp4,video/webm';
+export const MEDIA_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
 
 export function validateAttachment(file: File): string | null {
-  if (!MEDIA_ACCEPT.split(',').includes(file.type)) return 'Choose a JPG, PNG, WebP image or an MP4, WebM video.';
+  if (!MEDIA_ACCEPT.split(',').includes(file.type)) return 'Choose a JPG, PNG, WebP or GIF image, or an MP4, MOV or WebM video.';
   if (!file.size) return 'This file is empty. Choose another file.';
   const limit = file.type.startsWith('image/') ? 10 : 20;
   if (file.size > limit * 1024 * 1024) return `${file.type.startsWith('image/') ? 'Images' : 'Videos'} must be ${limit} MB or smaller.`;

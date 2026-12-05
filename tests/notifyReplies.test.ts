@@ -9,7 +9,7 @@ vi.mock('../apps/api/src/env.js', () => ({
   env: { TELEGRAM_BOT_TOKEN: 'test-token', ADMIN_TELEGRAM_IDS: [], ADMIN_URL: 'https://example.test/admin' },
 }));
 
-import { notifyNewConfessionToUsers } from '../apps/api/src/notify';
+import { notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../apps/api/src/notify';
 
 describe('published confession Telegram notifications', () => {
   const fetchMock = vi.fn();
@@ -22,7 +22,7 @@ describe('published confession Telegram notifications', () => {
     prismaMock.user.findMany.mockResolvedValue([{ telegramId: 123n, language: 'en' }]);
   });
 
-  it('keeps the read link and adds a callback button for replying', async () => {
+  it('opens the confession inside Telegram and keeps the reply callback', async () => {
     await notifyNewConfessionToUsers({
       confessionId: 'confession-123456',
       number: 7,
@@ -35,8 +35,39 @@ describe('published confession Telegram notifications', () => {
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const payload = JSON.parse(request.body as string);
     expect(payload.reply_markup.inline_keyboard[0]).toEqual([
-      { text: '📖 Read confession', url: 'https://dbu-secret-bot.vercel.app/' },
+      {
+        text: '📖 Read confession',
+        web_app: { url: 'https://dbu-secret-bot.vercel.app/?post=7' },
+      },
       { text: '💬 Reply', callback_data: 'reply:confession-123456' },
     ]);
+  });
+
+  it('uses Telegram Mini App buttons for comment and publication updates', async () => {
+    await notifyComment({ telegramId: 123n, language: 'en', number: 12, body: 'A helpful reply.' });
+    await notifyPublished({ telegramId: 123n, language: 'en', number: 13 });
+
+    const payloads = fetchMock.mock.calls.map((call) =>
+      JSON.parse((call[1] as RequestInit).body as string),
+    );
+    expect(payloads[0].reply_markup.inline_keyboard[0][0].web_app.url)
+      .toBe('https://dbu-secret-bot.vercel.app/?post=12');
+    expect(payloads[1].reply_markup.inline_keyboard[0][0].web_app.url)
+      .toBe('https://dbu-secret-bot.vercel.app/?post=13');
+  });
+
+  it('labels a published media-only confession without an empty quote', async () => {
+    await notifyNewConfessionToUsers({
+      confessionId: 'confession-media-only',
+      number: 14,
+      content: '',
+      categoryEn: null,
+      categoryAm: null,
+      authorTelegramId: null,
+    });
+
+    const payload = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string);
+    expect(payload.text).toContain('Photo or video confession');
+    expect(payload.text).not.toContain('“”');
   });
 });

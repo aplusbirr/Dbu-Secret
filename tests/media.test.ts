@@ -12,9 +12,11 @@ import {
 } from '@aws-sdk/client-s3';
 
 const prismaMock = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
+  user: { findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
   confession: { findUnique: vi.fn(), create: vi.fn(), groupBy: vi.fn() },
   category: { findUnique: vi.fn() },
+  $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
 }));
 const notifyMock = vi.hoisted(() => ({
   notifyAdminsNewSubmission: vi.fn(async () => undefined),
@@ -55,6 +57,8 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
 );
+const GIF = Buffer.from('GIF89a\x01\x00\x01\x00');
+const MOV = Buffer.from('0000ftypqt  0000');
 const CONTENT = 'A confession long enough to pass validation.';
 
 /* ---------- a fake bucket behind S3Client.send ---------- */
@@ -106,6 +110,8 @@ let mediaDir = '';
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  prismaMock.$queryRaw.mockResolvedValue([]);
+  prismaMock.$executeRaw.mockResolvedValue(1);
   bucket.clear();
   failHead = null;
   mediaDir = await mkdtemp(join(tmpdir(), 'dbu-media-'));
@@ -128,8 +134,13 @@ describe('decodeMedia', () => {
     expect(decoded.info).toEqual({ type: 'image', mime: 'image/png', size: PNG.length });
   });
 
+  it('accepts GIF images and QuickTime videos from mobile devices', () => {
+    expect(decodeMedia({ mime: 'image/gif', data: GIF.toString('base64') }).info.mime).toBe('image/gif');
+    expect(decodeMedia({ mime: 'video/quicktime', data: MOV.toString('base64') }).info.mime).toBe('video/quicktime');
+  });
+
   it('rejects unsupported types, mismatched bytes and oversized files', () => {
-    expect(() => decodeMedia({ mime: 'image/gif', data: PNG.toString('base64') })).toThrow(MediaError);
+    expect(() => decodeMedia({ mime: 'image/avif', data: PNG.toString('base64') })).toThrow(MediaError);
     expect(() => decodeMedia({ mime: 'image/jpeg', data: PNG.toString('base64') })).toThrow('do not match');
     const big = Buffer.alloc(10 * 1024 * 1024 + 1);
     PNG.copy(big);
@@ -156,14 +167,14 @@ describe('attachments in object storage', () => {
   beforeEach(useObjectStorage);
 
   it('hands out a path-style PUT link signed over type and size', async () => {
-    const slot = await createUploadSlot({ owner: '42', mime: 'video/mp4', size: 1234, secret: SECRET });
+    const slot = await createUploadSlot({ owner: '42', mime: 'video/quicktime', size: 1234, secret: SECRET });
     expect(slot).not.toBeNull();
     const url = new URL(slot!.url);
     expect(`${url.origin}${url.pathname}`).toBe(`https://storage.test/confession-media/confessions/${slot!.id}`);
     expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;content-type;host');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
     expect(url.searchParams.has('x-amz-checksum-crc32')).toBe(false);
-    expect(slot!.headers).toEqual({ 'Content-Type': 'video/mp4' });
+    expect(slot!.headers).toEqual({ 'Content-Type': 'video/quicktime' });
   });
 
   it('accepts an upload token only for the same person, upload and time window', async () => {
@@ -256,6 +267,7 @@ describe('confession upload routes', () => {
 
   beforeEach(() => {
     prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: -1n, language: 'en', isBanned: false });
     prismaMock.confession.findUnique.mockResolvedValue(null);
     prismaMock.category.findUnique.mockResolvedValue(null);
@@ -273,8 +285,8 @@ describe('confession upload routes', () => {
     const gif = await server.inject({
       method: 'POST',
       url: '/api/v1/confessions/uploads',
-      headers: { 'x-anonymous-id': 'route-gif' },
-      payload: { mime: 'image/gif', size: 70 },
+      headers: { 'x-anonymous-id': 'route-unsupported' },
+      payload: { mime: 'application/pdf', size: 70 },
     });
     expect(gif.statusCode).toBe(400);
     const huge = await server.inject({
@@ -346,12 +358,25 @@ describe('confession upload routes', () => {
       method: 'POST',
       url: '/api/v1/confessions',
       headers,
-      payload: { content: CONTENT, language: 'en', upload: { id: slot.id, token: slot.token } },
+      payload: { language: 'en', upload: { id: slot.id, token: slot.token } },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().id).toBe(slot.id);
     expect(prismaMock.confession.create.mock.calls[0]?.[0].data.id).toBe(slot.id);
+    expect(prismaMock.confession.create.mock.calls[0]?.[0].data.content).toBe('');
     expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith(expect.objectContaining({ confessionId: slot.id, hasMedia: true }));
+  });
+
+  it('rejects empty text-only submissions at the API boundary', async () => {
+    const res = await (await app()).inject({
+      method: 'POST',
+      url: '/api/v1/confessions',
+      headers: { 'x-telegram-init-data': 'tg:1010' },
+      payload: { content: '', language: 'en' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toContain('Add an image or video');
+    expect(prismaMock.confession.create).not.toHaveBeenCalled();
   });
 
   it('rejects another person’s upload token and a file that never arrived', async () => {

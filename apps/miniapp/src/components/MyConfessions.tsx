@@ -126,7 +126,11 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                     </span>
                     <span className="my-time">{relTime(post.createdAt, lang === 'am')}</span>
                   </div>
-                  <p className="my-text">{post.content}</p>
+                  <p className="my-text">
+                    {post.content || (post.hasMedia
+                      ? lang === 'am' ? '📎 ፎቶ/ቪዲዮ ተያይዟል · ግምገማ ላይ' : '📎 Photo/video attached · In review'
+                      : '')}
+                  </p>
                   <div className="my-meta">
                     <span className="my-cat">
                       {cat ? (lang === 'am' ? cat.am : cat.en) : lang === 'am' ? post.categoryAm : post.category}

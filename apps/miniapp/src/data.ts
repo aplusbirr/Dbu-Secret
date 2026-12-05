@@ -11,6 +11,7 @@ export interface CommentMedia {
 export interface CommentItem {
   id: string;
   content: string;
+  authorAlias?: string;
   createdAt: string;
   mine?: boolean;
   /** Created locally on this device (editable/deletable). */
@@ -31,6 +32,7 @@ export interface Confession {
   id: string;
   number: number;
   content: string;
+  authorAlias?: string;
   category: string;
   categoryAm: string;
   createdAt: string;

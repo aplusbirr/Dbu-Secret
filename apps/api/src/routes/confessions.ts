@@ -22,6 +22,7 @@ import {
 import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyReceived } from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
+import { ensureUsername } from '../userAliases.js';
 
 function isAdmin(req: FastifyRequest): Promise<boolean> {
   return activeAdmin(req).then(Boolean);
@@ -128,22 +129,33 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { category: true },
+        include: {
+          category: true,
+          author: { select: { id: true, alias: true } },
+        },
       }),
       prisma.confession.count({ where }),
     ]);
 
-    const rows = items as Array<{ id: string; [key: string]: unknown }>;
+    const rows = items as Array<{
+      id: string;
+      author?: { id: string; alias: string | null } | null;
+      [key: string]: unknown;
+    }>;
     const ids = rows.map((item: { id: string }) => item.id);
     const [reactions, comments] = await Promise.all([reactionTotals(ids), commentCounts(ids)]);
 
     return {
-      items: await Promise.all(rows.map(async (item: { id: string }) => ({
-        ...item,
-        media: await mediaInfo(item.id),
-        reactions: reactions.get(item.id) ?? emptyTotals(),
-        comments: comments.get(item.id) ?? 0,
-      }))),
+      items: await Promise.all(rows.map(async (item) => {
+        const { author, ...publicItem } = item;
+        return {
+          ...publicItem,
+          authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          media: await mediaInfo(item.id),
+          reactions: reactions.get(item.id) ?? emptyTotals(),
+          comments: comments.get(item.id) ?? 0,
+        };
+      })),
       total,
       page,
       pageSize,
@@ -218,6 +230,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot post right now.'));
     }
+    await ensureUsername(user.id);
 
     // A direct upload's id becomes the confession's id, so the stored file needs
     // no extra column. Resending the same upload (a retry after a dropped
@@ -334,9 +347,22 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       where: { confessionId: id, status: 'published' },
       orderBy: { createdAt: 'asc' },
       take: 200,
-      select: { id: true, content: true, createdAt: true },
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        author: { select: { id: true, alias: true } },
+      },
     });
-    return { items };
+    return {
+      items: await Promise.all(items.map(async (item) => {
+        const { author, ...publicItem } = item;
+        return {
+          ...publicItem,
+          authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+        };
+      })),
+    };
   });
 
   app.post('/:id/comments', async (req, reply) => {
@@ -372,12 +398,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot comment right now.'));
     }
+    const authorAlias = await ensureUsername(user.id);
 
     const comment = await prisma.comment.create({
       data: { confessionId: id, authorId: user.id, content: parsed.data.content },
       select: { id: true, content: true, createdAt: true },
     });
-    // The confessor hears about replies; people never see who answered.
+    // The confessor hears about replies; the reply uses the author's public alias.
     if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
       inBackground(notifyComment({
         telegramId: confession.author.telegramId,
@@ -386,7 +413,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         body: parsed.data.content,
       }));
     }
-    return reply.status(201).send(comment);
+    return reply.status(201).send({ ...comment, authorAlias });
   });
 
   app.post('/:id/report', async (req, reply) => {

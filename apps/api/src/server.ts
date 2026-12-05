@@ -12,6 +12,7 @@ import { reportRoutes } from './routes/reports.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { telegramRoutes } from './routes/telegram.js';
 import { staffRoutes } from './routes/staff.js';
+import { profileRoutes } from './routes/profile.js';
 import { env } from './env.js';
 import { mediaStorage } from './media.js';
 import { backgroundMode } from './background.js';
@@ -53,6 +54,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(analyticsRoutes, { prefix: '/api/v1/analytics' });
   await app.register(telegramRoutes, { prefix: '/api/v1/telegram' });
   await app.register(staffRoutes, { prefix: '/api/v1/staff' });
+  await app.register(profileRoutes, { prefix: '/api/v1/profile' });
 
   return app;
 }

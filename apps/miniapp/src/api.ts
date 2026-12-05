@@ -31,6 +31,7 @@ function mapItem(raw: Record<string, any>): Confession {
     createdAt: relative(raw.publishedAt ?? raw.createdAt),
     reactions: mapReactions(raw.reactions),
     comments: Number(raw.comments ?? 0),
+    authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
     media: raw.media && ['image', 'video'].includes(raw.media.type)
       ? { type: raw.media.type, url: `${API}/confessions/${encodeURIComponent(String(raw.id))}/media` }
       : undefined,
@@ -53,6 +54,31 @@ export function authHeaders(): HeadersInit {
   return webApp?.initData
     ? { 'X-Telegram-Init-Data': webApp.initData }
     : { 'X-Anonymous-Id': ensureAnonymousId() };
+}
+
+export async function loadMyUsername(): Promise<string> {
+  const res = await fetch(`${API}/profile/alias`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(`Could not load username (${res.status})`);
+  const body = await res.json();
+  if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
+  return body.alias;
+}
+
+export async function saveMyUsername(alias: string): Promise<string> {
+  const res = await fetch(`${API}/profile/alias`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ alias }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const error = new Error(body?.error?.message ?? `Could not save username (${res.status})`);
+    Object.assign(error, { status: res.status, code: body?.error?.code });
+    throw error;
+  }
+  const body = await res.json();
+  if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
+  return body.alias;
 }
 
 function localPreviewFeed(): Confession[] {
@@ -81,7 +107,7 @@ export async function loadFeed(category?: string): Promise<FeedPage> {
     const res = await fetch(`${API}/confessions?${qs}`, { headers: authHeaders() });
     if (!res.ok) throw new Error(String(res.status));
     const body = await res.json();
-    const items: Confession[] = (body.items ?? []).map(mapItem).filter((c: Confession) => c.content);
+    const items: Confession[] = (body.items ?? []).map(mapItem).filter((c: Confession) => c.content || c.media);
     return { items, source: 'live' };
   } catch {
     return { items: localPreviewFeed(), source: webApp?.initData ? 'demo' : 'preview' };
@@ -209,6 +235,7 @@ export async function loadComments(confessionId: string): Promise<CommentItem[]>
   return (body.items ?? []).map((raw: Record<string, unknown>) => ({
     id: String(raw.id),
     content: String(raw.content ?? ''),
+    authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
     createdAt: relative(String(raw.createdAt ?? '')),
   }));
 }
@@ -226,7 +253,13 @@ export async function postComment(confessionId: string, content: string): Promis
   });
   if (!res.ok) throw new Error(`Comment failed (${res.status})`);
   const body = await res.json();
-  return { id: String(body.id), content: String(body.content ?? content), createdAt: 'now', mine: true };
+  return {
+    id: String(body.id),
+    content: String(body.content ?? content),
+    authorAlias: typeof body.authorAlias === 'string' ? body.authorAlias : undefined,
+    createdAt: 'now',
+    mine: true,
+  };
 }
 
 export async function reportConfession(input: {

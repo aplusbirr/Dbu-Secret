@@ -1,0 +1,97 @@
+import Fastify from 'fastify';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const prismaMock = vi.hoisted(() => ({
+  user: {
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    upsert: vi.fn(),
+  },
+  $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
+  $transaction: vi.fn(),
+}));
+
+vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('../apps/api/src/env.js', () => ({ env: { TELEGRAM_BOT_TOKEN: 'test-token' } }));
+vi.mock('../apps/api/src/telegramAuth.js', () => ({
+  verifyInitData: (raw: string) => raw === 'valid-init-data'
+    ? { telegramId: 77n, language: 'en', isTelegram: true }
+    : null,
+}));
+
+import { profileRoutes } from '../apps/api/src/routes/profile';
+
+describe('unique account usernames', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.user.upsert.mockResolvedValue({ id: 'user-77' });
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.$executeRaw.mockResolvedValue(1);
+    prismaMock.$transaction.mockImplementation((work: (tx: typeof prismaMock) => unknown) => work(prismaMock));
+  });
+
+  it('creates one persistent username when an account does not have one yet', async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    const result = await app.inject({
+      method: 'GET',
+      url: '/alias',
+      headers: { 'x-telegram-init-data': 'valid-init-data' },
+    });
+
+    expect(result.statusCode).toBe(200);
+    const alias = result.json().alias;
+    expect(alias).toMatch(/^[A-Za-z]+ [A-Za-z]+ \d{6}$/);
+    expect(prismaMock.$executeRaw).toHaveBeenCalled();
+    expect(prismaMock.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'user-77', alias: null },
+      data: { alias, aliasKey: alias.toLowerCase() },
+    });
+    await app.close();
+  });
+
+  it('rejects usernames already held by another account, regardless of case', async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ userId: 'other-user' }]);
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    const result = await app.inject({
+      method: 'PUT',
+      url: '/alias',
+      headers: { 'x-telegram-init-data': 'valid-init-data' },
+      payload: { alias: 'Quiet   Fox' },
+    });
+
+    expect(result.statusCode).toBe(409);
+    expect(prismaMock.$queryRaw).toHaveBeenCalled();
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('saves normalized usernames after checking global availability', async () => {
+    prismaMock.user.update.mockResolvedValue({});
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    const result = await app.inject({
+      method: 'PUT',
+      url: '/alias',
+      headers: { 'x-telegram-init-data': 'valid-init-data' },
+      payload: { alias: '  Amber   Falcon  ' },
+    });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toEqual({ alias: 'Amber Falcon' });
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-77' },
+      data: { alias: 'Amber Falcon', aliasKey: 'amber falcon' },
+    });
+    expect(prismaMock.$executeRaw).toHaveBeenCalled();
+    await app.close();
+  });
+});

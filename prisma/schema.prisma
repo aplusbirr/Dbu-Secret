@@ -35,6 +35,8 @@ enum ReportStatus {
 model User {
   id            String    @id @default(uuid())
   telegramId    BigInt    @unique @map("telegram_id")
+  alias         String?   @unique
+  aliasKey      String?   @unique @map("alias_key")
   language      String    @default("en")
   role          UserRole  @default(student)
   isBanned      Boolean   @default(false) @map("is_banned")
@@ -47,8 +49,20 @@ model User {
   comments      Comment[]
   reports       Report[]     @relation("Reporter")
   reportsAction Report[]     @relation("ReporterActioned")
+  usernameClaims UsernameClaim[]
 
   @@map("users")
+}
+
+model UsernameClaim {
+  aliasKey String @id @map("alias_key")
+  alias    String
+  userId   String @map("user_id")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("username_claims")
 }
 
 model Category {
@@ -98,6 +112,14 @@ model Admin {
   modActions    ModerationAction[]
 
   @@map("admins")
+}
+
+model BotMenuSetting {
+  id        String   @id @default("main")
+  config    Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("bot_menu_settings")
 }
 
 model Report {

@@ -14,6 +14,7 @@ import { haptic, tgUser } from '../telegram';
 import {
   confessionAuthorPersona,
   ensureAvatarLook,
+  personaForSeed,
   resolveThreadPersonas,
   subscribeAvatarLook,
   type AvatarLook,
@@ -103,8 +104,12 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
   );
   const latestPersona = latest ? threadPersonas.get(latest.id) : undefined;
   const postAuthor = useMemo(
-    () => (confession.id.startsWith('demo-local-') ? { name: youName, look: youLook } : confessionAuthorPersona(confession.id)),
-    [confession.id, youName, youLook],
+    () => confession.authorAlias
+      ? personaForSeed(`username:${confession.authorAlias}`)
+      : confession.id.startsWith('demo-local-')
+        ? { name: youName, look: youLook }
+        : confessionAuthorPersona(confession.id),
+    [confession.id, confession.authorAlias, youName, youLook],
   );
 
   const toggle = async (kind: ReactionKind) => {
@@ -215,7 +220,11 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
 
       <div className={locked ? 'mature-spoiler' : undefined}>
         <p className="card-body" data-expanded={expanded} aria-hidden={locked || undefined}>
-          {locked ? confession.content : renderHighlighted(confession.content, highlightQuery)}
+          {locked
+            ? confession.content
+            : confession.content
+              ? renderHighlighted(confession.content, highlightQuery)
+              : lang === 'am' ? '📎 የፎቶ/ቪዲዮ ልጥፍ' : '📎 Photo or video confession'}
         </p>
         {locked && (
           <button
@@ -251,6 +260,7 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
           key={confession.media.url}
           media={confession.media}
           description={`Attachment for confession #${confession.number}`}
+          lang={lang}
         />
       )}
 

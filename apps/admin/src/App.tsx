@@ -1,7 +1,14 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_BOT_MENU_CONFIG,
+  validateBotMenuConfig,
+  type BotMenuButton,
+  type BotMenuButtonId,
+  type BotMenuConfig,
+} from '@dbu/shared';
 
 type Lang = 'en' | 'am';
-type Section = 'overview' | 'queue' | 'reports' | 'history' | 'users' | 'staff' | 'broadcast';
+type Section = 'overview' | 'queue' | 'reports' | 'history' | 'users' | 'staff' | 'broadcast' | 'buttons';
 type QueueFilter = 'queue' | 'reported';
 type ReportsFilter = 'open' | 'resolved';
 type BroadcastAudience = 'all' | 'en' | 'am';
@@ -860,6 +867,9 @@ export default function App() {
   const [broadcastSending, setBroadcastSending] = useState(false);
   const [broadcastResult, setBroadcastResult] = useState<BroadcastResult | null>(null);
   const [broadcastProgress, setBroadcastProgress] = useState<BroadcastProgress | null>(null);
+  const [botMenuConfig, setBotMenuConfig] = useState<BotMenuConfig>(DEFAULT_BOT_MENU_CONFIG);
+  const [botMenuLoading, setBotMenuLoading] = useState(false);
+  const [botMenuSaving, setBotMenuSaving] = useState(false);
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
@@ -1200,6 +1210,33 @@ export default function App() {
   }, [token, section, sectionRefresh, adminProfile?.role, signOut]);
 
   useEffect(() => {
+    if (!token || section !== 'buttons' || (adminProfile?.role !== 'admin' && adminProfile?.role !== 'super_admin')) return;
+    let active = true;
+    setBotMenuLoading(true);
+    fetch(`${API}/staff/bot-menu`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          if (active) signOut();
+          return;
+        }
+        if (!res.ok) throw new Error(body?.error?.message ?? `Could not load bot buttons (${res.status})`);
+        const result = validateBotMenuConfig(body);
+        if (!result.ok) throw new Error(result.message);
+        if (active) setBotMenuConfig(result.config);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load bot buttons.');
+      })
+      .finally(() => {
+        if (active) setBotMenuLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, section, sectionRefresh, adminProfile?.role, signOut]);
+
+  useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (notifOpen && notifBoxRef.current && !notifBoxRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
@@ -1472,6 +1509,46 @@ export default function App() {
     }
   };
 
+  const updateBotMenuButton = (id: BotMenuButtonId, changes: Partial<BotMenuButton>) => {
+    setBotMenuConfig((current) => ({
+      buttons: current.buttons.map((button) => button.id === id ? { ...button, ...changes } : button),
+    }));
+  };
+
+  const saveBotMenu = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || botMenuSaving) return;
+    const result = validateBotMenuConfig(botMenuConfig);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+
+    setBotMenuSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/staff/bot-menu`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(result.config),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok) throw new Error(body?.error?.message ?? `Could not save bot buttons (${res.status})`);
+      const saved = validateBotMenuConfig(body?.config);
+      if (!saved.ok) throw new Error(saved.message);
+      setBotMenuConfig(saved.config);
+      showToast(langRef.current === 'am' ? 'የቦት ቁልፎች ተቀምጠዋል' : 'Bot buttons saved');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save bot buttons.');
+    } finally {
+      setBotMenuSaving(false);
+    }
+  };
+
   const sendBroadcast = async (e: FormEvent) => {
     e.preventDefault();
     if (!token || !broadcastConfirmed || broadcastSending) return;
@@ -1714,7 +1791,7 @@ export default function App() {
         password: 'የይለፍ ቃል',
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
-        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ' },
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች' },
         pending: 'በመጠበቅ ላይ',
         published: 'የታተሙ',
         reports: 'ሪፖርቶች',
@@ -1786,6 +1863,21 @@ export default function App() {
         next: 'ቀጣይ',
         staffTitle: 'የሰራተኞች መዳረሻ',
         staffDescription: 'አዲስ አስተዳዳሪዎችን ይፍጠሩ፣ የሰራተኞችን ሚና እና መዳረሻ ያስተዳድሩ።',
+        botMenuTitle: 'የቴሌግራም ቦት ቁልፎች',
+        botMenuDescription: 'የ /start ምናሌ ቁልፎችን ያብሩ ወይም ያጥፉ፣ ስሞቻቸውንም በእንግሊዝኛና በአማርኛ ያስተካክሉ።',
+        botButtonOpen: 'መተግበሪያን ክፈት',
+        botButtonWrite: 'ምስጢር ጻፍ',
+        botButtonPrivacy: 'ግላዊነት',
+        botButtonHelp: 'እገዛ',
+        botButtonChannel: 'ቻናል',
+        botButtonLanguage: 'ቋንቋ ቀይር',
+        englishLabel: 'የእንግሊዝኛ ስም',
+        amharicLabel: 'የአማርኛ ስም',
+        buttonEnabled: 'በምናሌው አሳይ',
+        saveBotButtons: 'የቦት ቁልፎችን አስቀምጥ',
+        savingBotButtons: 'በማስቀመጥ ላይ…',
+        resetBotButtons: 'ነባሪዎችን መልስ',
+        botButtonsLoading: 'የቦት ቁልፎችን በመጫን ላይ…',
         staffPassword: 'የይለፍ ቃል (ቢያንስ 12)',
         role: 'ሚና',
         moderatorRole: 'ገምጋሚ',
@@ -1872,7 +1964,7 @@ export default function App() {
         password: 'Password',
         signIn: 'Sign in',
         signingIn: 'Signing in…',
-        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast' },
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons' },
         pending: 'Pending',
         published: 'Published',
         reports: 'Reports',
@@ -1946,6 +2038,21 @@ export default function App() {
         next: 'Next',
         staffTitle: 'Staff access',
         staffDescription: 'Create moderator/admin accounts and manage existing staff access.',
+        botMenuTitle: 'Telegram bot buttons',
+        botMenuDescription: 'Enable or hide buttons in the /start menu and edit their English and Amharic labels.',
+        botButtonOpen: 'Open the Mini App',
+        botButtonWrite: 'Write a confession',
+        botButtonPrivacy: 'Privacy',
+        botButtonHelp: 'Help',
+        botButtonChannel: 'Channel',
+        botButtonLanguage: 'Switch language',
+        englishLabel: 'English label',
+        amharicLabel: 'Amharic label',
+        buttonEnabled: 'Show in menu',
+        saveBotButtons: 'Save bot buttons',
+        savingBotButtons: 'Saving…',
+        resetBotButtons: 'Restore defaults',
+        botButtonsLoading: 'Loading bot buttons…',
         staffPassword: 'Password (12 characters minimum)',
         role: 'Role',
         moderatorRole: 'Moderator',
@@ -2103,6 +2210,14 @@ export default function App() {
   const canManageUsers = adminProfile?.role === 'admin' || canManageStaff;
   const canBroadcast = canManageUsers;
   const userPages = Math.max(1, Math.ceil(managedUsersTotal / 25));
+  const botButtonNames: Record<BotMenuButtonId, string> = {
+    open: copy.botButtonOpen,
+    write: copy.botButtonWrite,
+    privacy: copy.botButtonPrivacy,
+    help: copy.botButtonHelp,
+    channel: copy.botButtonChannel,
+    language: copy.botButtonLanguage,
+  };
 
   return (
     <div className="admin-shell">
@@ -2221,11 +2336,12 @@ export default function App() {
 
       <div className="admin-nav-wrap">
         <nav className="admin-nav" aria-label={copy.title}>
-          {(['overview', 'queue', 'reports', 'history', 'users', 'staff', 'broadcast'] as Section[])
+          {(['overview', 'queue', 'reports', 'history', 'users', 'staff', 'broadcast', 'buttons'] as Section[])
             .filter((key) =>
               (key !== 'staff' || canManageStaff) &&
               (key !== 'users' || canManageUsers) &&
-              (key !== 'broadcast' || canBroadcast),
+              (key !== 'broadcast' || canBroadcast) &&
+              (key !== 'buttons' || canManageUsers),
             )
             .map((key) => {
             const count = key === 'queue' ? queue.length : key === 'reports' ? openReports.length : key === 'history' ? history.length : 0;
@@ -2519,6 +2635,79 @@ export default function App() {
                 ))
               )}
             </div>
+          </section>
+        )}
+
+        {section === 'buttons' && canManageUsers && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.botMenuTitle}</h2>
+                <span>{copy.botMenuDescription}</span>
+              </div>
+            </div>
+
+            {botMenuLoading ? (
+              <div className="admin-empty" role="status">{copy.botButtonsLoading}</div>
+            ) : (
+              <form className="bot-menu-form" onSubmit={(e) => void saveBotMenu(e)}>
+                <div className="bot-menu-button-list">
+                  {botMenuConfig.buttons.map((button) => (
+                    <article className="bot-menu-button-row" key={button.id}>
+                      <label className="bot-menu-toggle">
+                        <input
+                          type="checkbox"
+                          checked={button.enabled}
+                          disabled={botMenuSaving}
+                          onChange={(e) => updateBotMenuButton(button.id, { enabled: e.target.checked })}
+                        />
+                        <span>
+                          <strong>{botButtonNames[button.id]}</strong>
+                          <small>{copy.buttonEnabled}</small>
+                        </span>
+                      </label>
+                      <label className="field">
+                        <span>{copy.englishLabel}</span>
+                        <input
+                          className="field-input"
+                          value={button.labelEn}
+                          maxLength={64}
+                          required
+                          disabled={botMenuSaving}
+                          onChange={(e) => updateBotMenuButton(button.id, { labelEn: e.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>{copy.amharicLabel}</span>
+                        <input
+                          className="field-input"
+                          value={button.labelAm}
+                          maxLength={64}
+                          required
+                          disabled={botMenuSaving}
+                          onChange={(e) => updateBotMenuButton(button.id, { labelAm: e.target.value })}
+                        />
+                      </label>
+                    </article>
+                  ))}
+                </div>
+                <div className="bot-menu-actions">
+                  <button type="submit" className="admin-cta" disabled={botMenuSaving || botMenuLoading}>
+                    {botMenuSaving ? copy.savingBotButtons : copy.saveBotButtons}
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    disabled={botMenuSaving}
+                    onClick={() => setBotMenuConfig({
+                      buttons: DEFAULT_BOT_MENU_CONFIG.buttons.map((button) => ({ ...button })),
+                    })}
+                  >
+                    {copy.resetBotButtons}
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         )}
 
