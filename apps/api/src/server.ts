@@ -14,6 +14,7 @@ import { telegramRoutes } from './routes/telegram.js';
 import { staffRoutes } from './routes/staff.js';
 import { env } from './env.js';
 import { mediaStorage } from './media.js';
+import { backgroundMode } from './background.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: true });
@@ -40,8 +41,9 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get('/health', async () => {
     await prisma.$queryRaw`SELECT 1`;
-    // Says where attachments go ("object-storage" or "disk"), never the credentials.
-    return { ok: true, media: mediaStorage() };
+    // Says where attachments go ("object-storage" or "disk"), never the credentials,
+    // and whether Telegram messages can finish after a response ("wait-until" on Vercel).
+    return { ok: true, media: mediaStorage(), background: backgroundMode() };
   });
 
   await app.register(authRoutes, { prefix: '/api/v1/auth' });

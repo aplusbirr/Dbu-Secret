@@ -17,6 +17,18 @@ type ContextHolder = { get?: () => RequestContext | undefined };
 
 let warnedMissingContext = false;
 
+function currentContext(): RequestContext | undefined {
+  return (globalThis as unknown as Record<symbol, ContextHolder | undefined>)[REQUEST_CONTEXT]?.get?.();
+}
+
+/**
+ * How work after the response is kept alive for the current request:
+ * "wait-until" on Vercel, "in-process" where the process keeps running anyway.
+ */
+export function backgroundMode(): 'wait-until' | 'in-process' {
+  return typeof currentContext()?.waitUntil === 'function' ? 'wait-until' : 'in-process';
+}
+
 export function inBackground(work: Promise<unknown>): void {
   const settled = work.then(
     () => undefined,
@@ -24,8 +36,7 @@ export function inBackground(work: Promise<unknown>): void {
       console.warn(`[background] ${error instanceof Error ? error.message : String(error)}`);
     },
   );
-  const holder = (globalThis as unknown as Record<symbol, ContextHolder | undefined>)[REQUEST_CONTEXT];
-  const context = holder?.get?.();
+  const context = currentContext();
   if (context?.waitUntil) {
     context.waitUntil(settled);
   } else if (process.env.VERCEL && !warnedMissingContext) {

@@ -123,9 +123,12 @@ async function confirmProduction() {
       const res = await fetch(`${productionUrl}/health`, { signal: AbortSignal.timeout(20000) });
       const body = await res.json().catch(() => ({}));
       if (res.ok && body.ok === true) {
-        console.log(`${productionUrl}/health is ok (attachments: ${body.media ?? 'unknown'}).`);
+        console.log(`${productionUrl}/health is ok (attachments: ${body.media ?? 'unknown'}, background work: ${body.background ?? 'unknown'}).`);
         if (body.media && body.media !== 'object-storage') {
           console.warn('Attachments are not using the bucket. Check the MEDIA_S3_* settings in Vercel.');
+        }
+        if (body.background && body.background !== 'wait-until') {
+          console.warn('Vercel did not offer waitUntil, so Telegram messages sent after a response may be cut off.');
         }
         return;
       }

@@ -783,6 +783,12 @@ async function notifyAdminsNewReport(input) {
 // apps/api/src/background.ts
 var REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 var warnedMissingContext = false;
+function currentContext() {
+  return globalThis[REQUEST_CONTEXT]?.get?.();
+}
+function backgroundMode() {
+  return typeof currentContext()?.waitUntil === "function" ? "wait-until" : "in-process";
+}
 function inBackground(work) {
   const settled = work.then(
     () => void 0,
@@ -790,8 +796,7 @@ function inBackground(work) {
       console.warn(`[background] ${error instanceof Error ? error.message : String(error)}`);
     }
   );
-  const holder = globalThis[REQUEST_CONTEXT];
-  const context = holder?.get?.();
+  const context = currentContext();
   if (context?.waitUntil) {
     context.waitUntil(settled);
   } else if (process.env.VERCEL && !warnedMissingContext) {
@@ -2644,7 +2649,7 @@ async function buildApp() {
   });
   app.get("/health", async () => {
     await prisma.$queryRaw`SELECT 1`;
-    return { ok: true, media: mediaStorage() };
+    return { ok: true, media: mediaStorage(), background: backgroundMode() };
   });
   await app.register(authRoutes, { prefix: "/api/v1/auth" });
   await app.register(confessionRoutes, { prefix: "/api/v1/confessions" });

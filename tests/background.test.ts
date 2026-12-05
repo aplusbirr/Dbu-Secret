@@ -24,7 +24,7 @@ vi.mock('../apps/api/src/telegramAuth.js', () => ({
     raw.startsWith('tg:') ? { telegramId: BigInt(raw.slice(3)), language: 'en', isTelegram: true } : null,
 }));
 
-import { inBackground } from '../apps/api/src/background';
+import { backgroundMode, inBackground } from '../apps/api/src/background';
 import { confessionRoutes } from '../apps/api/src/routes/confessions';
 
 // The key Vercel's runtime uses for the current request's context.
@@ -70,6 +70,12 @@ describe('inBackground', () => {
     inBackground(Promise.reject(new Error('Telegram is unreachable')));
     await expect(waitUntil.mock.calls[0][0]).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith('[background] Telegram is unreachable');
+  });
+
+  it('reports which way background work is kept alive', () => {
+    expect(backgroundMode()).toBe('in-process');
+    simulateVercel();
+    expect(backgroundMode()).toBe('wait-until');
   });
 
   it('lets the work run by itself outside Vercel', async () => {
