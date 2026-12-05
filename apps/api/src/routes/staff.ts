@@ -1,10 +1,26 @@
 import { FastifyPluginAsync } from 'fastify';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@dbu/database';
 import { activeAdmin } from '../staffAuth.js';
+import { emptyTally, postTallies } from '../queueDetails.js';
+import { lookupTelegramAccount } from '../telegramAccount.js';
 
 const PAGE_SIZE = 25;
+
+/**
+ * Accounts verified by Telegram (the Mini App's signed initData, or the bot)
+ * carry their real, positive Telegram ID. Visitors from a plain browser get a
+ * negative ID derived from a random device ID, so nobody vouches for them.
+ */
+const KINDS = ['all', 'telegram', 'web'] as const;
+type Kind = (typeof KINDS)[number];
+
+function kindFilter(kind: Kind): Prisma.UserWhereInput {
+  if (kind === 'telegram') return { telegramId: { gt: 0n } };
+  if (kind === 'web') return { telegramId: { lt: 0n } };
+  return {};
+}
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
@@ -17,12 +33,16 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/users', async (req, reply) => {
     if (!(await activeAdmin(req, reply, false, true))) return reply;
-    const query = (req.query ?? {}) as { search?: string; status?: string; page?: string };
+    const query = (req.query ?? {}) as { search?: string; status?: string; kind?: string; page?: string };
     const search = query.search?.trim() ?? '';
     const status = query.status ?? 'all';
+    const kind = (query.kind ?? 'all') as Kind;
     const pageValue = Number(query.page ?? 1);
     if (!['all', 'active', 'banned'].includes(status)) {
       return reply.status(400).send(errorShape('validation_error', 'Choose all, active, or banned users.'));
+    }
+    if (!KINDS.includes(kind)) {
+      return reply.status(400).send(errorShape('validation_error', 'Choose all accounts, Telegram accounts, or web visitors.'));
     }
     if (!Number.isInteger(pageValue) || pageValue < 1 || pageValue > 1000000) {
       return reply.status(400).send(errorShape('validation_error', 'Page must be between 1 and 1,000,000.'));
@@ -31,11 +51,12 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send(errorShape('validation_error', 'Search with a Telegram numeric ID.'));
     }
 
-    const where = {
-      telegramId: search ? BigInt(search) : { gt: 0n },
-      ...(status === 'all' ? {} : { isBanned: status === 'banned' }),
-    };
-    const [total, users] = await Promise.all([
+    const statusWhere: Prisma.UserWhereInput = status === 'all' ? {} : { isBanned: status === 'banned' };
+    // A Telegram ID search finds that one account, whichever kind is selected.
+    const where: Prisma.UserWhereInput = search
+      ? { telegramId: BigInt(search), ...statusWhere }
+      : { ...kindFilter(kind), ...statusWhere };
+    const [total, users, telegram, web] = await Promise.all([
       prisma.user.count({ where }),
       prisma.user.findMany({
         where,
@@ -53,25 +74,82 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
             take: 1,
             select: { createdAt: true },
           },
-          _count: { select: { confessions: true } },
         },
       }),
+      prisma.user.count({ where: { ...kindFilter('telegram'), ...statusWhere } }),
+      prisma.user.count({ where: { ...kindFilter('web'), ...statusWhere } }),
     ]);
+    const tallies = await postTallies(users.map((user) => user.id));
 
     return {
-      items: users.map((user) => ({
-        id: user.id,
-        telegramId: String(user.telegramId),
-        language: user.language,
-        isBanned: user.isBanned,
-        createdAt: user.createdAt,
-        lastSubmitAt: user.confessions[0]?.createdAt ?? null,
-        submissions: user._count.confessions,
-      })),
+      items: users.map((user) => {
+        const verified = user.telegramId > 0n;
+        return {
+          id: user.id,
+          kind: verified ? 'telegram' : 'web',
+          // A web visitor's number is only a hash of their browser's device ID.
+          telegramId: verified ? String(user.telegramId) : null,
+          language: user.language,
+          isBanned: user.isBanned,
+          createdAt: user.createdAt,
+          lastSubmitAt: user.confessions[0]?.createdAt ?? null,
+          posts: tallies.get(user.id) ?? emptyTally(),
+        };
+      }),
       total,
       page: pageValue,
       pageSize: PAGE_SIZE,
+      counts: { telegram, web },
     };
+  });
+
+  // Shows an admin who is behind a Telegram account. Each lookup is audit-logged,
+  // even when Telegram cannot describe the account.
+  app.post('/users/:id/telegram', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params as { id: string };
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true } });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    if (user.telegramId <= 0n) {
+      return reply
+        .status(409)
+        .send(errorShape('web_visitor', 'This is a web visitor, not a Telegram account, so there is no Telegram profile to show.'));
+    }
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: 'view_telegram_account', entity: 'user', entityId: user.id },
+    });
+    return lookupTelegramAccount(user.telegramId);
+  });
+
+  // Bans or unbans whoever sent a confession, without telling the admin who that is.
+  app.post('/confessions/:id/sender-ban', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { banned?: unknown };
+    if (typeof body.banned !== 'boolean') {
+      return reply.status(400).send(errorShape('validation_error', 'Choose whether the sender should be banned.'));
+    }
+    const banned = body.banned;
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { authorId: true } });
+    if (!confession) return reply.status(404).send(errorShape('not_found', 'That confession no longer exists.'));
+    const authorId = confession.authorId;
+    if (!authorId) {
+      return reply.status(409).send(errorShape('no_sender', 'This confession has no sender account on record.'));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: authorId }, data: { isBanned: banned } });
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: banned ? 'ban_sender' : 'unban_sender',
+          entity: 'confession',
+          entityId: id,
+        },
+      });
+    });
+    return { ok: true, id, banned };
   });
 
   app.post('/users/:id/ban', async (req, reply) => {
@@ -82,7 +160,8 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     }
     const banned = body.banned;
     const actor = await activeAdmin(req, reply, false, true);
-    if (!actor) return reply.status(401).send(errorShape('unauthorized', 'Sign in required.'));
+    // activeAdmin has already answered with 401 or 403.
+    if (!actor) return reply;
 
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));

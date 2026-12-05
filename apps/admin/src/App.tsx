@@ -35,15 +35,50 @@ interface AdminProfile {
   role: string;
 }
 
+type UserKind = 'all' | 'telegram' | 'web';
+
+/** Confessions one account sent, by outcome. */
+interface PostTally {
+  total: number;
+  published: number;
+  rejected: number;
+  removed: number;
+  waiting: number;
+}
+
+/**
+ * kind "telegram": verified by Telegram (the Mini App's signed data or the bot).
+ * kind "web": a plain browser with a random device ID, so nobody vouches for it.
+ */
 interface ManagedUser {
   id: string;
-  telegramId: string;
+  kind: 'telegram' | 'web';
+  /** Only for Telegram accounts; a web visitor's number is a hash of its device ID. */
+  telegramId: string | null;
   language: string;
   isBanned: boolean;
   createdAt: string;
   lastSubmitAt: string | null;
-  submissions: number;
+  posts: PostTally;
 }
+
+/** What Telegram tells the bot about an account. Fetched only when an admin asks, and audit-logged. */
+type TelegramAccount =
+  | {
+      telegramId: string;
+      reachable: true;
+      firstName: string;
+      lastName: string | null;
+      username: string | null;
+      bio: string | null;
+      photo: string | null;
+    }
+  | { telegramId: string; reachable: false; reason: 'not_started' | 'blocked' | 'deleted' | 'unavailable' };
+
+type AccountLookup =
+  | { status: 'loading' }
+  | { status: 'done'; account: TelegramAccount }
+  | { status: 'error'; message: string };
 
 interface StaffAccount {
   id: string;
@@ -108,7 +143,7 @@ interface AuthorSummary {
   source: 'telegram' | 'web';
   joinedAt: string;
   banned: boolean;
-  posts: { total: number; published: number; rejected: number; removed: number; waiting: number };
+  posts: PostTally;
 }
 
 interface QueueItem {
@@ -286,6 +321,9 @@ const ACTION_LABELS: Record<string, { en: string; am: string }> = {
   remove_reported_confession: { en: 'Reported post removed', am: 'ሪፖርት የተደረገ ልጥፍ ተወግዷል' },
   ban_user: { en: 'User banned', am: 'ተጠቃሚ ታግዷል' },
   unban_user: { en: 'Ban lifted', am: 'እገዳ ተነስቷል' },
+  ban_sender: { en: 'Sender of a post banned', am: 'የልጥፍ ላኪ ታግዷል' },
+  unban_sender: { en: 'Sender’s ban lifted', am: 'የላኪው እገዳ ተነስቷል' },
+  view_telegram_account: { en: 'Telegram account looked up', am: 'የቴሌግራም መለያ ታይቷል' },
   create_admin: { en: 'Staff account created', am: 'የሰራተኛ አካውንት ተፈጥሯል' },
   activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
   deactivate_admin: { en: 'Staff account deactivated', am: 'የሰራተኛ አካውንት ቦዝኗል' },
@@ -527,11 +565,38 @@ function Attachment({
   );
 }
 
+/* Telegram accounts are verified by Telegram; a web visitor is a browser nobody vouches for. */
+function KindBadge({ kind, am }: { kind: 'telegram' | 'web'; am: boolean }) {
+  const telegram = kind === 'telegram';
+  return (
+    <span
+      className="user-kind"
+      data-kind={kind}
+      title={
+        telegram
+          ? am ? 'በቴሌግራም የተረጋገጠ እውነተኛ መለያ' : 'A real Telegram account, verified by Telegram'
+          : am ? 'ከቴሌግራም ውጭ በአሳሽ የገባ፤ ያልተረጋገጠ' : 'Opened in a browser outside Telegram, so not verified'
+      }
+    >
+      {telegram ? (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+      ) : (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      )}
+      {telegram ? (am ? 'ቴሌግራም' : 'Telegram') : am ? 'የድር ጎብኚ' : 'Web visitor'}
+    </span>
+  );
+}
+
 function senderLine(author: AuthorSummary, am: boolean): string {
-  const where = author.source === 'telegram' ? (am ? 'ቴሌግራም' : 'Telegram') : am ? 'ድር አሳሽ' : 'Web browser';
   const joined = am ? `${shortDate(author.joinedAt, am)} ተቀላቅሏል` : `joined ${shortDate(author.joinedAt, am)}`;
   const { total, published, rejected, removed, waiting } = author.posts;
-  if (total <= 1) return [where, joined, am ? 'የመጀመሪያ ልጥፍ' : 'first post'].join(' · ');
+  if (total <= 1) return [joined, am ? 'የመጀመሪያ ልጥፍ' : 'first post'].join(' · ');
   const parts = [
     published > 0 ? (am ? `${published} ታትመዋል` : `${published} published`) : null,
     rejected > 0 ? (am ? `${rejected} ውድቅ` : `${rejected} rejected`) : null,
@@ -539,11 +604,21 @@ function senderLine(author: AuthorSummary, am: boolean): string {
     waiting > 1 ? (am ? `${waiting} በመጠባበቅ ላይ` : `${waiting} waiting`) : null,
   ].filter(Boolean);
   const history = am ? `${total} ልጥፎች` : `${total} posts`;
-  return [where, joined, parts.length ? `${history} (${parts.join(am ? '፣ ' : ', ')})` : history].join(' · ');
+  return [joined, parts.length ? `${history} (${parts.join(am ? '፣ ' : ', ')})` : history].join(' · ');
 }
 
-/* The facts a moderator weighs besides the text and the attachment. */
-function PostFacts({ item, lang }: { item: QueueItem; lang: Lang }) {
+/* The facts a moderator weighs besides the text and the attachment. Admins also get the sender ban. */
+function PostFacts({
+  item,
+  lang,
+  onSenderBan,
+  senderBanBusy = false,
+}: {
+  item: QueueItem;
+  lang: Lang;
+  onSenderBan?: () => void;
+  senderBanBusy?: boolean;
+}) {
   const am = lang === 'am';
   const characters = [...item.content].length;
   const words = item.content.trim().split(/\s+/).filter(Boolean).length;
@@ -566,12 +641,24 @@ function PostFacts({ item, lang }: { item: QueueItem; lang: Lang }) {
         <dd>{am ? `${characters} ፊደላት · ${words} ቃላት` : `${characters} characters · ${words} words`}</dd>
       </div>
       {author && (
-        <div className="post-facts-wide">
+        <div className="post-facts-wide post-facts-sender">
           <dt>{am ? 'ላኪ (ማንነቱ አይታይም)' : 'Sender (identity hidden)'}</dt>
           <dd data-warn={troubled}>
+            <KindBadge kind={author.source} am={am} />
             {author.banned && <span className="post-facts-badge">{am ? 'ታግዷል' : 'Banned'}</span>}
             {senderLine(author, am)}
           </dd>
+          {onSenderBan && (
+            <button
+              type="button"
+              className="post-facts-action"
+              data-danger={!author.banned}
+              disabled={senderBanBusy}
+              onClick={onSenderBan}
+            >
+              {author.banned ? (am ? 'የላኪውን እገዳ አንሳ' : 'Lift sender’s ban') : am ? 'ላኪውን አግድ' : 'Ban sender'}
+            </button>
+          )}
         </div>
       )}
       {item.moderatorNote && (
@@ -581,6 +668,141 @@ function PostFacts({ item, lang }: { item: QueueItem; lang: Lang }) {
         </div>
       )}
     </dl>
+  );
+}
+
+function postsSummary(posts: PostTally, am: boolean): string {
+  if (posts.total === 0) return am ? 'ገና አልላከም' : 'none yet';
+  const parts = [
+    posts.published > 0 ? (am ? `${posts.published} ታትመዋል` : `${posts.published} published`) : null,
+    posts.rejected > 0 ? (am ? `${posts.rejected} ውድቅ` : `${posts.rejected} rejected`) : null,
+    posts.removed > 0 ? (am ? `${posts.removed} ተወግደዋል` : `${posts.removed} removed`) : null,
+    posts.waiting > 0 ? (am ? `${posts.waiting} በመጠባበቅ ላይ` : `${posts.waiting} waiting`) : null,
+  ].filter(Boolean);
+  return `${posts.total} (${parts.join(am ? '፣ ' : ', ')})`;
+}
+
+function initialsOf(name: string): string {
+  const letters = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => [...word][0] ?? '');
+  return letters.join('').toUpperCase() || '?';
+}
+
+const LOOKUP_REASONS: Record<'not_started' | 'blocked' | 'deleted' | 'unavailable', { en: string; am: string }> = {
+  not_started: {
+    en: 'Telegram only shares a profile with bots the person has started, and this person hasn’t started the bot. It is still a real, verified Telegram account.',
+    am: 'ቴሌግራም መገለጫን የሚያጋራው ሰውየው ለጀመረው ቦት ብቻ ነው፤ ይህ ሰው ቦቱን አልጀመረም። ቢሆንም እውነተኛና የተረጋገጠ የቴሌግራም መለያ ነው።',
+  },
+  blocked: {
+    en: 'This person blocked the bot, so Telegram no longer shares their profile.',
+    am: 'ይህ ሰው ቦቱን አግዶታል፤ ስለዚህ ቴሌግራም መገለጫውን አያጋራም።',
+  },
+  deleted: {
+    en: 'This Telegram account has been deleted.',
+    am: 'ይህ የቴሌግራም መለያ ተሰርዟል።',
+  },
+  unavailable: {
+    en: 'Telegram didn’t answer. Try again in a moment.',
+    am: 'ቴሌግራም ምላሽ አልሰጠም። ትንሽ ቆይተው እንደገና ይሞክሩ።',
+  },
+};
+
+/* Who is behind a Telegram account, as Telegram describes it to the bot. Shown only after an admin asks. */
+function TelegramAccountPanel({
+  id,
+  lookup,
+  am,
+  onRetry,
+}: {
+  id: string;
+  lookup: AccountLookup;
+  am: boolean;
+  onRetry: () => void;
+}) {
+  const auditNote = am ? 'ይህ ፍለጋ በኦዲት መዝገብ ተመዝግቧል።' : 'This lookup is recorded in the audit log.';
+  const retry = (
+    <button type="button" className="pill-btn tg-account-open" onClick={onRetry}>
+      {am ? 'እንደገና ሞክር' : 'Try again'}
+    </button>
+  );
+
+  if (lookup.status === 'loading') {
+    return (
+      <div id={id} className="tg-account" data-state="loading" role="status">
+        <span className="tg-account-photo" aria-hidden="true" />
+        <span className="tg-account-wait">{am ? 'ቴሌግራምን በመጠየቅ ላይ…' : 'Asking Telegram…'}</span>
+      </div>
+    );
+  }
+  if (lookup.status === 'error') {
+    return (
+      <div id={id} className="tg-account" data-state="error" role="alert">
+        <p className="tg-account-note">{lookup.message}</p>
+        {retry}
+      </div>
+    );
+  }
+
+  const account = lookup.account;
+  const appLink = `tg://user?id=${encodeURIComponent(account.telegramId)}`;
+  if (!account.reachable) {
+    return (
+      <div id={id} className="tg-account" data-state="unreachable">
+        <div className="tg-account-body">
+          <p className="tg-account-note">{LOOKUP_REASONS[account.reason][am ? 'am' : 'en']}</p>
+          <small className="tg-account-audit">{auditNote}</small>
+        </div>
+        {account.reason === 'unavailable' ? (
+          retry
+        ) : account.reason !== 'deleted' ? (
+          <a className="pill-btn tg-account-open" href={appLink}>
+            {am ? 'በቴሌግራም መተግበሪያ ሞክር' : 'Try in the Telegram app'}
+          </a>
+        ) : null}
+      </div>
+    );
+  }
+
+  const name = [account.firstName, account.lastName].filter(Boolean).join(' ').trim();
+  return (
+    <div id={id} className="tg-account" data-state="found">
+      {account.photo ? (
+        <img
+          className="tg-account-photo"
+          src={account.photo}
+          alt={am ? 'የቴሌግራም መገለጫ ፎቶ' : 'Telegram profile photo'}
+          width={52}
+          height={52}
+        />
+      ) : (
+        <span className="tg-account-photo" aria-hidden="true">{initialsOf(name)}</span>
+      )}
+      <div className="tg-account-body">
+        <strong className="tg-account-name">{name || (am ? 'ስም የለም' : 'No name')}</strong>
+        <span className="tg-account-handle">
+          {account.username ? `@${account.username}` : am ? 'ይፋዊ የተጠቃሚ ስም የለውም' : 'No public username'}
+        </span>
+        {account.bio && <p className="tg-account-bio">{account.bio}</p>}
+        <small className="tg-account-audit">{auditNote}</small>
+      </div>
+      {account.username ? (
+        <a
+          className="pill-btn tg-account-open"
+          href={`https://t.me/${encodeURIComponent(account.username)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {am ? 'በቴሌግራም ክፈት' : 'Open in Telegram'} <span aria-hidden="true">↗</span>
+        </a>
+      ) : (
+        <a className="pill-btn tg-account-open" href={appLink}>
+          {am ? 'በቴሌግራም መተግበሪያ ሞክር' : 'Try in the Telegram app'}
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -614,8 +836,13 @@ export default function App() {
   const [managedUsersTotal, setManagedUsersTotal] = useState(0);
   const [usersSearch, setUsersSearch] = useState('');
   const [usersStatus, setUsersStatus] = useState<'all' | 'active' | 'banned'>('all');
+  const [usersKind, setUsersKind] = useState<UserKind>('all');
+  const [userCounts, setUserCounts] = useState<{ telegram: number; web: number } | null>(null);
   const [usersPage, setUsersPage] = useState(1);
   const [usersLoading, setUsersLoading] = useState(false);
+  /* Telegram accounts an admin asked to see, by user id. They disappear with their row. */
+  const [accountLookups, setAccountLookups] = useState<Record<string, AccountLookup>>({});
+  const [senderBanBusy, setSenderBanBusy] = useState(false);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [staffActivity, setStaffActivity] = useState<StaffActivity[]>([]);
   const [staffLoading, setStaffLoading] = useState(false);
@@ -723,6 +950,8 @@ export default function App() {
     setHistory([]);
     setManagedUsers([]);
     setManagedUsersTotal(0);
+    setUserCounts(null);
+    setAccountLookups({});
     setStaffAccounts([]);
     setStaffActivity([]);
     setBroadcastCounts(null);
@@ -897,6 +1126,7 @@ export default function App() {
         const params = new URLSearchParams({
           search: usersSearch.trim(),
           status: usersStatus,
+          kind: usersKind,
           page: String(usersPage),
         });
         const res = await fetch(`${API}/staff/users?${params}`, {
@@ -911,6 +1141,12 @@ export default function App() {
         if (active) {
           setManagedUsers(Array.isArray(body?.items) ? body.items : []);
           setManagedUsersTotal(Number(body?.total) || 0);
+          const counts = body?.counts;
+          setUserCounts(
+            counts && Number.isFinite(counts.telegram) && Number.isFinite(counts.web)
+              ? { telegram: Number(counts.telegram), web: Number(counts.web) }
+              : null,
+          );
         }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : 'Could not load users.');
@@ -922,7 +1158,12 @@ export default function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [token, section, sectionRefresh, usersSearch, usersStatus, usersPage, signOut]);
+  }, [token, section, sectionRefresh, usersSearch, usersStatus, usersKind, usersPage, signOut]);
+
+  // A revealed Telegram account stays on screen only while its row does.
+  useEffect(() => {
+    setAccountLookups({});
+  }, [token, section, usersSearch, usersStatus, usersKind, usersPage]);
 
   useEffect(() => {
     if (!token || section !== 'staff' || adminProfile?.role !== 'super_admin') return;
@@ -1060,7 +1301,10 @@ export default function App() {
   const changeUserBan = async (user: ManagedUser) => {
     if (!token) return;
     const banned = !user.isBanned;
-    const prompt = banned ? copy.confirmBan(user.telegramId) : copy.confirmUnban(user.telegramId);
+    const prompt =
+      user.telegramId !== null
+        ? banned ? copy.confirmBan(user.telegramId) : copy.confirmUnban(user.telegramId)
+        : banned ? copy.confirmBanWeb(copy.webRef(user.id)) : copy.confirmUnbanWeb(copy.webRef(user.id));
     if (!window.confirm(prompt)) return;
     setError(null);
     try {
@@ -1080,6 +1324,74 @@ export default function App() {
       showToast(banned ? (amNow ? 'ተጠቃሚው ታግዷል' : 'User banned') : amNow ? 'እገዳው ተነስቷል' : 'Ban lifted');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update user.');
+    }
+  };
+
+  /* Asks the API (and through it Telegram) who is behind an account. The API audit-logs every call. */
+  const lookUpTelegramAccount = async (user: ManagedUser) => {
+    if (!token || user.kind !== 'telegram') return;
+    setAccountLookups((prev) => ({ ...prev, [user.id]: { status: 'loading' } }));
+    let next: AccountLookup;
+    try {
+      const res = await fetch(`${API}/staff/users/${encodeURIComponent(user.id)}/telegram`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok || !body || typeof body.reachable !== 'boolean') {
+        throw new Error(body?.error?.message ?? `Lookup failed (${res.status})`);
+      }
+      next = { status: 'done', account: body as TelegramAccount };
+    } catch (err) {
+      next = { status: 'error', message: err instanceof Error ? err.message : 'Lookup failed.' };
+    }
+    // If the admin hid the panel or the list changed meanwhile, the answer is dropped.
+    setAccountLookups((prev) => (user.id in prev ? { ...prev, [user.id]: next } : prev));
+  };
+
+  const hideTelegramAccount = (id: string) => {
+    setAccountLookups((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  /* Bans whoever sent a confession; the API never says who that is. */
+  const changeSenderBan = async (item: QueueItem) => {
+    if (!token || !item.author || senderBanBusy) return;
+    const banned = !item.author.banned;
+    if (!window.confirm(banned ? copy.confirmBanSender : copy.confirmUnbanSender)) return;
+    setSenderBanBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/staff/confessions/${encodeURIComponent(item.id)}/sender-ban`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ banned }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok) throw new Error(body?.error?.message ?? `Sender update failed (${res.status})`);
+      const mark = (entry: QueueItem): QueueItem =>
+        entry.id === item.id && entry.author ? { ...entry, author: { ...entry.author, banned } } : entry;
+      setQueue((prev) => prev.map(mark));
+      setReviewTarget((current) => (current ? mark(current) : current));
+      // The sender's other waiting posts show the ban once the queue reloads.
+      void loadAll(token);
+      const amNow = langRef.current === 'am';
+      showToast(banned ? (amNow ? 'ላኪው ታግዷል' : 'Sender banned') : amNow ? 'የላኪው እገዳ ተነስቷል' : 'Sender’s ban lifted');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the sender.');
+    } finally {
+      setSenderBanBusy(false);
     }
   };
 
@@ -1441,7 +1753,21 @@ export default function App() {
         live: 'ቀጥታ',
         paused: 'ቆሟል',
         usersTitle: 'የተጠቃሚ አስተዳደር',
-        usersDescription: 'በቴሌግራም መለያ ፈልግ፣ የተሳትፎ ታሪክ ተመልከት እና የመለያ መዳረሻን ተቆጣጠር።',
+        usersDescription: 'የትኞቹ እውነተኛ የቴሌግራም መለያዎች እንደሆኑ ይመልከቱ፣ ከመለያው ጀርባ ያለውን ሰው ይፈልጉ፣ መዳረሻን ይቆጣጠሩ።',
+        accountKind: 'የመለያ ዓይነት',
+        kindAll: 'ሁሉም',
+        kindTelegram: 'የቴሌግራም መለያዎች',
+        kindWeb: 'የድር ጎብኚዎች',
+        kindAllNote: 'የቴሌግራም መለያዎች በቴሌግራም የተረጋገጡ ናቸው። የድር ጎብኚዎች መተግበሪያውን በተራ አሳሽ የከፈቱ ናቸው፤ ማንነታቸውን የሚያረጋግጥ የለም።',
+        kindTelegramNote: 'በቴሌግራም የተረጋገጡ። «የቴሌግራም መለያ አሳይ» ከመለያው ጀርባ ያለውን ሰው ቴሌግራምን ይጠይቃል፤ እያንዳንዱ ፍለጋ በኦዲት መዝገብ ይመዘገባል።',
+        kindWebNote: 'ከቴሌግራም ውጭ የተከፈቱ ስለሆኑ ማንነታቸውን የሚያረጋግጥ የለም። እገዳው የአሳሹ ውሂብ እስኪጸዳ ድረስ ይቆያል።',
+        webRef: (id: string) => `አሳሽ #${id.slice(0, 8).toUpperCase()}`,
+        showAccount: 'የቴሌግራም መለያ አሳይ',
+        hideAccount: 'መለያውን ደብቅ',
+        confirmBanWeb: (ref: string) => `${ref} ይታገድ? የአሳሹ ውሂብ እስኪጸዳ ድረስ ኑዛዜ መላክ፣ አስተያየት መስጠትና ምላሽ መስጠት አይችልም።`,
+        confirmUnbanWeb: (ref: string) => `${ref} እገዳ ይነሳ?`,
+        confirmBanSender: 'የዚህ ኑዛዜ ላኪ ይታገድ? ኑዛዜ መላክ፣ አስተያየት መስጠትና ምላሽ መስጠት አይችልም። ማንነቱ እንደተደበቀ ይቆያል።',
+        confirmUnbanSender: 'የዚህ ኑዛዜ ላኪ እገዳ ይነሳ?',
         userSearch: 'የቴሌግራም መለያ ቁጥር',
         userFilter: 'የመለያ ሁኔታ',
         allUsers: 'ሁሉም',
@@ -1453,7 +1779,7 @@ export default function App() {
         lastPost: 'የመጨረሻ ልጥፍ',
         banUser: 'አግድ',
         unbanUser: 'እገዳ አንሳ',
-        confirmBan: (id: string) => `የቴሌግራም ተጠቃሚ ${id} ይታገድ? ኑዛዜ መላክ እና ምላሽ መስጠት አይችልም።`,
+        confirmBan: (id: string) => `የቴሌግራም ተጠቃሚ ${id} ይታገድ? ኑዛዜ መላክ፣ አስተያየት መስጠትና ምላሽ መስጠት አይችልም።`,
         confirmUnban: (id: string) => `የቴሌግራም ተጠቃሚ ${id} እገዳ ይነሳ?`,
         noUsers: 'ተጠቃሚ አልተገኘም።',
         previous: 'የቀድሞ',
@@ -1585,7 +1911,23 @@ export default function App() {
         live: 'Live',
         paused: 'Paused',
         usersTitle: 'User management',
-        usersDescription: 'Find users by Telegram ID, review account activity, and manage access.',
+        usersDescription: 'See which accounts are real Telegram users, look up the person behind one, and control access.',
+        accountKind: 'Account type',
+        kindAll: 'All',
+        kindTelegram: 'Telegram accounts',
+        kindWeb: 'Web visitors',
+        kindAllNote: 'Telegram accounts are verified by Telegram. Web visitors opened the app in a plain browser, so nobody vouches for who they are.',
+        kindTelegramNote: 'Verified by Telegram. “Show Telegram account” asks Telegram who is behind one, and every lookup is recorded in the audit log.',
+        kindWebNote: 'Opened outside Telegram, so nobody verifies who they are. A ban holds until they clear their browser data.',
+        webRef: (id: string) => `Browser #${id.slice(0, 8).toUpperCase()}`,
+        showAccount: 'Show Telegram account',
+        hideAccount: 'Hide account',
+        confirmBanWeb: (ref: string) =>
+          `Ban ${ref}? This browser will no longer be able to submit, comment or react until its data is cleared.`,
+        confirmUnbanWeb: (ref: string) => `Unban ${ref}?`,
+        confirmBanSender:
+          'Ban the sender of this confession? They will no longer be able to submit, comment or react. Who they are stays hidden.',
+        confirmUnbanSender: 'Lift the ban on the sender of this confession?',
         userSearch: 'Search Telegram ID',
         userFilter: 'Account status',
         allUsers: 'All users',
@@ -1597,7 +1939,7 @@ export default function App() {
         lastPost: 'Last submission',
         banUser: 'Ban user',
         unbanUser: 'Unban user',
-        confirmBan: (id: string) => `Ban Telegram user ${id}? They will no longer be able to submit or react.`,
+        confirmBan: (id: string) => `Ban Telegram user ${id}? They will no longer be able to submit, comment or react.`,
         confirmUnban: (id: string) => `Unban Telegram user ${id}?`,
         noUsers: 'No users found.',
         previous: 'Previous',
@@ -1920,6 +2262,32 @@ export default function App() {
               <span className="admin-card-value">{managedUsersTotal}</span>
             </div>
 
+            <div className="admin-seg user-kind-tabs" role="tablist" aria-label={copy.accountKind}>
+              {(['all', 'telegram', 'web'] as UserKind[]).map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  role="tab"
+                  aria-selected={usersKind === key}
+                  className="admin-seg-btn"
+                  onClick={() => {
+                    setUsersKind(key);
+                    setUsersPage(1);
+                  }}
+                >
+                  <span>{key === 'all' ? copy.kindAll : key === 'telegram' ? copy.kindTelegram : copy.kindWeb}</span>
+                  {userCounts && (
+                    <span className="admin-seg-count">
+                      {key === 'all' ? userCounts.telegram + userCounts.web : userCounts[key]}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <p className="user-kind-note">
+              {usersKind === 'telegram' ? copy.kindTelegramNote : usersKind === 'web' ? copy.kindWebNote : copy.kindAllNote}
+            </p>
+
             <div className="user-toolbar">
               <label className="field user-search-field">
                 <span>{copy.userSearch}</span>
@@ -1962,29 +2330,58 @@ export default function App() {
               </div>
             ) : (
               <div className="managed-user-list">
-                {managedUsers.map((user) => (
-                  <article className="managed-user-row" key={user.id}>
-                    <div className="managed-user-main">
-                      <strong>{user.telegramId}</strong>
-                      <span className="managed-user-state" data-banned={user.isBanned}>
-                        {user.isBanned ? copy.bannedUsers : copy.activeUsers}
-                      </span>
-                    </div>
-                    <div className="managed-user-meta">
-                      <span>{copy.language}: {user.language.toUpperCase()}</span>
-                      <span>{copy.submissions}: {user.submissions}</span>
-                      <span>{copy.joined}: {shortDate(user.createdAt, am)}</span>
-                      <span>{copy.lastPost}: {user.lastSubmitAt ? shortDate(user.lastSubmitAt, am) : '—'}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`mod-btn ${user.isBanned ? 'mod-btn-approve' : 'mod-btn-reject'}`}
-                      onClick={() => void changeUserBan(user)}
-                    >
-                      {user.isBanned ? copy.unbanUser : copy.banUser}
-                    </button>
-                  </article>
-                ))}
+                {managedUsers.map((user) => {
+                  const lookup = accountLookups[user.id];
+                  const panelId = `tg-account-${user.id}`;
+                  return (
+                    <article className="managed-user-row" key={user.id} data-kind={user.kind}>
+                      <div className="managed-user-main">
+                        <KindBadge kind={user.kind} am={am} />
+                        <strong>{user.telegramId ?? copy.webRef(user.id)}</strong>
+                        <span className="managed-user-state" data-banned={user.isBanned}>
+                          {user.isBanned ? copy.bannedUsers : copy.activeUsers}
+                        </span>
+                      </div>
+                      <div className="managed-user-meta">
+                        <span>{copy.language}: {user.language.toUpperCase()}</span>
+                        <span data-warn={user.posts.rejected + user.posts.removed > 0}>
+                          {copy.submissions}: {postsSummary(user.posts, am)}
+                        </span>
+                        <span>{copy.joined}: {shortDate(user.createdAt, am)}</span>
+                        <span>{copy.lastPost}: {user.lastSubmitAt ? shortDate(user.lastSubmitAt, am) : '—'}</span>
+                      </div>
+                      <div className="managed-user-actions">
+                        {user.kind === 'telegram' && (
+                          <button
+                            type="button"
+                            className="pill-btn user-lookup-btn"
+                            aria-expanded={Boolean(lookup)}
+                            aria-controls={lookup ? panelId : undefined}
+                            disabled={lookup?.status === 'loading'}
+                            onClick={() => (lookup ? hideTelegramAccount(user.id) : void lookUpTelegramAccount(user))}
+                          >
+                            {lookup ? copy.hideAccount : copy.showAccount}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`mod-btn ${user.isBanned ? 'mod-btn-approve' : 'mod-btn-reject'}`}
+                          onClick={() => void changeUserBan(user)}
+                        >
+                          {user.isBanned ? copy.unbanUser : copy.banUser}
+                        </button>
+                      </div>
+                      {lookup && (
+                        <TelegramAccountPanel
+                          id={panelId}
+                          lookup={lookup}
+                          am={am}
+                          onRetry={() => void lookUpTelegramAccount(user)}
+                        />
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
 
@@ -2812,7 +3209,12 @@ export default function App() {
               <Attachment id={reviewTarget.id} media={reviewTarget.media} token={token} lang={lang} size="review" />
             )}
 
-            <PostFacts item={reviewTarget} lang={lang} />
+            <PostFacts
+              item={reviewTarget}
+              lang={lang}
+              onSenderBan={canManageUsers && reviewTarget.author ? () => void changeSenderBan(reviewTarget) : undefined}
+              senderBanBusy={senderBanBusy}
+            />
 
             <div className="review-actions">
               <button

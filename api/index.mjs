@@ -1163,37 +1163,47 @@ var confessionRoutes = async (app) => {
 };
 
 // apps/api/src/queueDetails.ts
-async function authorSummaries(authorIds) {
-  const summaries = /* @__PURE__ */ new Map();
-  if (authorIds.length === 0) return summaries;
-  const [users, groups] = await Promise.all([
-    prisma.user.findMany({
-      where: { id: { in: authorIds } },
-      select: { id: true, telegramId: true, isBanned: true, createdAt: true }
-    }),
-    prisma.confession.groupBy({
-      by: ["authorId", "status"],
-      where: { authorId: { in: authorIds } },
-      _count: { _all: true }
-    })
-  ]);
-  for (const user of users) {
-    summaries.set(user.id, {
-      source: user.telegramId > 0n ? "telegram" : "web",
-      joinedAt: user.createdAt.toISOString(),
-      banned: user.isBanned,
-      posts: { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 }
-    });
-  }
+function emptyTally() {
+  return { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 };
+}
+async function postTallies(authorIds) {
+  const tallies = /* @__PURE__ */ new Map();
+  if (authorIds.length === 0) return tallies;
+  const groups = await prisma.confession.groupBy({
+    by: ["authorId", "status"],
+    where: { authorId: { in: authorIds } },
+    _count: { _all: true }
+  });
   for (const group of groups) {
-    const posts = group.authorId ? summaries.get(group.authorId)?.posts : void 0;
-    if (!posts) continue;
+    if (!group.authorId) continue;
+    const posts = tallies.get(group.authorId) ?? emptyTally();
+    tallies.set(group.authorId, posts);
     const count = group._count._all;
     posts.total += count;
     if (group.status === "published" || group.status === "approved") posts.published += count;
     else if (group.status === "rejected") posts.rejected += count;
     else if (group.status === "removed") posts.removed += count;
     else posts.waiting += count;
+  }
+  return tallies;
+}
+async function authorSummaries(authorIds) {
+  const summaries = /* @__PURE__ */ new Map();
+  if (authorIds.length === 0) return summaries;
+  const [users, tallies] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: authorIds } },
+      select: { id: true, telegramId: true, isBanned: true, createdAt: true }
+    }),
+    postTallies(authorIds)
+  ]);
+  for (const user of users) {
+    summaries.set(user.id, {
+      source: user.telegramId > 0n ? "telegram" : "web",
+      joinedAt: user.createdAt.toISOString(),
+      banned: user.isBanned,
+      posts: tallies.get(user.id) ?? emptyTally()
+    });
   }
   return summaries;
 }
@@ -2437,7 +2447,83 @@ var telegramRoutes = async (app) => {
 // apps/api/src/routes/staff.ts
 import { UserRole } from "@prisma/client";
 import bcrypt2 from "bcryptjs";
+
+// apps/api/src/telegramAccount.ts
+var CHAT_TIMEOUT_MS = 4e3;
+var PHOTO_TIMEOUT_MS = 4e3;
+var MAX_PHOTO_BYTES = 200 * 1024;
+async function botApi(method, params, signal) {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(params),
+      signal
+    });
+    const body = await res.json().catch(() => null);
+    if (body?.ok && body.result !== void 0) return { ok: true, result: body.result };
+    return { ok: false, code: body?.error_code ?? res.status, description: body?.description ?? "" };
+  } catch {
+    return { ok: false, code: 0, description: "" };
+  }
+}
+function imageType(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
+  if (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return "image/png";
+  const riff = String.fromCharCode(...bytes.subarray(0, 4));
+  const webp = String.fromCharCode(...bytes.subarray(8, 12));
+  if (riff === "RIFF" && webp === "WEBP") return "image/webp";
+  return null;
+}
+async function profilePhoto(fileId) {
+  const signal = AbortSignal.timeout(PHOTO_TIMEOUT_MS);
+  const file = await botApi("getFile", { file_id: fileId }, signal);
+  if (!file.ok || !file.result.file_path) return null;
+  if (file.result.file_size && file.result.file_size > MAX_PHOTO_BYTES) return null;
+  try {
+    const res = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${file.result.file_path}`, { signal });
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > MAX_PHOTO_BYTES) return null;
+    const type = imageType(bytes);
+    return type ? `data:${type};base64,${Buffer.from(bytes).toString("base64")}` : null;
+  } catch {
+    return null;
+  }
+}
+function unreachableReason(code, description) {
+  const text = description.toLowerCase();
+  if (text.includes("deactivated")) return "deleted";
+  if (text.includes("blocked")) return "blocked";
+  if (code === 400 && text.includes("chat not found")) return "not_started";
+  return "unavailable";
+}
+async function lookupTelegramAccount(telegramId) {
+  const id = String(telegramId);
+  if (!env.TELEGRAM_BOT_TOKEN) return { telegramId: id, reachable: false, reason: "unavailable" };
+  const chat = await botApi("getChat", { chat_id: id }, AbortSignal.timeout(CHAT_TIMEOUT_MS));
+  if (!chat.ok) return { telegramId: id, reachable: false, reason: unreachableReason(chat.code, chat.description) };
+  if (chat.result.type !== "private") return { telegramId: id, reachable: false, reason: "unavailable" };
+  const photoId = chat.result.photo?.small_file_id;
+  return {
+    telegramId: id,
+    reachable: true,
+    firstName: chat.result.first_name ?? "",
+    lastName: chat.result.last_name || null,
+    username: chat.result.username || null,
+    bio: chat.result.bio || null,
+    photo: photoId ? await profilePhoto(photoId) : null
+  };
+}
+
+// apps/api/src/routes/staff.ts
 var PAGE_SIZE = 25;
+var KINDS = ["all", "telegram", "web"];
+function kindFilter(kind) {
+  if (kind === "telegram") return { telegramId: { gt: 0n } };
+  if (kind === "web") return { telegramId: { lt: 0n } };
+  return {};
+}
 function errorShape3(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
@@ -2450,9 +2536,13 @@ var staffRoutes = async (app) => {
     const query = req.query ?? {};
     const search = query.search?.trim() ?? "";
     const status = query.status ?? "all";
+    const kind = query.kind ?? "all";
     const pageValue = Number(query.page ?? 1);
     if (!["all", "active", "banned"].includes(status)) {
       return reply.status(400).send(errorShape3("validation_error", "Choose all, active, or banned users."));
+    }
+    if (!KINDS.includes(kind)) {
+      return reply.status(400).send(errorShape3("validation_error", "Choose all accounts, Telegram accounts, or web visitors."));
     }
     if (!Number.isInteger(pageValue) || pageValue < 1 || pageValue > 1e6) {
       return reply.status(400).send(errorShape3("validation_error", "Page must be between 1 and 1,000,000."));
@@ -2460,11 +2550,9 @@ var staffRoutes = async (app) => {
     if (search && (!/^\d{1,19}$/.test(search) || BigInt(search) < 1n || BigInt(search) > 9223372036854775807n)) {
       return reply.status(400).send(errorShape3("validation_error", "Search with a Telegram numeric ID."));
     }
-    const where = {
-      telegramId: search ? BigInt(search) : { gt: 0n },
-      ...status === "all" ? {} : { isBanned: status === "banned" }
-    };
-    const [total, users] = await Promise.all([
+    const statusWhere = status === "all" ? {} : { isBanned: status === "banned" };
+    const where = search ? { telegramId: BigInt(search), ...statusWhere } : { ...kindFilter(kind), ...statusWhere };
+    const [total, users, telegram, web] = await Promise.all([
       prisma.user.count({ where }),
       prisma.user.findMany({
         where,
@@ -2481,25 +2569,75 @@ var staffRoutes = async (app) => {
             orderBy: { createdAt: "desc" },
             take: 1,
             select: { createdAt: true }
-          },
-          _count: { select: { confessions: true } }
+          }
         }
-      })
+      }),
+      prisma.user.count({ where: { ...kindFilter("telegram"), ...statusWhere } }),
+      prisma.user.count({ where: { ...kindFilter("web"), ...statusWhere } })
     ]);
+    const tallies = await postTallies(users.map((user) => user.id));
     return {
-      items: users.map((user) => ({
-        id: user.id,
-        telegramId: String(user.telegramId),
-        language: user.language,
-        isBanned: user.isBanned,
-        createdAt: user.createdAt,
-        lastSubmitAt: user.confessions[0]?.createdAt ?? null,
-        submissions: user._count.confessions
-      })),
+      items: users.map((user) => {
+        const verified = user.telegramId > 0n;
+        return {
+          id: user.id,
+          kind: verified ? "telegram" : "web",
+          // A web visitor's number is only a hash of their browser's device ID.
+          telegramId: verified ? String(user.telegramId) : null,
+          language: user.language,
+          isBanned: user.isBanned,
+          createdAt: user.createdAt,
+          lastSubmitAt: user.confessions[0]?.createdAt ?? null,
+          posts: tallies.get(user.id) ?? emptyTally()
+        };
+      }),
       total,
       page: pageValue,
-      pageSize: PAGE_SIZE
+      pageSize: PAGE_SIZE,
+      counts: { telegram, web }
     };
+  });
+  app.post("/users/:id/telegram", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true } });
+    if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
+    if (user.telegramId <= 0n) {
+      return reply.status(409).send(errorShape3("web_visitor", "This is a web visitor, not a Telegram account, so there is no Telegram profile to show."));
+    }
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: "view_telegram_account", entity: "user", entityId: user.id }
+    });
+    return lookupTelegramAccount(user.telegramId);
+  });
+  app.post("/confessions/:id/sender-ban", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const body = req.body ?? {};
+    if (typeof body.banned !== "boolean") {
+      return reply.status(400).send(errorShape3("validation_error", "Choose whether the sender should be banned."));
+    }
+    const banned = body.banned;
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { authorId: true } });
+    if (!confession) return reply.status(404).send(errorShape3("not_found", "That confession no longer exists."));
+    const authorId = confession.authorId;
+    if (!authorId) {
+      return reply.status(409).send(errorShape3("no_sender", "This confession has no sender account on record."));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: authorId }, data: { isBanned: banned } });
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: banned ? "ban_sender" : "unban_sender",
+          entity: "confession",
+          entityId: id
+        }
+      });
+    });
+    return { ok: true, id, banned };
   });
   app.post("/users/:id/ban", async (req, reply) => {
     const { id } = req.params;
@@ -2509,7 +2647,7 @@ var staffRoutes = async (app) => {
     }
     const banned = body.banned;
     const actor = await activeAdmin(req, reply, false, true);
-    if (!actor) return reply.status(401).send(errorShape3("unauthorized", "Sign in required."));
+    if (!actor) return reply;
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
     await prisma.$transaction(async (tx) => {

@@ -14,7 +14,7 @@ const copy = {
     rules: 'Community rules',
     rulesSub: 'What gets published, what never does',
     shown: 'Visible on your posts',
-    never: 'Never shown to anyone',
+    never: 'Never shown publicly',
     device: 'Stored on this phone only',
     neverItems: [
       'Your Telegram name, username and phone number',
@@ -46,7 +46,9 @@ const copy = {
       ['One confession at a time', 'Duplicate and spam posts are merged or dropped.'],
       ['Report, do not retaliate', 'Use Report on the post. Moderators review every report within the hour.'],
     ],
-    staff: 'Moderators never see who you are — only what you wrote.',
+    staff: 'Moderators only see what you write.',
+    staffAdmins:
+      'To stop abuse, admins can look up the Telegram name, username and photo behind a profile, and every lookup is logged.',
     close: 'Close',
   },
   am: {
@@ -57,7 +59,7 @@ const copy = {
     rules: 'የማህበረሰብ ደንቦች',
     rulesSub: 'ምን ይታተማል፣ ምን ፈጽሞ አይታተምም',
     shown: 'በልጥፎችዎ ላይ የሚታየው',
-    never: 'ለማንም የማይታየው',
+    never: 'በይፋ የማይታየው',
     device: 'በዚህ ስልክ ላይ ብቻ የሚቀመጠው',
     neverItems: [
       'የቴሌግራም ስምዎ፣ ተጠቃሚ ስምዎና ስልክ ቁጥርዎ',
@@ -89,7 +91,9 @@ const copy = {
       ['በአንድ ጊዜ አንድ ማሳወቂያ', 'ተደጋጋሚና ስፓም ልጥፎች ይጣመራሉ ወይም ይወገዳሉ።'],
       ['ያሳውቁ፣ አትመልሱ', 'በልጥፉ ላይ "አሳውቅ" ይጠቀሙ። አስተዳዳሪዎች በአንድ ሰዓት ውስጥ ይገመግማሉ።'],
     ],
-    staff: 'አስተዳዳሪዎች ማንነትዎን አያዩም — የጻፉትን ብቻ ያያሉ።',
+    staff: 'ገምጋሚዎች የሚያዩት የጻፉትን ብቻ ነው።',
+    staffAdmins:
+      'በደልን ለማስቆም አስተዳዳሪዎች ከመገለጫው ጀርባ ያለውን የቴሌግራም ስም፣ የተጠቃሚ ስምና ፎቶ ማየት ይችላሉ፤ እያንዳንዱ ፍለጋ ይመዘገባል።',
     close: 'ዝጋ',
   },
 };
@@ -143,7 +147,7 @@ export function PrivacySheet({ lang, onClose, onCleared, initialTab = 'identity'
             <>
               <div className="privacy-banner">
                 <IconLock width={16} height={16} />
-                <strong>{c.staff}</strong>
+                <span><strong>{c.staff}</strong> {c.staffAdmins}</span>
               </div>
 
               <section className="privacy-block">

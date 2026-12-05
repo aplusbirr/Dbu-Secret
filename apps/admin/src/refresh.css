@@ -1269,3 +1269,271 @@ html[data-scheme='dark'] .mod-topic-pill {
   padding-bottom: 20px;
   background: inherit;
 }
+
+/* ---------- users: real Telegram accounts and web visitors ---------- */
+
+:root {
+  --tg-blue: #1a86c9;
+}
+
+html[data-scheme='dark'] {
+  --tg-blue: #6cc4f5;
+}
+
+.user-kind-note {
+  margin: 0;
+  color: var(--tg-hint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Telegram blue for accounts Telegram verified; amber for browsers nobody vouches for. */
+.user-kind {
+  --kind: var(--tg-blue);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--kind) 13%, var(--surface));
+  color: var(--kind);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.user-kind[data-kind='web'] {
+  --kind: var(--st-review);
+}
+
+.managed-user-meta > span[data-warn='true'] {
+  color: var(--danger);
+}
+
+.managed-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.managed-user-actions .mod-btn {
+  min-width: 112px;
+}
+
+.user-lookup-btn {
+  white-space: nowrap;
+}
+
+.user-lookup-btn[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--tg-blue) 45%, transparent);
+  color: var(--tg-blue);
+}
+
+/* A fixed action column keeps every row lined up, with or without the lookup button. */
+@media (min-width: 721px) {
+  .managed-user-row {
+    grid-template-columns: minmax(190px, 0.9fr) minmax(0, 1.6fr) 310px;
+  }
+}
+
+/* What Telegram says about an account, opened under its row. */
+.tg-account {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--tg-blue) 22%, var(--hairline));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tg-blue) 5%, var(--surface-sunk));
+}
+
+.tg-account[data-state='loading'] {
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+
+.tg-account[data-state='unreachable'],
+.tg-account[data-state='error'] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.tg-account-photo {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: color-mix(in srgb, var(--tg-blue) 16%, var(--surface));
+  color: var(--tg-blue);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.tg-account[data-state='loading'] .tg-account-photo {
+  animation: tg-account-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tg-account-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.tg-account-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tg-account-name {
+  color: var(--tg-heading);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.tg-account-handle {
+  color: var(--tg-blue);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tg-account-bio {
+  margin: 4px 0 0;
+  color: var(--tg-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tg-account-note {
+  margin: 0;
+  color: var(--tg-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.tg-account-audit {
+  margin-top: 4px;
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.tg-account-wait {
+  color: var(--tg-hint);
+  font-size: 12.5px;
+}
+
+.tg-account-open {
+  justify-self: end;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+/* The review dialog's sender row: facts on the left, the admin's ban on the right. */
+.post-facts > .post-facts-sender {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.post-facts-sender dt {
+  grid-column: 1 / -1;
+}
+
+.post-facts-sender .user-kind {
+  height: 20px;
+  margin-right: 6px;
+}
+
+.post-facts-action {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--tg-heading);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.post-facts-action:hover:not(:disabled) {
+  background: var(--surface-sunk);
+}
+
+.post-facts-action[data-danger='true'] {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+
+.post-facts-action[data-danger='true']:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+
+.post-facts-action:focus-visible {
+  outline: 2px solid var(--tg-button);
+  outline-offset: 2px;
+}
+
+.post-facts-action:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+@media (max-width: 720px) {
+  .managed-user-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .managed-user-actions {
+    justify-content: stretch;
+  }
+
+  .managed-user-actions > * {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+
+  .tg-account {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .tg-account-photo {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tg-account-open {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .tg-account[data-state='unreachable'],
+  .tg-account[data-state='error'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-account[data-state='loading'] .tg-account-photo {
+    animation: none;
+  }
+}

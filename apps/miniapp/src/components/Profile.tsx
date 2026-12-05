@@ -189,7 +189,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         alerts: 'Reply alerts',
         alertsSub: 'Notify when someone replies to your thread',
         privacy: 'Anonymity & privacy',
-        privacySub: 'Your Telegram name and photo stay hidden',
+        privacySub: 'Your Telegram name and photo are never published',
         privacyVal: 'Protected',
         rules: 'Community rules',
         rulesSub: 'What gets published and what does not',
