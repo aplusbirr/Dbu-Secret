@@ -24,7 +24,7 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import { resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/database/src/index.ts
+// packages/database/src/index.ts
 var src_exports = {};
 __export(src_exports, {
   prisma: () => prisma
@@ -32,38 +32,15 @@ __export(src_exports, {
 __reExport(src_exports, client_star);
 import { PrismaClient } from "@prisma/client";
 import * as client_star from "@prisma/client";
-var prisma;
-try {
-  prisma = new PrismaClient();
-} catch {
-  console.warn("[AI Studio] Database not connected \u2014 using mock");
-  const noOp = {
-    findMany: async () => [],
-    findFirst: async () => null,
-    findUnique: async () => null,
-    create: async (d) => d?.data ?? {},
-    update: async (d) => d?.data ?? {},
-    delete: async () => ({}),
-    count: async () => 0,
-    aggregate: async () => ({ _max: { confessionNumber: 0 } }),
-    groupBy: async () => []
-  };
-  prisma = new Proxy({}, {
-    get: (_target, prop) => {
-      if (prop === "$queryRaw") return async () => [];
-      if (prop === "$transaction") return async (fn) => typeof fn === "function" ? fn(prisma) : [];
-      return noOp;
-    }
-  });
-}
+var prisma = new PrismaClient();
 
 // apps/api/src/routes/auth.ts
 import bcrypt from "bcryptjs";
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/validation/src/index.ts
+// packages/validation/src/index.ts
 import { z } from "zod";
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/types/src/index.ts
+// packages/types/src/index.ts
 var CATEGORY_SLUGS = [
   "crush",
   "love-relationships",
@@ -80,7 +57,7 @@ var CATEGORY_SLUGS = [
 ];
 var LANGUAGES = ["en", "am"];
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/validation/src/index.ts
+// packages/validation/src/index.ts
 var confessionContentSchema = z.string().trim().min(10, { message: "A confession must be at least 10 characters." }).max(1e4, { message: "A confession must be 10,000 characters or fewer." });
 var categorySlugSchema = z.enum(CATEGORY_SLUGS);
 var submitConfessionSchema = z.object({
@@ -191,13 +168,13 @@ function parseInitData(initData) {
   }
   return params;
 }
-function verifyInitData(initData, botToken, maxAgeSeconds = 86400) {
-  if (!initData || !botToken) return null;
+function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
+  if (!initData || !botToken2) return null;
   const params = parseInitData(initData);
   const hash = params.get("hash");
   if (!hash) return null;
   const dataCheckString = [...params.entries()].filter(([key]) => key !== "hash").sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([key, value]) => `${key}=${value}`).join("\n");
-  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const secretKey = createHmac("sha256", "WebAppData").update(botToken2).digest();
   const expected = createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
   const a = Buffer.from(expected, "hex");
   const b = Buffer.from(hash, "hex");
@@ -576,7 +553,7 @@ function channelUrl() {
 function miniAppUrl() {
   return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
 }
-async function deliver(telegramId, html, button) {
+async function deliver(telegramId, html, button, callbackButton) {
   if (!env.TELEGRAM_BOT_TOKEN || telegramId === null || telegramId === void 0) return false;
   const payload = {
     chat_id: String(telegramId),
@@ -584,7 +561,11 @@ async function deliver(telegramId, html, button) {
     parse_mode: "HTML",
     disable_web_page_preview: true
   };
-  if (button) payload.reply_markup = { inline_keyboard: [[{ text: button.label, url: button.url }]] };
+  const buttons = [
+    ...button ? [{ text: button.label, url: button.url }] : [],
+    ...callbackButton ? [{ text: callbackButton.label, callback_data: callbackButton.data }] : []
+  ];
+  if (buttons.length > 0) payload.reply_markup = { inline_keyboard: [buttons] };
   try {
     const response = await fetch(`${BOT_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
@@ -604,39 +585,39 @@ async function deliver(telegramId, html, button) {
   }
 }
 async function notifyReceived(input) {
-  const text = lang(input.language) === "am" ? "\u2705 <b>\u1270\u1240\u1265\u1208\u1293\u120D</b>\n\n\u121B\u1233\u12C8\u1242\u12EB\u1205 \u1260\u130D\u121D\u1308\u121B \u1230\u120D\u134D \u120B\u12ED \u1290\u12CD\u1362 \u130D\u121D\u1308\u121B\u12CD \u12A0\u1265\u12DB\u129B\u12CD\u1295 \u130A\u12DC \u1260\u12A0\u1295\u12F5 \u1230\u12D3\u1275 \u12CD\u1235\u1325 \u12EB\u120D\u1243\u120D\u1363 \u1232\u1273\u1270\u121D\u121D \u12A5\u12DA\u1205 \u12A5\u1290\u130D\u122D\u1203\u1208\u1201\u1362\n\n\u121B\u1295\u1290\u1275\u1205 \u1201\u120D\u130A\u12DC \u12E8\u1270\u1320\u1260\u1240 \u1290\u12CD\u1362" : "\u2705 <b>Received</b>\n\nYour confession is in the review queue. Reviews usually finish within an hour, and I will message you here the moment it is published.\n\nYou stay anonymous the whole time.";
+  const text = lang(input.language) === "am" ? "\u2705 <b>\u121B\u1245\u1228\u1262\u12EB\u12CE \u12F0\u122D\u1236\u1293\u120D</b>\n\n\u121D\u1235\u1322\u122D\u12CE \u1208\u130D\u121D\u1308\u121B \u12C8\u12F0 \u1230\u120D\u1349 \u1270\u1328\u121D\u122F\u120D\u1362 \u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1261\u12F5\u1293\u127D\u1295 \u12ED\u1308\u1218\u130D\u1218\u12CB\u120D\u1362 \u12CD\u1233\u1294 \u1232\u12F0\u1228\u130D \u1260\u12DA\u1205 \u1266\u1275 \u12A5\u1293\u1233\u12CD\u1245\u12CE\u1273\u1208\u1295\u1362\n\n\u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362" : "\u2705 <b>Submission received</b>\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We\u2019ll message you here when a decision is made.\n\nYour Telegram profile details are not shown publicly.";
   return deliver(input.telegramId, text);
 }
 async function notifyComment(input) {
   const isAm = lang(input.language) === "am";
   const quote = `<i>\u201C${escapeHtml(preview(input.body))}\u201D</i>`;
-  const text = isAm ? `\u{1F4AC} <b>\u12A0\u12F2\u1235 \u1218\u120D\u1235</b>
+  const text = isAm ? `\u{1F4AC} <b>\u12A0\u12F2\u1235 \u12A0\u1235\u1270\u12EB\u12E8\u1275</b>
 
-\u12A0\u1295\u12F5 \u1230\u12CD \u1208\u121B\u1233\u12C8\u1242\u12EB\u1205 ${tag(input.number)} \u1218\u120D\u1235 \u1230\u1325\u1277\u120D\u1366
-
-${quote}
-
-\u1219\u1209 \u12CD\u12ED\u12ED\u1271\u1295 \u1208\u121B\u1295\u1260\u1265 \u121A\u1292 \u12A0\u1355\u1295 \u12AD\u1348\u1275\u1362 \u1235\u121D\u1205 \u1260\u132D\u122B\u123D \u12A0\u12ED\u1273\u12ED\u121D\u1362` : `\u{1F4AC} <b>New reply</b>
-
-Someone replied to your confession ${tag(input.number)}:
+\u1260\u121D\u1235\u1322\u122D\u12CE ${tag(input.number)} \u120B\u12ED \u12A0\u12F2\u1235 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1270\u133D\u134F\u120D\u1366
 
 ${quote}
 
-Open the Mini App to read the whole thread. Your name is never shown.`;
+\u1219\u1209\u12CD\u1295 \u12CD\u12ED\u12ED\u1275 \u1208\u121B\u1295\u1260\u1265 \u121A\u1292 \u12A0\u1351\u1295 \u12ED\u12AD\u1348\u1271\u1362` : `\u{1F4AC} <b>New comment</b>
+
+A comment has been added to your confession ${tag(input.number)}:
+
+${quote}
+
+Open the Mini App to view the full discussion.`;
   return deliver(input.telegramId, text);
 }
 async function notifyPublished(input) {
   const isAm = lang(input.language) === "am";
-  const text = isAm ? `\u2705 <b>\u121B\u1233\u12C8\u1242\u12EB\u1205 \u1273\u1275\u121F\u120D</b>
+  const text = isAm ? `\u2705 <b>\u121D\u1235\u1322\u122D\u12CE \u1273\u1275\u121F\u120D</b>
 
-${tag(input.number)} \u1270\u1348\u1245\u12F6 \u12A0\u1201\u1295 \u1260\u134A\u12F0\u1209 \u120B\u12ED \u12ED\u1308\u129B\u120D\u1362
+${tag(input.number)} \u12A8\u130D\u121D\u1308\u121B \u1260\u128B\u120B \u1338\u12F5\u1246 \u12A0\u1201\u1295 \u1260\u121D\u130D\u1261 \u12CD\u1235\u1325 \u12ED\u1308\u129B\u120D\u1362
 
-\u1260\u12A5\u121D\u1290\u1275\u1205 \u12A5\u1293\u1218\u1230\u130D\u1293\u1208\u1295\u1362 \u12A0\u1201\u1295\u121D \u121B\u1295\u1290\u1275\u1205 \u12E8\u1270\u1320\u1260\u1240 \u1290\u12CD\u1362` : `\u2705 <b>Your confession is live</b>
+\u1208\u121B\u1205\u1260\u1228\u1230\u1261 \u12A0\u1235\u1270\u12CB\u133D\u12A6 \u1235\u120B\u12F0\u1228\u1309 \u12A5\u1293\u1218\u1230\u130D\u1293\u1208\u1295\u1362 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362` : `\u2705 <b>Your confession has been published</b>
 
-${tag(input.number)} was approved and is now in the feed.
+${tag(input.number)} has been approved and is now available in the feed.
 
-Thank you for trusting us with it. You are still anonymous.`;
-  return deliver(input.telegramId, text, { label: isAm ? "\u134A\u12F0\u1209\u1295 \u12AD\u1348\u1275" : "Open the feed", url: channelUrl() });
+Thank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
+  return deliver(input.telegramId, text, { label: isAm ? "\u121D\u1235\u1322\u1229\u1295 \u12ED\u1218\u120D\u12A8\u1271" : "View the confession", url: channelUrl() });
 }
 async function notifyNewConfessionToUsers(input) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
@@ -654,22 +635,27 @@ async function notifyNewConfessionToUsers(input) {
           const isAm = lang(user.language) === "am";
           const category = isAm ? input.categoryAm : input.categoryEn;
           const teaser = escapeHtml(preview(input.content));
-          const text = isAm ? `\u{1F6A8} <b>\u12A0\u1235\u1278\u12B3\u12ED \u12DC\u1293</b>
+          const text = isAm ? `\u{1F4F0} <b>\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1273\u1275\u121F\u120D</b>
 
-<b>\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1273\u1275\u121F\u120D \u2014 #${String(input.number).padStart(4, "0")}</b>
-${category ? `
+<b>\u121D\u1235\u1322\u122D #${String(input.number).padStart(4, "0")}</b>${category ? `
 <b>\u121D\u12F5\u1265:</b> ${escapeHtml(category)}` : ""}
 
-<i>\u201C${teaser}\u201D</i>` : `\u{1F6A8} <b>BREAKING NEWS</b>
+<i>\u201C${teaser}\u201D</i>
 
-<b>A new confession is live \u2014 #${String(input.number).padStart(4, "0")}</b>
-${category ? `
-<b>Topic:</b> ${escapeHtml(category)}` : ""}
+\u12A8\u1273\u127D \u1260\u1218\u1295\u12AB\u1275 \u12EB\u1295\u1265\u1261 \u12C8\u12ED\u121D \u121D\u120B\u123D \u12ED\u1235\u1321\u1362` : `\u{1F4F0} <b>New confession published</b>
 
-<i>\u201C${teaser}\u201D</i>`;
+<b>Confession #${String(input.number).padStart(4, "0")}</b>${category ? `
+<b>Category:</b> ${escapeHtml(category)}` : ""}
+
+<i>\u201C${teaser}\u201D</i>
+
+Read it or reply below.`;
           return deliver(user.telegramId, text, {
-            label: isAm ? "\u{1F4D6} \u12A0\u1201\u1295 \u12A0\u1295\u1265\u1265" : "\u{1F4D6} Read now",
+            label: isAm ? "\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271" : "\u{1F4D6} Read confession",
             url
+          }, {
+            label: isAm ? "\u{1F4AC} \u121D\u120B\u123D \u12ED\u1235\u1321" : "\u{1F4AC} Reply",
+            data: `reply:${input.confessionId}`
           });
         })
       );
@@ -725,30 +711,40 @@ ${escapeHtml(input.message.trim())}`;
 }
 async function notifyRejected(input) {
   const isAm = lang(input.language) === "am";
-  const reason = input.reason ? `: ${escapeHtml(preview(input.reason, 220))}` : ".";
-  const text = isAm ? `\u{1F4DD} <b>\u121B\u1233\u12C8\u1242\u12EB\u1205 \u12A0\u120D\u1273\u1270\u1218\u121D</b>
+  const reason = input.reason ? escapeHtml(preview(input.reason, 220)) : null;
+  const reasonEn = reason ? `
 
-${tag(input.number)} \u1270\u1308\u121D\u130D\u121F\u120D \u1290\u1308\u122D \u130D\u1295 \u12E8\u121B\u1205\u1260\u1228\u1230\u1265 \u12F0\u1295\u1261\u1295 \u12A0\u120B\u121F\u120B\u121D${reason}
+<b>Reason:</b> ${reason}` : "";
+  const reasonAm = reason ? `
 
-\u1235\u1208\u12A0\u1295\u1270 \u121D\u1295\u121D \u12A0\u120D\u1270\u130B\u122B\u121D\u1362 \u1260\u1348\u1208\u130D\u1205 \u130A\u12DC \u12A0\u12F2\u1235 \u121B\u1233\u12C8\u1242\u12EB \u1218\u120B\u12AD \u1275\u127D\u120B\u1208\u1205\u1362` : `\u{1F4DD} <b>Your confession was not published</b>
+<b>\u121D\u12AD\u1295\u12EB\u1275:</b> ${reason}` : "";
+  const text = isAm ? `\u{1F4DD} <b>\u121D\u1235\u1322\u122D\u12CE \u12A0\u120D\u1273\u1270\u1218\u121D</b>
 
-${tag(input.number)} was reviewed but does not meet the community rules${reason}
+${tag(input.number)} \u12A8\u1270\u1308\u1218\u1308\u1218 \u1260\u128B\u120B \u1208\u1205\u1275\u1218\u1275 \u12A0\u120D\u1270\u1348\u1240\u12F0\u121D\u1362${reasonAm}
 
-Nothing about you was shared. You can send a new one whenever you like.`;
+\u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u120D\u1270\u130B\u122B\u121D\u1362 \u12A8\u121B\u1205\u1260\u1228\u1230\u1261 \u1218\u1218\u122A\u12EB \u130B\u122D \u12E8\u121A\u1235\u121B\u121B \u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1245\u1228\u1265 \u12ED\u127D\u120B\u1209\u1362` : `\u{1F4DD} <b>Your confession was not published</b>
+
+${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}
+
+Your Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
   return deliver(input.telegramId, text);
 }
 async function notifyRevision(input) {
   const isAm = lang(input.language) === "am";
-  const note = input.note ? `: ${escapeHtml(preview(input.note, 220))}` : ".";
-  const text = isAm ? `\u270F\uFE0F <b>\u12A0\u1295\u12F5 \u1275\u1295\u123D \u121B\u1235\u1270\u12AB\u12A8\u12EB \u12EB\u1235\u1348\u120D\u130B\u120D</b>
+  const note = input.note ? `
 
-\u1308\u121D\u130B\u121A\u12CD ${tag(input.number)} \u120B\u12ED \u121B\u1235\u1270\u12AB\u12A8\u12EB \u1320\u12ED\u124B\u120D${note}
+<b>Reviewer note:</b> ${escapeHtml(preview(input.note, 220))}` : "";
+  const text = isAm ? `\u270F\uFE0F <b>\u121B\u1235\u1270\u12AB\u12A8\u12EB \u12EB\u1235\u1348\u120D\u130B\u120D</b>
 
-\u12A5\u1295\u12F0\u1308\u1293 \u120D\u12AD \u12A5\u1293 \u12F0\u130D\u1218\u1295 \u12A5\u1295\u1308\u121D\u130D\u1218\u12CB\u1208\u1295\u1362` : `\u270F\uFE0F <b>A small change is needed</b>
+\u1308\u121D\u130B\u121A\u12CD ${tag(input.number)} \u120B\u12ED \u121B\u1235\u1270\u12AB\u12A8\u12EB \u1320\u12ED\u124B\u120D\u1362${input.note ? `
 
-A reviewer asked for an edit to ${tag(input.number)}${note}
+<b>\u12E8\u1308\u121D\u130B\u121A \u121B\u1235\u1273\u12C8\u123B:</b> ${escapeHtml(preview(input.note, 220))}` : ""}
 
-Send it again and we will take another look.`;
+\u12A5\u1263\u12AD\u12CE \u1260\u121B\u1205\u1260\u1228\u1230\u1261 \u1218\u1218\u122A\u12EB \u1218\u1220\u1228\u1275 \u12EB\u1235\u1270\u12AB\u12AD\u1209\u1293 \u1260 /submit \u12A5\u1295\u12F0\u1308\u1293 \u12EB\u1245\u122D\u1261\u1362` : `\u270F\uFE0F <b>Revision requested</b>
+
+A reviewer has requested a change to ${tag(input.number)}.${note}
+
+Please update your text to follow the community guidelines, then submit it again using /submit.`;
   return deliver(input.telegramId, text);
 }
 async function notifyAdminsNewSubmission(input) {
@@ -756,16 +752,16 @@ async function notifyAdminsNewSubmission(input) {
   const cat = input.category ? escapeHtml(input.category) : "Other";
   const mediaNote = input.hasMedia ? " \xB7 \u{1F4CE} Attachment" : "";
   const excerpt = escapeHtml(preview(input.content, 200));
-  const text = `\u{1F6CE}\uFE0F <b>New confession waiting for review</b>
+  const text = `\u{1F4E5} <b>New confession for review</b>
 
-<b>Topic:</b> ${cat}${mediaNote}
+<b>Category:</b> ${cat}${mediaNote}
 
 <i>\u201C${excerpt}\u201D</i>`;
   const reviewUrl = new URL(env.ADMIN_URL);
   reviewUrl.searchParams.set("review", input.confessionId);
   await Promise.allSettled(
     env.ADMIN_TELEGRAM_IDS.map(
-      (id) => deliver(id, text, { label: "Review & decide", url: reviewUrl.toString() })
+      (id) => deliver(id, text, { label: "Open review", url: reviewUrl.toString() })
     )
   );
 }
@@ -773,8 +769,9 @@ async function notifyAdminsNewReport(input) {
   if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
   const note = input.details ? `
 <b>Details:</b> ${escapeHtml(preview(input.details, 180))}` : "";
-  const text = `\u{1F6A9} <b>New report on ${tag(input.number)}</b>
+  const text = `\u{1F6A9} <b>New report received</b>
 
+<b>Confession:</b> ${tag(input.number)}
 <b>Reason:</b> ${escapeHtml(input.reason)}${note}`;
   await Promise.allSettled(
     env.ADMIN_TELEGRAM_IDS.map(
@@ -1356,6 +1353,7 @@ var moderationRoutes = async (app) => {
         });
       }
       void notifyNewConfessionToUsers({
+        confessionId: id,
         number: publishedNumber,
         content: confession.content,
         categoryEn: confession.category?.nameEn ?? null,
@@ -1520,12 +1518,12 @@ var analyticsRoutes = async (app) => {
   });
 };
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/apps/bot/src/index.ts
+// apps/bot/src/index.ts
 import { Telegraf, Markup, session } from "telegraf";
 import { resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/packages/shared/src/index.ts
+// packages/shared/src/index.ts
 var ANON_ADJECTIVES = [
   "Quiet",
   "Amber",
@@ -1603,7 +1601,7 @@ function anonymousNameFor(seed) {
   return `${adjective} ${noun} ${digits}`;
 }
 
-// ../../../../../../../../Downloads/Dbu-Secret-bot-main/apps/bot/src/index.ts
+// apps/bot/src/index.ts
 var MIN_LEN = 10;
 var DEFAULT_MINIAPP_URL = "https://dbu-secret-bot.vercel.app/";
 var DEFAULT_CHANNEL_URL = "https://t.me/dbuconfessions";
@@ -2359,18 +2357,32 @@ function createBot(token) {
   return bot;
 }
 var isDirectRun = process.argv[1] !== void 0 && resolve2(process.argv[1]) === fileURLToPath(import.meta.url);
-if (process.env.TELEGRAM_BOT_TOKEN && !process.env.VERCEL && isDirectRun) {
-  const bot = createBot(process.env.TELEGRAM_BOT_TOKEN);
-  void syncBotMenu(bot.telegram);
-  if (process.env.BOT_MODE === "webhook" && process.env.WEBHOOK_URL) {
-    bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
-      console.log("webhook set");
-    });
-  } else {
-    bot.launch(() => console.log("bot polling started"));
-  }
-  process.once("SIGINT", () => bot.stop("SIGINT"));
-  process.once("SIGTERM", () => bot.stop("SIGTERM"));
+var botToken = process.env.TELEGRAM_BOT_TOKEN;
+if (botToken && !process.env.VERCEL && isDirectRun) {
+  void (async () => {
+    try {
+      await prisma.$connect();
+    } catch (error) {
+      console.error(`[bot] Database connection failed; bot not started: ${error.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log("[bot] Database connected");
+    const bot = createBot(botToken);
+    void syncBotMenu(bot.telegram);
+    if (process.env.BOT_MODE === "webhook" && process.env.WEBHOOK_URL) {
+      bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
+        console.log("webhook set");
+      }).catch((error) => {
+        console.error(`[bot] Could not configure webhook: ${error.message}`);
+        process.exitCode = 1;
+      });
+    } else {
+      bot.launch(() => console.log("bot polling started"));
+    }
+    process.once("SIGINT", () => bot.stop("SIGINT"));
+    process.once("SIGTERM", () => bot.stop("SIGTERM"));
+  })();
 } else if (!process.env.VERCEL && isDirectRun) {
   console.warn("TELEGRAM_BOT_TOKEN not set; bot not started.");
 }

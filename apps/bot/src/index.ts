@@ -6,14 +6,42 @@ import { anonymousNameFor } from '@dbu/shared';
 
 const MIN_LEN = 10;
 const DEFAULT_MINIAPP_URL = 'https://dbu-secret-bot.vercel.app/';
+const DEFAULT_CHANNEL_URL = 'https://t.me/dbuconfessions';
+/** A submitted review stays locked this long, so a late extra tap can't send it twice. */
+const SUBMITTED_LOCK_MS = 10 * 60 * 1000;
+/** Category names longer than this get a full-width button so phones don't cut them off. */
+const LONG_CATEGORY_NAME = 14;
+
+/** The same emoji the mini app uses (apps/miniapp/src/data.ts), so a category looks alike in both. */
+const CATEGORY_EMOJI: Record<string, string> = {
+  crush: '💘',
+  'love-relationships': '💌',
+  sex: '🔥',
+  friendship: '🤝',
+  school: '📚',
+  career: '💼',
+  personal: '🌱',
+  family: '🏠',
+  money: '💸',
+  faith: '🕊️',
+  funny: '😂',
+  other: '🗂️',
+};
 
 interface SubmitState {
   content?: string;
   language?: 'en' | 'am';
+  categorySlug?: string;
+}
+
+interface ReplyState {
+  confessionId: string;
+  language: 'en' | 'am';
 }
 
 interface SessionData {
   submit?: SubmitState;
+  reply?: ReplyState;
 }
 
 interface Ctx extends Context {
@@ -21,120 +49,392 @@ interface Ctx extends Context {
 }
 
 type Lang = 'en' | 'am';
+type InlineMarkup = ReturnType<typeof Markup.inlineKeyboard>;
+
+interface CategoryOption {
+  slug: string;
+  nameEn: string;
+  nameAm: string;
+}
 
 function tr(lang: Lang) {
   const en = {
     welcome: (name: string) => [
-      `*DBU Secret* (@dbusecretbot)`,
-      `_Say it. Nobody knows it was you._`,
+      `*Welcome to DBU Secret*`,
+      `_A space to share stories and perspectives anonymously._`,
       ``,
-      `You are posting as *${name}* — a random name that is never linked to your Telegram account.`,
+      `Your public display name is *${name}*. Your Telegram profile details are not shown with a published confession.`,
       ``,
-      `Use the buttons below to write a confession or open the Mini App to read today's feed.`,
+      `All submissions are reviewed before publication. Use the menu below to submit a confession, explore the feed, or learn about privacy.`,
     ].join('\n'),
-    submitPrompt: `✍️ Send your confession in one message. You can write as much as you need (at least ${MIN_LEN} characters).\n\n/cancel to stop.`,
-    tooShort: `A confession needs at least ${MIN_LEN} characters. Try again, or /cancel.`,
-    categoryPrompt: `Choose a category, or skip it.`,
-    received: (ref: string) => `✅ Received — reference *${ref}*\n\nOur reviewers will look at it before it appears in the channel. You stay anonymous.`,
-    notAllowed: `You can't submit right now. If you think this is a mistake, contact the moderation team.`,
-    cancelled: `Cancelled. Send /start whenever you want to begin again.`,
-    name: (name: string) => `Your anonymous name is *${name}*.\n\nIt is generated on this device and cannot be traced back to your Telegram account.`,
+    submitPrompt: `✍️ Please send your confession as a single message (at least ${MIN_LEN} characters).\n\nSend /cancel at any time to stop.`,
+    tooShort: `Please provide at least ${MIN_LEN} characters. You can try again or send /cancel to stop.`,
+    categoryPrompt: `Select the category that best fits your confession, or choose Skip.`,
+    reviewPrompt: `Please review your confession and category before submitting.`,
+    reviewCategory: `Category`,
+    shortenedPreview: `Preview shortened. The full text will be submitted.`,
+    sessionExpired: `This draft has expired. Tap “Start again” to write a new one.`,
+    editing: `Starting a new draft. Please send the updated confession below.`,
+    replyPrompt: (tag: string) => `💬 Replying to confession ${tag}\n\nWrite your comment in one message. It will be visible in the discussion, but your Telegram profile details will not be shown. Avoid including identifying information.\n\nSend /cancel to stop.`,
+    replyEmpty: `Please write a comment before sending it.`,
+    replyUnavailable: `This confession is no longer available for replies.`,
+    replyNotAllowed: `You cannot comment right now. If you believe this is an error, please contact the moderation team.`,
+    replyPosted: (tag: string) => `✅ Your comment on confession ${tag} has been posted.`,
+    replyCancelled: `Reply cancelled.`,
+    commentNotice: (tag: string, comment: string) => `💬 <b>New comment on your confession ${tag}</b>\n\n<i>“${comment}”</i>`,
+    received: (ref: string) => `✅ *Submission received* — reference *${ref}*\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll send you an update when a decision is made. Your Telegram profile details will not appear with a published confession.`,
+    notAllowed: `We’re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
+    cancelled: `Submission cancelled. Nothing was sent.`,
+    name: (name: string) => `Your public display name is *${name}*.\n\nIt is used to identify your posts in the app; your Telegram profile details are not shown publicly.`,
     privacy: [
-      `*Privacy*`,
-      `· Moderation staff see a confession only after it is queued; they never see your Telegram name.`,
-      `· We never publish your username, photo or phone number.`,
-      `· Confessions are stored until deleted by the moderation policy.`,
+      `*Privacy and anonymity*`,
+      `· Your Telegram profile details are not displayed with published confessions.`,
+      `· Submissions are reviewed by the moderation team before publication.`,
+      `· Please avoid including names or other details that could identify you or someone else.`,
     ].join('\n'),
     help: [
-      `*DBU Secret — commands*`,
-      `/start — welcome and menu`,
-      `/submit — write a confession`,
-      `/name — your anonymous name`,
-      `/notifications — what this bot messages you about`,
-      `/privacy — how anonymity works`,
-      `/cancel — stop the current confession`,
-      `/lang_en · /lang_am — language`,
+      `*DBU Secret — Help*`,
+      `/start — open the welcome menu`,
+      `/submit — submit a confession`,
+      `/name — view your public display name`,
+      `/notifications — learn about bot notifications`,
+      `/privacy — read our privacy guidance`,
+      `/cancel — cancel the current submission or reply`,
+      // Escaped: in Telegram Markdown a bare "_" pair turns "en · /lang" into italics.
+      `/lang\\_en · /lang\\_am — change language`,
     ].join('\n'),
-    language: (l: Lang) => (l === 'am' ? `ቋንቋ ወደ አማርኛ ተቀይሯል።` : `Language set to English.`),
+    language: (l: Lang) => (l === 'am' ? `ቋንቋው ወደ አማርኛ ተቀይሯል።` : `Language changed to English.`),
     notifications: [
-      `*Notifications from this bot*`,
-      `I message you here — never in the channel — when:`,
-      `· your confession reaches the review queue,`,
-      `· a moderator publishes it or sends it back,`,
-      `· someone replies to a confession you wrote.`,
-      `· a new confession is published (breaking-news alert).`,
+      `*Bot notifications*`,
+      `This bot may message you directly when:`,
+      `· your submission is received,`,
+      `· a decision is made about your submission,`,
+      `· someone comments on your confession, or`,
+      `· a new confession is published.`,
       ``,
-      `Replies never show who answered, and nothing here reveals your Telegram name. Block this bot whenever you want the messages to stop.`,
+      `Notifications are sent in this private chat. Published posts do not display your Telegram profile details. You can stop receiving messages by blocking the bot.`,
     ].join('\n'),
+    buttons: {
+      open: '✨ Open DBU Secret',
+      write: '✍️ Write a confession',
+      writeAnother: '✍️ Write another',
+      startAgain: '✍️ Start again',
+      privacy: '🔒 Privacy',
+      help: '❓ Help',
+      channel: '📣 Channel',
+      switchLanguage: '🌐 አማርኛ',
+      back: '◀️ Back',
+      menu: '🏠 Menu',
+      submit: '✅ Submit for review',
+      changeCategory: '🏷️ Change category',
+      editText: '✏️ Edit text',
+      cancel: '✖️ Cancel',
+      skip: '⏭️ Skip',
+      reply: '💬 Reply',
+      viewComments: '👀 View comments',
+      viewInApp: '👀 View in the app',
+    },
+    placeholders: {
+      confession: 'Type your confession…',
+      comment: 'Write your comment…',
+    },
+    toasts: {
+      sending: '⏳ Sending…',
+      alreadySent: '✅ Already sent for review',
+    },
+    commands: [
+      { command: 'start', description: 'Welcome and main menu' },
+      { command: 'submit', description: 'Write a confession' },
+      { command: 'privacy', description: 'How your anonymity is protected' },
+      { command: 'notifications', description: 'What the bot will message you about' },
+      { command: 'name', description: 'Your anonymous display name' },
+      { command: 'cancel', description: 'Cancel what you are doing' },
+      { command: 'help', description: 'All commands' },
+    ],
   };
   const am = {
     welcome: (name: string) => [
-      `*ደብረ ብርሃን ምስጢሮች*`,
-      `_በራስህ ስም ሳይሆን ተናገር።_`,
+      `*ወደ ደብረ ብርሃን ምስጢሮች እንኳን በደህና መጡ*`,
+      `_ልምዶችዎንና ሀሳቦችዎን በስም-አልባነት ያካፍሉ።_`,
       ``,
-      `በ*${name}* ስም ትጽፋለህ — ከቴሌግራም መለያህ ጋር የማይገናኝ በዘፈቀደ የተመረጠ ስም።`,
+      `በይፋ የሚታይ ስምዎ *${name}* ነው። ምስጢር ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
       ``,
-      `ከታች ያሉትን ቁልፎች በመጠቀም ምስጢርህን ጻፍ ወይም ሚኒ አፕን ከፍተህ የዛሬውን አንብብ።`,
+      `ከመታተሙ በፊት ሁሉም ማቅረቢያዎች ይገመገማሉ። ምስጢር ለማቅረብ፣ የታተሙ ልጥፎችን ለማንበብ ወይም ስለ ግላዊነት ለማወቅ ከታች ያለውን ምናሌ ይጠቀሙ።`,
     ].join('\n'),
-    submitPrompt: `✍️ ማሳወቂያህን በአንድ መልእክት ላክ። የሚፈልገውን ያህል መጻፍ ትችላለህ (ቢያንስ ${MIN_LEN} ፊደላት)።\n\nለማቋረጥ /cancel።`,
-    tooShort: `ማሳወቂያ ቢያንስ ${MIN_LEN} ፊደላት ይፈልጋል። እንደገና ሞክር ወይም /cancel።`,
-    categoryPrompt: `ምድብ ምረጥ ወይም ዝለል።`,
-    received: (ref: string) => `✅ ደርሷል — ማጣቀሻ *${ref}*\n\nከመታተሙ በፊት ገምጋሚዎች ይመለከቱታል። ማንነትህ ተጠብቆ ይቆያል።`,
-    notAllowed: `አሁን ማሳወቂያ መላክ አትችልም። ስህተት ከሆነ የግምገማ ቡድኑን ያግኙ።`,
-    cancelled: `ተሰርዟል። እንደገና ለመጀመር /start ላክ።`,
-    name: (name: string) => `የአንተ ስም-አልባ ስም *${name}* ነው።\n\nከቴሌግራም መለያህ ጋር ሊገናኝ አይችልም።`,
+    submitPrompt: `✍️ እባክዎ ምስጢርዎን በአንድ መልእክት ይላኩ (ቢያንስ ${MIN_LEN} ቁምፊዎች)።\n\nለማቋረጥ በማንኛውም ጊዜ /cancel ይላኩ።`,
+    tooShort: `እባክዎ ቢያንስ ${MIN_LEN} ቁምፊዎች ያሉትን ጽሑፍ ያስገቡ። እንደገና ይሞክሩ ወይም ለማቋረጥ /cancel ይላኩ።`,
+    categoryPrompt: `ለምስጢርዎ ተስማሚ የሆነውን ምድብ ይምረጡ ወይም “ዝለል” ይምረጡ።`,
+    reviewPrompt: `ከማቅረብዎ በፊት ምስጢርዎንና ምድቡን ይገምግሙ።`,
+    reviewCategory: `ምድብ`,
+    shortenedPreview: `ቅድመ እይታው ተቆርጧል፤ ሙሉው ጽሑፍ ይቀርባል።`,
+    sessionExpired: `ይህ ረቂቅ ጊዜው አልፏል። አዲስ ለመጻፍ “እንደገና ጀምር”ን ይጫኑ።`,
+    editing: `አዲስ ረቂቅ እየጀመርን ነው። እባክዎ የተሻሻለውን ምስጢር ከታች ይላኩ።`,
+    replyPrompt: (tag: string) => `💬 ለ ${tag} ምስጢር ምላሽ እየሰጡ ነው።\n\nአስተያየትዎን በአንድ መልእክት ይጻፉ። በውይይቱ ውስጥ ለሌሎች ይታያል፤ የቴሌግራም የመገለጫ መረጃዎ ግን አይታይም። እርስዎን ሊለዩ የሚችሉ መረጃዎችን አያካትቱ።\n\nለማቋረጥ /cancel ይላኩ።`,
+    replyEmpty: `እባክዎ ከመላክዎ በፊት አስተያየት ይጻፉ።`,
+    replyUnavailable: `ለዚህ ምስጢር አስተያየት መስጠት አይቻልም።`,
+    replyNotAllowed: `በአሁኑ ጊዜ አስተያየት መስጠት አይችሉም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
+    replyPosted: (tag: string) => `✅ በ ${tag} ምስጢር ላይ የጻፉት አስተያየት ታትሟል።`,
+    replyCancelled: `ምላሹ ተሰርዟል።`,
+    commentNotice: (tag: string, comment: string) => `💬 <b>በምስጢርዎ ${tag} ላይ አዲስ አስተያየት</b>\n\n<i>“${comment}”</i>`,
+    received: (ref: string) => `✅ *ማቅረቢያዎ ደርሶናል* — ማጣቀሻ *${ref}*\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል፤ ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደርስ በዚህ ቦት እናሳውቅዎታለን። የቴሌግራም የመገለጫ መረጃዎ በታተመው ምስጢር ላይ አይታይም።`,
+    notAllowed: `በአሁኑ ጊዜ ከዚህ መለያ ማቅረቢያ መቀበል አንችልም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
+    cancelled: `ማቅረቢያው ተሰርዟል። ምንም አልተላከም።`,
+    name: (name: string) => `በይፋ የሚታይ ስምዎ *${name}* ነው።\n\nበመተግበሪያው ውስጥ ልጥፎችዎን ለመለየት ይጠቅማል፤ የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`,
     privacy: [
-      `*ግላዊነት*`,
-      `· ገምጋሚዎች የቴሌግራም ስምህን አያዩም።`,
-      `· የተጠቃሚ ስም፣ ፎቶ ወይም ስልክ ቁጥር አንገልጽም።`,
-      `· ማሳወቂያዎች በግምገማ መመሪያው መሠረት ይቀመጣሉ።`,
+      `*ግላዊነትና ስም-አልባነት*`,
+      `· ምስጢርዎ ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
+      `· ማቅረቢያዎች ከመታተማቸው በፊት በግምገማ ቡድን ይመረመራሉ።`,
+      `· እርስዎን ወይም ሌላ ሰውን ሊለዩ የሚችሉ ስሞችንና ዝርዝሮችን ከማስገባት ይቆጠቡ።`,
     ].join('\n'),
     help: [
-      `*ደብረ ብርሃን ምስጢሮች — ትዕዛዞች*`,
-      `/start — መግቢያና ምናሌ`,
-      `/submit — ማሳወቂያ ጻፍ`,
-      `/name — ስም-አልባ ስምህ`,
-      `/notifications — ቦቱ ስለሚልካቸው መልእክቶች`,
-      `/privacy — ማንነት እንዴት እንደሚጠበቅ`,
-      `/cancel — መጻፍ አቁም`,
-      `/lang_en · /lang_am — ቋንቋ`,
+      `*ደብረ ብርሃን ምስጢሮች — እገዛ*`,
+      `/start — የመግቢያ ምናሌን ክፈት`,
+      `/submit — ምስጢር አቅርብ`,
+      `/name — በይፋ የሚታይ ስምህን ተመልከት`,
+      `/notifications — ስለ ቦት ማሳወቂያዎች እወቅ`,
+      `/privacy — የግላዊነት መመሪያን አንብብ`,
+      `/cancel — ማቅረቢያን ወይም ምላሽን ሰርዝ`,
+      `/lang\\_en · /lang\\_am — ቋንቋ ቀይር`,
     ].join('\n'),
-    language: (l: Lang) => (l === 'am' ? `ቋንቋ ወደ አማርኛ ተቀይሯል።` : `Language set to English.`),
+    language: (l: Lang) => (l === 'am' ? `ቋንቋው ወደ አማርኛ ተቀይሯል።` : `Language changed to English.`),
     notifications: [
-      `*የዚህ ቦት ማሳወቂያዎች*`,
-      `እዚህ ብቻ እነግርሃለሁ — በቻናሉ ውስጥ አይደለም፦`,
-      `· ማሳወቂያህ ወደ ግምገማ ሰልፍ ሲገባ፣`,
-      `· ገምጋሚ ሲያትም ወይም መልሶ ሲልክ፣`,
-      `· አንድ ሰው ለጻፍከው ማሳወቂያ ሲመልስ።`,
-      `· አዲስ ምስጢር ሲታተም (አስቸኳይ ዜና)።`,
+      `*የቦት ማሳወቂያዎች*`,
+      `ቦቱ በግል ውይይት የሚከተሉትን ዝመናዎች ሊልክልዎ ይችላል፦`,
+      `· ማቅረቢያዎ ሲደርስ፣`,
+      `· ስለ ማቅረቢያዎ ውሳኔ ሲደረግ፣`,
+      `· በምስጢርዎ ላይ አስተያየት ሲጻፍ፣ ወይም`,
+      `· አዲስ ምስጢር ሲታተም።`,
       ``,
-      `መልሶች ማን እንደመለሰ አያሳዩም፣ እዚህም የቴሌግራም ስምህ አይታይም። መልእክቶቹን ማቆም ስትፈልግ ቦቱን አግድ።`,
+      `በሕዝብ የሚታተሙ ልጥፎች የቴሌግራም የመገለጫ መረጃዎን አያሳዩም። ማሳወቂያዎችን ማቆም ከፈለጉ ቦቱን ማገድ ይችላሉ።`,
     ].join('\n'),
+    buttons: {
+      open: '✨ DBU Secret ክፈት',
+      write: '✍️ ምስጢር ጻፍ',
+      writeAnother: '✍️ ሌላ ጻፍ',
+      startAgain: '✍️ እንደገና ጀምር',
+      privacy: '🔒 ግላዊነት',
+      help: '❓ እገዛ',
+      channel: '📣 ቻናል',
+      switchLanguage: '🌐 English',
+      back: '◀️ ተመለስ',
+      menu: '🏠 ምናሌ',
+      submit: '✅ ለግምገማ አቅርብ',
+      changeCategory: '🏷️ ምድብ ቀይር',
+      editText: '✏️ ጽሑፉን አስተካክል',
+      cancel: '✖️ ሰርዝ',
+      skip: '⏭️ ዝለል',
+      reply: '💬 አስተያየት ስጥ',
+      viewComments: '👀 አስተያየቶችን ተመልከት',
+      viewInApp: '👀 በመተግበሪያው ተመልከት',
+    },
+    placeholders: {
+      confession: 'ምስጢርዎን ይጻፉ…',
+      comment: 'አስተያየትዎን ይጻፉ…',
+    },
+    toasts: {
+      sending: '⏳ በመላክ ላይ…',
+      alreadySent: '✅ አስቀድሞ ለግምገማ ተልኳል',
+    },
+    commands: [
+      { command: 'start', description: 'መግቢያና ዋና ምናሌ' },
+      { command: 'submit', description: 'ምስጢር ጻፍ' },
+      { command: 'privacy', description: 'ስም-አልባነትዎ እንዴት እንደሚጠበቅ' },
+      { command: 'notifications', description: 'ቦቱ ስለሚልካቸው ማሳወቂያዎች' },
+      { command: 'name', description: 'በይፋ የሚታይ ስምዎ' },
+      { command: 'cancel', description: 'የጀመሩትን ሂደት ሰርዝ' },
+      { command: 'help', description: 'ሁሉም ትዕዛዞች' },
+    ],
   };
   return lang === 'am' ? am : en;
 }
 
+function miniAppUrl(): string {
+  return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+}
+
+/** Opens the mini app with one confession in focus (the app reads ?post=<number>). */
+function miniAppPostUrl(number: number | null): string {
+  const base = miniAppUrl();
+  if (!number) return base;
+  try {
+    const url = new URL(base);
+    url.searchParams.set('post', String(number));
+    return url.toString();
+  } catch {
+    return base;
+  }
+}
+
 function mainMenu(lang: Lang) {
-  const miniAppUrl = process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
-  const rows = [
-    [Markup.button.webApp(lang === 'am' ? '✨ DBU Secret ክፈት' : '✨ Open DBU Secret', miniAppUrl)],
-    [Markup.button.callback(lang === 'am' ? '✍️ ማሳወቂያ ጻፍ' : '✍️ Write a confession', 'write')],
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([
+    [Markup.button.webApp(b.open, miniAppUrl())],
+    [Markup.button.callback(b.write, 'write')],
+    [Markup.button.callback(b.privacy, 'privacy'), Markup.button.callback(b.help, 'help')],
     [
-      Markup.button.url(lang === 'am' ? '📖 ቻናል' : '📖 Channel', process.env.TELEGRAM_CHANNEL_URL ?? 'https://t.me/dbuconfessions'),
-      Markup.button.callback(lang === 'am' ? '🔒 ግላዊነት' : '🔒 Privacy', 'privacy'),
+      Markup.button.url(b.channel, process.env.TELEGRAM_CHANNEL_URL?.trim() || DEFAULT_CHANNEL_URL),
+      Markup.button.callback(b.switchLanguage, 'lang'),
     ],
-    [Markup.button.callback(lang === 'am' ? '🌐 English' : '🌐 አማርኛ', 'lang')],
-  ];
-  return Markup.inlineKeyboard(rows);
+  ]);
+}
+
+/** Under Privacy and Help: a way back, plus the main action. */
+function infoKeyboard(lang: Lang, openedFrom: 'menu' | 'command') {
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(openedFrom === 'menu' ? b.back : b.menu, 'menu'),
+    Markup.button.callback(b.write, 'write'),
+  ]]);
+}
+
+/** After a cancelled or expired draft: no dead end and no command to type. */
+function restartKeyboard(lang: Lang) {
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(b.startAgain, 'write'),
+    Markup.button.callback(b.menu, 'menu'),
+  ]]);
+}
+
+function submittedKeyboard(lang: Lang) {
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([
+    [Markup.button.webApp(b.open, miniAppUrl())],
+    [Markup.button.callback(b.writeAnother, 'write')],
+  ]);
+}
+
+function commentNoticeKeyboard(lang: Lang, confession: { id: string; confessionNumber: number | null }) {
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([[
+    Markup.button.callback(b.reply, `reply:${confession.id}`),
+    Markup.button.webApp(b.viewComments, miniAppPostUrl(confession.confessionNumber)),
+  ]]);
+}
+
+function confessionTag(number: number | null, lang: Lang): string {
+  if (number) return `#${String(number).padStart(4, '0')}`;
+  return lang === 'am' ? 'ይህ ምስጢር' : 'this confession';
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function commentPreview(value: string, max = 180): string {
+  const flat = value.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function categoryName(category: CategoryOption, lang: Lang): string {
+  return lang === 'am' ? category.nameAm : category.nameEn;
+}
+
+function categoryLabel(category: CategoryOption, lang: Lang): string {
+  const emoji = CATEGORY_EMOJI[category.slug];
+  return emoji ? `${emoji} ${categoryName(category, lang)}` : categoryName(category, lang);
+}
+
+/** Two buttons per row. A long label gets its own row; a short one waits for the next short one. */
+function pairUp<T>(items: Array<{ button: T; wide: boolean }>): T[][] {
+  const rows: T[][] = [];
+  let waiting: T | undefined;
+  for (const { button, wide } of items) {
+    if (wide) {
+      rows.push([button]);
+    } else if (waiting === undefined) {
+      waiting = button;
+    } else {
+      rows.push([waiting, button]);
+      waiting = undefined;
+    }
+  }
+  if (waiting !== undefined) rows.push([waiting]);
+  return rows;
 }
 
 async function categoriesKeyboard(lang: Lang) {
-  const categories = await prisma.category.findMany({ orderBy: { sortOrder: 'asc' } });
-  const rows = categories.map((category: { nameEn: string; nameAm: string; slug: string }) => [
-    Markup.button.callback(lang === 'am' ? category.nameAm : category.nameEn, `cat:${category.slug}`),
-  ]);
-  rows.push([Markup.button.callback(lang === 'am' ? 'ዝለል' : 'Skip', 'cat:skip')]);
+  const categories: CategoryOption[] = await prisma.category.findMany({ orderBy: { sortOrder: 'asc' } });
+  const b = tr(lang).buttons;
+  const rows = pairUp(
+    categories.map((category) => ({
+      button: Markup.button.callback(categoryLabel(category, lang), `cat:${category.slug}`),
+      wide: Array.from(categoryName(category, lang)).length > LONG_CATEGORY_NAME,
+    })),
+  );
+  rows.push([Markup.button.callback(b.skip, 'cat:skip'), Markup.button.callback(b.cancel, 'confession:cancel')]);
   return Markup.inlineKeyboard(rows);
+}
+
+function reviewKeyboard(lang: Lang, slug: string) {
+  const b = tr(lang).buttons;
+  // The button carries its category so Submit still works after a restart clears the session.
+  // Telegram caps callback data at 64 bytes; an unusually long slug falls back to the session.
+  const confirm = `confession:confirm:${slug}`;
+  return Markup.inlineKeyboard([
+    [Markup.button.callback(b.submit, Buffer.byteLength(confirm) <= 64 ? confirm : 'confession:confirm')],
+    [
+      Markup.button.callback(b.changeCategory, 'confession:category'),
+      Markup.button.callback(b.editText, 'confession:edit'),
+    ],
+    [Markup.button.callback(b.cancel, 'confession:cancel')],
+  ]);
+}
+
+function callbackMessage(ctx: Ctx) {
+  return ctx.callbackQuery && 'message' in ctx.callbackQuery ? ctx.callbackQuery.message : undefined;
+}
+
+/** The user's draft that the tapped prompt replies to (category and review messages reply to it). */
+function repliedDraft(ctx: Ctx): string | undefined {
+  const message = callbackMessage(ctx);
+  if (!message || !('reply_to_message' in message)) return undefined;
+  const replied = message.reply_to_message as { text?: string } | undefined;
+  return replied?.text?.trim() || undefined;
+}
+
+function callbackMessageKey(ctx: Ctx): string | undefined {
+  const message = callbackMessage(ctx);
+  return message ? `${message.chat.id}:${message.message_id}` : undefined;
+}
+
+/** Stops the button's loading spinner. A tap too old to answer (e.g. sent during a restart) still runs. */
+async function ack(ctx: Ctx, text?: string, alert = false): Promise<void> {
+  try {
+    await ctx.answerCbQuery(text, alert ? { show_alert: true } : undefined);
+  } catch {
+    // Telegram accepts an answer only within ~15 seconds of the tap.
+  }
+}
+
+/** Shows a screen on the tapped message itself, so the chat doesn't fill up with menus. */
+async function show(ctx: Ctx, text: string, keyboard: InlineMarkup, markdown = false): Promise<void> {
+  const extra = { ...(markdown ? { parse_mode: 'Markdown' as const } : {}), ...keyboard };
+  try {
+    await ctx.editMessageText(text, extra);
+  } catch (error) {
+    // The same screen is already showing (a repeated tap): nothing to do.
+    if (/message is not modified/i.test(String((error as Error | undefined)?.message))) return;
+    // Too old or otherwise not editable: send it as a new message instead.
+    await ctx.reply(text, extra);
+  }
+}
+
+/** Registers the command list and puts an "Open" app button beside the message box. */
+export async function syncBotMenu(telegram: Telegraf<Ctx>['telegram']): Promise<void> {
+  try {
+    await telegram.setMyCommands(tr('en').commands);
+    await telegram.setMyCommands(tr('am').commands, { language_code: 'am' });
+    // Keep a menu button someone set up in BotFather; replace only the default one.
+    const current = await telegram.getChatMenuButton();
+    if (current.type !== 'web_app') {
+      await telegram.setChatMenuButton({
+        menuButton: { type: 'web_app', text: 'Open', web_app: { url: miniAppUrl() } },
+      });
+    }
+  } catch (error) {
+    console.warn(`[bot] Could not update the command list or menu button: ${(error as Error).message}`);
+  }
 }
 
 export function createBot(token: string): Telegraf<Ctx> {
@@ -142,20 +442,113 @@ export function createBot(token: string): Telegraf<Ctx> {
 
   bot.use(session({ defaultSession: () => ({}) }));
 
+  // Without this, Telegraf rethrows and one failed Telegram call (say, answering a tap that
+  // arrived while the bot was restarting) stops the bot until someone restarts it.
+  bot.catch((error, ctx) => {
+    console.error(`[bot] Failed to handle update ${ctx.update.update_id}: ${(error as Error).message}`);
+  });
+
+  /** Review messages being submitted right now, and ones already submitted (key: chat:message). */
+  const submitting = new Set<string>();
+  const submitted = new Map<string, number>();
+
+  function rememberSubmitted(key: string) {
+    const now = Date.now();
+    for (const [other, at] of submitted) {
+      if (now - at > SUBMITTED_LOCK_MS) submitted.delete(other);
+    }
+    submitted.set(key, now);
+  }
+
   async function userLanguage(ctx: Ctx): Promise<Lang> {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
     return existing?.language === 'am' ? 'am' : 'en';
   }
 
+  function welcomeText(ctx: Ctx, lang: Lang): string {
+    return tr(lang).welcome(anonymousNameFor(ctx.from?.id ?? 0));
+  }
+
   async function showWelcome(ctx: Ctx, lang: Lang) {
-    const name = anonymousNameFor(ctx.from?.id ?? 0);
-    const copy = tr(lang);
-    await ctx.reply(copy.welcome(name), { parse_mode: 'Markdown', ...mainMenu(lang) });
+    await ctx.reply(welcomeText(ctx, lang), { parse_mode: 'Markdown', ...mainMenu(lang) });
   }
 
   async function startWriting(ctx: Ctx, lang: Lang) {
+    ctx.session.reply = undefined;
     ctx.session.submit = { language: lang };
-    await ctx.reply(tr(lang).submitPrompt, Markup.forceReply());
+    await ctx.reply(tr(lang).submitPrompt, Markup.forceReply().placeholder(tr(lang).placeholders.confession));
+  }
+
+  /** Saves the reviewed draft. Returns true once a confession has been created. */
+  async function submitDraft(ctx: Ctx, slugFromButton: string | undefined): Promise<boolean> {
+    const state = ctx.session.submit;
+    const lang = state?.language ?? await userLanguage(ctx);
+    // Prefer what the tapped message shows over the session: the review replies to its draft and
+    // the button names its category, so an older review can't submit a newer draft.
+    const content = repliedDraft(ctx) ?? state?.content;
+    const slug = slugFromButton ?? state?.categorySlug;
+    await ack(ctx);
+
+    if (!content || content.length < MIN_LEN || !slug) {
+      await show(ctx, tr(lang).sessionExpired, restartKeyboard(lang));
+      return false;
+    }
+
+    const user = await prisma.user.upsert({
+      where: { telegramId: ctx.from?.id ?? 0 },
+      update: {},
+      create: { telegramId: ctx.from?.id ?? 0, language: lang },
+    });
+    if (user.isBanned) {
+      ctx.session.submit = undefined;
+      await show(ctx, tr(lang).notAllowed, Markup.inlineKeyboard([]));
+      return false;
+    }
+
+    const category = slug === 'skip'
+      ? null
+      : await prisma.category.findUnique({ where: { slug } });
+    if (slug !== 'skip' && !category) {
+      ctx.session.submit = undefined;
+      await show(ctx, tr(lang).sessionExpired, restartKeyboard(lang));
+      return false;
+    }
+
+    const confession = await prisma.confession.create({
+      data: {
+        content,
+        language: lang,
+        status: 'pending',
+        authorId: user.id,
+        categoryId: category?.id,
+      },
+    });
+    ctx.session.submit = undefined;
+
+    const adminIds = (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? '')
+      .split(',')
+      .map((v) => v.trim())
+      .filter((v) => /^\d+$/.test(v));
+    if (adminIds.length > 0) {
+      const adminUrl = process.env.ADMIN_URL?.trim() || 'https://dbu-secret-bot.vercel.app/admin';
+      const reviewUrl = new URL(adminUrl);
+      reviewUrl.searchParams.set('review', confession.id);
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const snippet = esc(content.replace(/\s+/g, ' ').trim().slice(0, 200));
+      const cat = esc(category?.nameEn ?? 'Other');
+      const msg = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}\n\n<i>“${snippet}”</i>`;
+      await Promise.allSettled(
+        adminIds.map((adminId) =>
+          bot.telegram.sendMessage(adminId, msg, {
+            parse_mode: 'HTML',
+            ...Markup.inlineKeyboard([[Markup.button.url('🛡️ Review in staff console', reviewUrl.toString())]]),
+          }),
+        ),
+      );
+    }
+
+    await show(ctx, tr(lang).received(confession.id.slice(0, 6).toUpperCase()), submittedKeyboard(lang), true);
+    return true;
   }
 
   bot.start(async (ctx) => {
@@ -176,7 +569,7 @@ export function createBot(token: string): Telegraf<Ctx> {
 
   bot.command('help', async (ctx) => {
     const lang = await userLanguage(ctx);
-    await ctx.reply(tr(lang).help, { parse_mode: 'Markdown' });
+    await ctx.reply(tr(lang).help, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
   });
 
   bot.command('submit', async (ctx) => {
@@ -191,18 +584,24 @@ export function createBot(token: string): Telegraf<Ctx> {
 
   bot.command('privacy', async (ctx) => {
     const lang = await userLanguage(ctx);
-    await ctx.reply(tr(lang).privacy, { parse_mode: 'Markdown' });
+    await ctx.reply(tr(lang).privacy, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
   });
 
   bot.command('notifications', async (ctx) => {
     const lang = await userLanguage(ctx);
-    await ctx.reply(tr(lang).notifications, { parse_mode: 'Markdown' });
+    await ctx.reply(tr(lang).notifications, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
   });
 
   bot.command('cancel', async (ctx) => {
     const lang = await userLanguage(ctx);
+    const cancellingReply = Boolean(ctx.session.reply);
     ctx.session.submit = undefined;
-    await ctx.reply(tr(lang).cancelled);
+    ctx.session.reply = undefined;
+    if (cancellingReply) {
+      await ctx.reply(tr(lang).replyCancelled, Markup.inlineKeyboard([[Markup.button.callback(tr(lang).buttons.menu, 'menu')]]));
+    } else {
+      await ctx.reply(tr(lang).cancelled, restartKeyboard(lang));
+    }
   });
 
   bot.command('lang_en', async (ctx) => {
@@ -224,15 +623,27 @@ export function createBot(token: string): Telegraf<Ctx> {
   });
 
   bot.action('write', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ack(ctx);
     const lang = await userLanguage(ctx);
     await startWriting(ctx, lang);
   });
 
-  bot.action('privacy', async (ctx) => {
-    await ctx.answerCbQuery();
+  bot.action('menu', async (ctx) => {
+    await ack(ctx);
     const lang = await userLanguage(ctx);
-    await ctx.reply(tr(lang).privacy, { parse_mode: 'Markdown' });
+    await show(ctx, welcomeText(ctx, lang), mainMenu(lang), true);
+  });
+
+  bot.action('privacy', async (ctx) => {
+    await ack(ctx);
+    const lang = await userLanguage(ctx);
+    await show(ctx, tr(lang).privacy, infoKeyboard(lang, 'menu'), true);
+  });
+
+  bot.action('help', async (ctx) => {
+    await ack(ctx);
+    const lang = await userLanguage(ctx);
+    await show(ctx, tr(lang).help, infoKeyboard(lang, 'menu'), true);
   });
 
   bot.action('lang', async (ctx) => {
@@ -242,97 +653,212 @@ export function createBot(token: string): Telegraf<Ctx> {
       update: { language: lang },
       create: { telegramId: ctx.from?.id ?? 0, language: lang },
     });
-    await ctx.answerCbQuery();
-    await ctx.reply(tr(lang).language(lang));
-    await showWelcome(ctx, lang);
+    // Confirm with a toast and redraw the same menu in the new language.
+    await ack(ctx, tr(lang).language(lang));
+    await show(ctx, welcomeText(ctx, lang), mainMenu(lang), true);
   });
 
   bot.action(/^cat:(.+)$/, async (ctx) => {
     const slug = ctx.match[1] ?? 'skip';
-    const lang = await userLanguage(ctx);
     const state = ctx.session.submit;
-    await ctx.answerCbQuery();
+    const lang = state?.language ?? await userLanguage(ctx);
+    await ack(ctx);
 
-    const replyMessage =
-      ctx.callbackQuery && 'message' in ctx.callbackQuery && ctx.callbackQuery.message && 'reply_to_message' in ctx.callbackQuery.message
-        ? (ctx.callbackQuery.message.reply_to_message as { text?: string } | undefined)
-        : undefined;
-    const content = state?.content ?? replyMessage?.text?.trim();
-
+    const content = repliedDraft(ctx) ?? state?.content;
     if (!content || content.length < MIN_LEN) {
-      await ctx.reply(lang === 'am' ? 'ማሳወቂያህን ጽፈህ ላክ።' : 'Write your confession first, then send it as a message.');
-      return;
-    }
-
-    const user = await prisma.user.upsert({
-      where: { telegramId: ctx.from?.id ?? 0 },
-      update: {},
-      create: { telegramId: ctx.from?.id ?? 0, language: state?.language ?? lang },
-    });
-    if (user.isBanned) {
-      ctx.session.submit = undefined;
-      await ctx.reply(tr(lang).notAllowed);
+      await show(ctx, tr(lang).sessionExpired, restartKeyboard(lang));
       return;
     }
 
     const category = slug === 'skip'
       ? null
       : await prisma.category.findUnique({ where: { slug } });
+    if (slug !== 'skip' && !category) {
+      await show(ctx, tr(lang).sessionExpired, restartKeyboard(lang));
+      return;
+    }
 
-    const confession = await prisma.confession.create({
-      data: {
-        content,
-        language: state?.language ?? lang,
-        status: 'pending',
-        authorId: user.id,
-        categoryId: category?.id,
-      },
+    ctx.session.submit = {
+      content,
+      language: lang,
+      categorySlug: category?.slug ?? 'skip',
+    };
+    const contentChars = Array.from(content);
+    const preview = contentChars.slice(0, 2500).join('');
+    const wasShortened = contentChars.length > 2500;
+    const categoryText = category
+      ? categoryLabel(category, lang)
+      : `🗂️ ${lang === 'am' ? 'ሌላ' : 'Other'}`;
+    const copy = tr(lang);
+    const reviewMessage = [
+      copy.reviewPrompt,
+      '',
+      `${copy.reviewCategory}: ${categoryText}`,
+      '',
+      preview,
+      ...(wasShortened ? ['', copy.shortenedPreview] : []),
+    ].join('\n');
+    // The picker becomes the review, so old category buttons can't be tapped again.
+    await show(ctx, reviewMessage, reviewKeyboard(lang, category?.slug ?? 'skip'));
+  });
+
+  bot.action(/^reply:(.+)$/, async (ctx) => {
+    const confessionId = ctx.match[1];
+    const confession = await prisma.confession.findUnique({
+      where: { id: confessionId },
+      select: { id: true, status: true, confessionNumber: true },
     });
+    const lang = await userLanguage(ctx);
+    if (!confession || confession.status !== 'published') {
+      await ack(ctx, tr(lang).replyUnavailable, true);
+      return;
+    }
 
     ctx.session.submit = undefined;
-    await ctx.reply(tr(lang).received(confession.id.slice(0, 6).toUpperCase()), { parse_mode: 'Markdown' });
+    ctx.session.reply = {
+      confessionId: confession.id,
+      language: lang,
+    };
+    await ack(ctx);
+    await ctx.reply(
+      tr(lang).replyPrompt(confessionTag(confession.confessionNumber, lang)),
+      Markup.forceReply().placeholder(tr(lang).placeholders.comment),
+    );
+  });
 
-    const adminIds = (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? '')
-      .split(',')
-      .map((v) => v.trim())
-      .filter((v) => /^\d+$/.test(v));
-    if (adminIds.length > 0) {
-      const adminUrl = process.env.ADMIN_URL?.trim() || 'https://dbu-secret-bot.vercel.app/admin';
-      const reviewUrl = new URL(adminUrl);
-      reviewUrl.searchParams.set('review', confession.id);
-      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const snippet = esc(content.replace(/\s+/g, ' ').trim().slice(0, 200));
-      const cat = esc(category?.nameEn ?? 'Other');
-      const msg = `🛎️ <b>New confession waiting for review</b>\n\n<b>Topic:</b> ${cat}\n\n<i>“${snippet}”</i>`;
-      await Promise.allSettled(
-        adminIds.map((adminId) =>
-          bot.telegram.sendMessage(adminId, msg, {
-            parse_mode: 'HTML',
-            ...Markup.inlineKeyboard([[Markup.button.url('Review & decide', reviewUrl.toString())]]),
-          }),
-        ),
-      );
+  bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
+    const key = callbackMessageKey(ctx);
+    // A double tap delivers two callbacks; only the first may create a confession.
+    if (key && (submitting.has(key) || submitted.has(key))) {
+      const lang = ctx.session.submit?.language ?? await userLanguage(ctx);
+      await ack(ctx, submitting.has(key) ? tr(lang).toasts.sending : tr(lang).toasts.alreadySent);
+      return;
     }
+    if (key) submitting.add(key);
+    try {
+      if ((await submitDraft(ctx, ctx.match[1])) && key) rememberSubmitted(key);
+    } finally {
+      if (key) submitting.delete(key);
+    }
+  });
+
+  bot.action('confession:category', async (ctx) => {
+    const state = ctx.session.submit;
+    const lang = state?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    const content = repliedDraft(ctx) ?? state?.content;
+    if (!content || content.length < MIN_LEN) {
+      await show(ctx, tr(lang).sessionExpired, restartKeyboard(lang));
+      return;
+    }
+    await show(ctx, tr(lang).categoryPrompt, await categoriesKeyboard(lang));
+  });
+
+  bot.action('confession:edit', async (ctx) => {
+    const lang = ctx.session.submit?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    await show(ctx, tr(lang).editing, Markup.inlineKeyboard([]));
+    await startWriting(ctx, lang);
+  });
+
+  bot.action('confession:cancel', async (ctx) => {
+    const lang = ctx.session.submit?.language ?? await userLanguage(ctx);
+    await ack(ctx);
+    ctx.session.submit = undefined;
+    await show(ctx, tr(lang).cancelled, restartKeyboard(lang));
   });
 
   bot.on('text', async (ctx) => {
     const lang = await userLanguage(ctx);
+    const replyState = ctx.session.reply;
+    if (replyState) {
+      const content = ctx.message.text.trim();
+      if (!content) {
+        await ctx.reply(
+          tr(replyState.language).replyEmpty,
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment),
+        );
+        return;
+      }
+
+      const confession = await prisma.confession.findUnique({
+        where: { id: replyState.confessionId },
+        select: {
+          id: true,
+          status: true,
+          confessionNumber: true,
+          author: { select: { id: true, telegramId: true, language: true } },
+        },
+      });
+      if (!confession || confession.status !== 'published') {
+        ctx.session.reply = undefined;
+        await ctx.reply(tr(replyState.language).replyUnavailable);
+        return;
+      }
+
+      const user = await prisma.user.upsert({
+        where: { telegramId: ctx.from?.id ?? 0 },
+        update: {},
+        create: { telegramId: ctx.from?.id ?? 0, language: replyState.language },
+        select: { id: true, isBanned: true },
+      });
+      if (user.isBanned) {
+        ctx.session.reply = undefined;
+        await ctx.reply(tr(replyState.language).replyNotAllowed);
+        return;
+      }
+
+      await prisma.comment.create({
+        data: { confessionId: confession.id, authorId: user.id, content },
+      });
+      ctx.session.reply = undefined;
+      const tag = confessionTag(confession.confessionNumber, replyState.language);
+      await ctx.reply(
+        tr(replyState.language).replyPosted(tag),
+        Markup.inlineKeyboard([[
+          Markup.button.webApp(tr(replyState.language).buttons.viewInApp, miniAppPostUrl(confession.confessionNumber)),
+        ]]),
+      );
+
+      if (confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
+        const ownerLang = confession.author.language === 'am' ? 'am' : 'en';
+        const quotedComment = escapeHtml(commentPreview(content));
+        const notice = tr(ownerLang).commentNotice(
+          confessionTag(confession.confessionNumber, ownerLang),
+          quotedComment,
+        );
+        try {
+          await bot.telegram.sendMessage(String(confession.author.telegramId), notice, {
+            parse_mode: 'HTML',
+            ...commentNoticeKeyboard(ownerLang, confession),
+          });
+        } catch (error) {
+          console.warn(`[bot] Could not notify confession author about a comment: ${(error as Error).message}`);
+        }
+      }
+      return;
+    }
+
     const state = ctx.session.submit;
     const replyTo = 'reply_to_message' in ctx.message ? (ctx.message.reply_to_message as { from?: { is_bot?: boolean } } | undefined) : undefined;
     const isReplyToBot = Boolean(replyTo?.from?.is_bot);
     if (!state && !isReplyToBot) {
-      await ctx.reply(tr(lang).help, { parse_mode: 'Markdown' });
+      await ctx.reply(tr(lang).help, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
       return;
     }
 
     const text = ctx.message.text.trim();
     const activeLang = state?.language ?? lang;
     if (text.length < MIN_LEN) {
-      await ctx.reply(tr(activeLang).tooShort, Markup.forceReply());
+      await ctx.reply(tr(activeLang).tooShort, Markup.forceReply().placeholder(tr(activeLang).placeholders.confession));
       return;
     }
 
-    if (state) state.content = text;
+    ctx.session.submit = {
+      ...state,
+      content: text,
+      language: activeLang,
+    };
     await ctx.reply(tr(activeLang).categoryPrompt, {
       reply_parameters: { message_id: ctx.message.message_id },
       ...(await categoriesKeyboard(activeLang)),
@@ -344,18 +870,35 @@ export function createBot(token: string): Telegraf<Ctx> {
 
 const isDirectRun =
   process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const botToken = process.env.TELEGRAM_BOT_TOKEN;
 
-if (process.env.TELEGRAM_BOT_TOKEN && !process.env.VERCEL && isDirectRun) {
-  const bot = createBot(process.env.TELEGRAM_BOT_TOKEN);
-  if (process.env.BOT_MODE === 'webhook' && process.env.WEBHOOK_URL) {
-    bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
-      console.log('webhook set');
-    });
-  } else {
-    bot.launch().then(() => console.log('bot polling started'));
-  }
-  process.once('SIGINT', () => bot.stop('SIGINT'));
-  process.once('SIGTERM', () => bot.stop('SIGTERM'));
+if (botToken && !process.env.VERCEL && isDirectRun) {
+  void (async () => {
+    try {
+      await prisma.$connect();
+    } catch (error) {
+      console.error(`[bot] Database connection failed; bot not started: ${(error as Error).message}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    console.log('[bot] Database connected');
+    const bot = createBot(botToken);
+    void syncBotMenu(bot.telegram);
+    if (process.env.BOT_MODE === 'webhook' && process.env.WEBHOOK_URL) {
+      bot.telegram.setWebhook(`${process.env.WEBHOOK_URL}/webhook`).then(() => {
+        console.log('webhook set');
+      }).catch((error) => {
+        console.error(`[bot] Could not configure webhook: ${(error as Error).message}`);
+        process.exitCode = 1;
+      });
+    } else {
+      // Telegraf 4.16's launch() settles only when polling stops; this callback runs once it starts.
+      bot.launch(() => console.log('bot polling started'));
+    }
+    process.once('SIGINT', () => bot.stop('SIGINT'));
+    process.once('SIGTERM', () => bot.stop('SIGTERM'));
+  })();
 } else if (!process.env.VERCEL && isDirectRun) {
   console.warn('TELEGRAM_BOT_TOKEN not set; bot not started.');
 }

@@ -1,0 +1,357 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Telegram } from 'telegraf';
+
+const prismaMock = vi.hoisted(() => ({
+  user: { findUnique: vi.fn(), upsert: vi.fn() },
+  category: { findMany: vi.fn(), findUnique: vi.fn() },
+  confession: { create: vi.fn(), findUnique: vi.fn() },
+  comment: { create: vi.fn() },
+}));
+vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+
+import { createBot, syncBotMenu } from '../apps/bot/src/index';
+
+type Button = { text: string; callback_data?: string; url?: string; web_app?: { url: string } };
+type ApiCall = { method: string; payload: Record<string, any> };
+
+const USER = { id: 7001, is_bot: false, first_name: 'Student' };
+const BOT = { id: 9001, is_bot: true, first_name: 'DBU Secret' };
+const CHAT = { id: 7001, type: 'private' as const, first_name: 'Student' };
+const DRAFT = 'A complete confession for the review queue.';
+const CATEGORIES = [
+  { id: 'cat-crush', slug: 'crush', nameEn: 'Crush', nameAm: 'የልብ ስሜት' },
+  { id: 'cat-love', slug: 'love-relationships', nameEn: 'Love & Relationships', nameAm: 'ፍቅር' },
+  { id: 'cat-friends', slug: 'friendship', nameEn: 'Friendship', nameAm: 'ጓደኝነት' },
+  { id: 'cat-school', slug: 'school', nameEn: 'School', nameAm: 'ትምህርት' },
+];
+
+let calls: ApiCall[] = [];
+let responses: Record<string, unknown> = {};
+let failures: Record<string, Error> = {};
+
+function messageUpdate(updateId: number, messageId: number, text: string) {
+  // Telegraf recognises /commands by their bot_command entity, as Telegram sends it.
+  const command = text.startsWith('/') ? (text.split(/\s/)[0] ?? '') : '';
+  return {
+    update_id: updateId,
+    message: {
+      message_id: messageId,
+      date: 1,
+      chat: CHAT,
+      from: USER,
+      text,
+      ...(command ? { entities: [{ type: 'bot_command', offset: 0, length: command.length }] } : {}),
+    },
+  };
+}
+
+/** A tap on a bot message; replyToText makes that message a reply to the user's draft. */
+function callbackUpdate(updateId: number, messageId: number, data: string, replyToText?: string) {
+  return {
+    update_id: updateId,
+    callback_query: {
+      id: `callback-${updateId}`,
+      from: USER,
+      chat_instance: 'private-chat',
+      message: {
+        message_id: messageId,
+        date: 1,
+        chat: CHAT,
+        from: BOT,
+        text: 'Previous screen',
+        ...(replyToText
+          ? { reply_to_message: { message_id: messageId - 1, date: 1, chat: CHAT, from: USER, text: replyToText } }
+          : {}),
+      },
+      data,
+    },
+  };
+}
+
+function newBot() {
+  const bot = createBot('123456:TEST_token');
+  bot.botInfo = { id: BOT.id, is_bot: true, first_name: BOT.first_name, username: 'test_bot' } as never;
+  return bot;
+}
+
+function last(method: string): ApiCall {
+  const call = [...calls].reverse().find((c) => c.method === method);
+  if (!call) throw new Error(`No ${method} call was made`);
+  return call;
+}
+
+function keyboard(call: ApiCall): Button[][] {
+  // Telegraf adds a `hide` flag to every button (Telegram ignores it); compare without it.
+  return call.payload.reply_markup.inline_keyboard.map((row: Array<Button & { hide?: boolean }>) =>
+    row.map(({ hide: _hide, ...button }) => button));
+}
+
+function labels(call: ApiCall): string[][] {
+  return keyboard(call).map((row) => row.map((button) => button.text));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  calls = [];
+  responses = {};
+  failures = {};
+  vi.spyOn(Telegram.prototype, 'callApi').mockImplementation((async (method: string, payload: unknown) => {
+    calls.push({ method, payload: payload as Record<string, any> });
+    const failure = failures[method];
+    if (failure) throw failure;
+    return responses[method] ?? {};
+  }) as never);
+  vi.stubEnv('ADMIN_TELEGRAM_IDS', '');
+  vi.stubEnv('VITE_ADMIN_IDS', '');
+  vi.stubEnv('MINIAPP_URL', 'https://app.example/');
+  prismaMock.user.findUnique.mockResolvedValue({ language: 'en' });
+  prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', isBanned: false, language: 'en' });
+  prismaMock.category.findMany.mockResolvedValue(CATEGORIES);
+  prismaMock.category.findUnique.mockImplementation(async ({ where }: { where: { slug: string } }) =>
+    CATEGORIES.find((category) => category.slug === where.slug) ?? null);
+  prismaMock.confession.create.mockResolvedValue({ id: 'confession-123456' });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('bot buttons', () => {
+  it('opens with the app first, then writing, then paired secondary actions', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/start') as never);
+
+    const welcome = last('sendMessage');
+    expect(labels(welcome)).toEqual([
+      ['✨ Open DBU Secret'],
+      ['✍️ Write a confession'],
+      ['🔒 Privacy', '❓ Help'],
+      ['📣 Channel', '🌐 አማርኛ'],
+    ]);
+    expect(keyboard(welcome)[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/' });
+  });
+
+  it('calls the Amharic write button "write a confession", not "write a notification"', async () => {
+    prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', isBanned: false, language: 'am' });
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/start') as never);
+
+    expect(labels(last('sendMessage'))[1]).toEqual(['✍️ ምስጢር ጻፍ']);
+  });
+
+  it('shows a placeholder in the message box when asking for a confession', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/submit') as never);
+
+    expect(last('sendMessage').payload.reply_markup).toEqual({
+      force_reply: true,
+      input_field_placeholder: 'Type your confession…',
+    });
+  });
+
+  it('pairs categories two per row with their app emoji, and ends with Skip and Cancel', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/submit') as never);
+    await bot.handleUpdate(messageUpdate(2, 2, DRAFT) as never);
+
+    expect(labels(last('sendMessage'))).toEqual([
+      ['💌 Love & Relationships'],
+      ['💘 Crush', '🤝 Friendship'],
+      ['📚 School'],
+      ['⏭️ Skip', '✖️ Cancel'],
+    ]);
+  });
+
+  it('turns the category picker into the review instead of sending another message', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/submit') as never);
+    await bot.handleUpdate(messageUpdate(2, 2, DRAFT) as never);
+    calls = [];
+
+    await bot.handleUpdate(callbackUpdate(3, 3, 'cat:crush', DRAFT) as never);
+
+    expect(calls.map((call) => call.method)).not.toContain('sendMessage');
+    const review = last('editMessageText');
+    expect(review.payload.message_id).toBe(3);
+    expect(review.payload.text).toContain('Category: 💘 Crush');
+    expect(keyboard(review)).toEqual([
+      [{ text: '✅ Submit for review', callback_data: 'confession:confirm:crush' }],
+      [
+        { text: '🏷️ Change category', callback_data: 'confession:category' },
+        { text: '✏️ Edit text', callback_data: 'confession:edit' },
+      ],
+      [{ text: '✖️ Cancel', callback_data: 'confession:cancel' }],
+    ]);
+  });
+
+  it('reopens the picker on the same message when the category is changed', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'confession:category', DRAFT) as never);
+
+    const picker = last('editMessageText');
+    expect(picker.payload.message_id).toBe(5);
+    expect(picker.payload.text).toBe('Select the category that best fits your confession, or choose Skip.');
+    expect(labels(picker).at(-1)).toEqual(['⏭️ Skip', '✖️ Cancel']);
+  });
+
+  it('submits from the review even after a restart cleared the session', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.confession.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ content: DRAFT, categoryId: 'cat-crush', status: 'pending' }),
+    });
+    expect(labels(last('editMessageText'))).toEqual([['✨ Open DBU Secret'], ['✍️ Write another']]);
+  });
+
+  it('creates one confession when Submit is tapped twice', async () => {
+    let finishSaving: (value: { id: string }) => void = () => {};
+    prismaMock.confession.create.mockImplementation(
+      () => new Promise((resolve) => {
+        finishSaving = resolve;
+      }),
+    );
+    const bot = newBot();
+
+    const firstTap = bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+    await vi.waitFor(() => expect(prismaMock.confession.create).toHaveBeenCalledTimes(1));
+    await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
+    expect(last('answerCallbackQuery').payload.text).toBe('⏳ Sending…');
+
+    finishSaving({ id: 'confession-123456' });
+    await firstTap;
+    await bot.handleUpdate(callbackUpdate(3, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.confession.create).toHaveBeenCalledTimes(1);
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent for review');
+  });
+
+  it('leaves a way to start again after cancelling', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'confession:cancel', DRAFT) as never);
+
+    const cancelled = last('editMessageText');
+    expect(cancelled.payload.text).toBe('Submission cancelled. Nothing was sent.');
+    expect(keyboard(cancelled)).toEqual([[
+      { text: '✍️ Start again', callback_data: 'write' },
+      { text: '🏠 Menu', callback_data: 'menu' },
+    ]]);
+    expect(prismaMock.confession.create).not.toHaveBeenCalled();
+  });
+
+  it('switches language on the same menu and confirms with a toast', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'lang') as never);
+
+    expect(prismaMock.user.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { language: 'am' } }));
+    expect(last('answerCallbackQuery').payload.text).toBe('ቋንቋው ወደ አማርኛ ተቀይሯል።');
+    expect(calls.map((call) => call.method)).not.toContain('sendMessage');
+    expect(labels(last('editMessageText'))).toEqual([
+      ['✨ DBU Secret ክፈት'],
+      ['✍️ ምስጢር ጻፍ'],
+      ['🔒 ግላዊነት', '❓ እገዛ'],
+      ['📣 ቻናል', '🌐 English'],
+    ]);
+  });
+
+  it('opens Privacy in place with a way back to the menu', async () => {
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'privacy') as never);
+
+    const privacy = last('editMessageText');
+    expect(privacy.payload.text).toContain('Privacy and anonymity');
+    expect(keyboard(privacy)).toEqual([[
+      { text: '◀️ Back', callback_data: 'menu' },
+      { text: '✍️ Write a confession', callback_data: 'write' },
+    ]]);
+
+    await bot.handleUpdate(callbackUpdate(2, 5, 'menu') as never);
+    expect(labels(last('editMessageText'))[0]).toEqual(['✨ Open DBU Secret']);
+  });
+
+  it('sends the screen as a new message when the old one cannot be edited', async () => {
+    failures.editMessageText = new Error("400: Bad Request: message can't be edited");
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'help') as never);
+
+    expect(last('sendMessage').payload.text).toContain('DBU Secret — Help');
+  });
+
+  it('ignores a repeated tap on the screen that is already showing', async () => {
+    failures.editMessageText = new Error('400: Bad Request: message is not modified');
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'privacy') as never);
+
+    expect(calls.map((call) => call.method)).not.toContain('sendMessage');
+  });
+
+  it('still acts on a tap that is too old to answer', async () => {
+    failures.answerCallbackQuery = new Error('400: Bad Request: query is too old and response timeout expired');
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'write') as never);
+
+    expect(last('sendMessage').payload.text).toContain('Please send your confession');
+  });
+
+  it("lets a confession's author reply to a new comment or open it in the app", async () => {
+    prismaMock.confession.findUnique.mockResolvedValue({
+      id: 'confession-123456',
+      status: 'published',
+      confessionNumber: 7,
+      author: { id: 'author-1', telegramId: 5555n, language: 'en' },
+    });
+    const bot = newBot();
+    await bot.handleUpdate(callbackUpdate(1, 5, 'reply:confession-123456') as never);
+    expect(last('sendMessage').payload.reply_markup).toEqual({
+      force_reply: true,
+      input_field_placeholder: 'Write your comment…',
+    });
+
+    await bot.handleUpdate(messageUpdate(2, 6, 'Thanks for sharing this.') as never);
+
+    const sent = calls.filter((call) => call.method === 'sendMessage');
+    const posted = sent.find((call) => String(call.payload.text).includes('has been posted'));
+    const alert = sent.find((call) => call.payload.chat_id === '5555');
+    expect(posted && keyboard(posted)).toEqual([[
+      { text: '👀 View in the app', web_app: { url: 'https://app.example/?post=7' } },
+    ]]);
+    expect(alert && keyboard(alert)).toEqual([[
+      { text: '💬 Reply', callback_data: 'reply:confession-123456' },
+      { text: '👀 View comments', web_app: { url: 'https://app.example/?post=7' } },
+    ]]);
+  });
+});
+
+describe('syncBotMenu', () => {
+  it('registers the commands and adds an Open button in place of the default menu', async () => {
+    responses.getChatMenuButton = { type: 'commands' };
+    await syncBotMenu(new Telegram('123456:TEST_token') as never);
+
+    const commandCalls = calls.filter((call) => call.method === 'setMyCommands');
+    expect(commandCalls.map((call) => call.payload.language_code)).toEqual([undefined, 'am']);
+    expect(commandCalls[0]?.payload.commands.map((c: { command: string }) => c.command)).toEqual([
+      'start', 'submit', 'privacy', 'notifications', 'name', 'cancel', 'help',
+    ]);
+    expect(last('setChatMenuButton').payload.menu_button).toEqual({
+      type: 'web_app',
+      text: 'Open',
+      web_app: { url: 'https://app.example/' },
+    });
+  });
+
+  it('keeps a menu button that was set up in BotFather', async () => {
+    responses.getChatMenuButton = { type: 'web_app', text: 'Play', web_app: { url: 'https://elsewhere.example/' } };
+    await syncBotMenu(new Telegram('123456:TEST_token') as never);
+
+    expect(calls.map((call) => call.method)).not.toContain('setChatMenuButton');
+  });
+
+  it('only warns when Telegram rejects the update', async () => {
+    failures.setMyCommands = new Error('401: Unauthorized');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(syncBotMenu(new Telegram('123456:TEST_token') as never)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

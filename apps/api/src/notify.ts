@@ -38,6 +38,7 @@ async function deliver(
   telegramId: bigint | string | null | undefined,
   html: string,
   button?: { label: string; url: string },
+  callbackButton?: { label: string; data: string },
 ): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN || telegramId === null || telegramId === undefined) return false;
   const payload: Record<string, unknown> = {
@@ -46,7 +47,11 @@ async function deliver(
     parse_mode: 'HTML',
     disable_web_page_preview: true,
   };
-  if (button) payload.reply_markup = { inline_keyboard: [[{ text: button.label, url: button.url }]] };
+  const buttons = [
+    ...(button ? [{ text: button.label, url: button.url }] : []),
+    ...(callbackButton ? [{ text: callbackButton.label, callback_data: callbackButton.data }] : []),
+  ];
+  if (buttons.length > 0) payload.reply_markup = { inline_keyboard: [buttons] };
 
   try {
     const response = await fetch(`${BOT_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -73,8 +78,8 @@ export async function notifyReceived(input: {
 }): Promise<boolean> {
   const text =
     lang(input.language) === 'am'
-      ? '✅ <b>ተቀብለናል</b>\n\nማሳወቂያህ በግምገማ ሰልፍ ላይ ነው። ግምገማው አብዛኛውን ጊዜ በአንድ ሰዓት ውስጥ ያልቃል፣ ሲታተምም እዚህ እነግርሃለሁ።\n\nማንነትህ ሁልጊዜ የተጠበቀ ነው።'
-      : '✅ <b>Received</b>\n\nYour confession is in the review queue. Reviews usually finish within an hour, and I will message you here the moment it is published.\n\nYou stay anonymous the whole time.';
+      ? '✅ <b>ማቅረቢያዎ ደርሶናል</b>\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል። ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደረግ በዚህ ቦት እናሳውቅዎታለን።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።'
+      : '✅ <b>Submission received</b>\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll message you here when a decision is made.\n\nYour Telegram profile details are not shown publicly.';
   return deliver(input.telegramId, text);
 }
 
@@ -87,8 +92,8 @@ export async function notifyComment(input: {
   const isAm = lang(input.language) === 'am';
   const quote = `<i>“${escapeHtml(preview(input.body))}”</i>`;
   const text = isAm
-    ? `💬 <b>አዲስ መልስ</b>\n\nአንድ ሰው ለማሳወቂያህ ${tag(input.number)} መልስ ሰጥቷል፦\n\n${quote}\n\nሙሉ ውይይቱን ለማንበብ ሚኒ አፕን ክፈት። ስምህ በጭራሽ አይታይም።`
-    : `💬 <b>New reply</b>\n\nSomeone replied to your confession ${tag(input.number)}:\n\n${quote}\n\nOpen the Mini App to read the whole thread. Your name is never shown.`;
+    ? `💬 <b>አዲስ አስተያየት</b>\n\nበምስጢርዎ ${tag(input.number)} ላይ አዲስ አስተያየት ተጽፏል፦\n\n${quote}\n\nሙሉውን ውይይት ለማንበብ ሚኒ አፑን ይክፈቱ።`
+    : `💬 <b>New comment</b>\n\nA comment has been added to your confession ${tag(input.number)}:\n\n${quote}\n\nOpen the Mini App to view the full discussion.`;
   return deliver(input.telegramId, text);
 }
 
@@ -99,12 +104,13 @@ export async function notifyPublished(input: {
 }): Promise<boolean> {
   const isAm = lang(input.language) === 'am';
   const text = isAm
-    ? `✅ <b>ማሳወቂያህ ታትሟል</b>\n\n${tag(input.number)} ተፈቅዶ አሁን በፊደሉ ላይ ይገኛል።\n\nበእምነትህ እናመሰግናለን። አሁንም ማንነትህ የተጠበቀ ነው።`
-    : `✅ <b>Your confession is live</b>\n\n${tag(input.number)} was approved and is now in the feed.\n\nThank you for trusting us with it. You are still anonymous.`;
-  return deliver(input.telegramId, text, { label: isAm ? 'ፊደሉን ክፈት' : 'Open the feed', url: channelUrl() });
+    ? `✅ <b>ምስጢርዎ ታትሟል</b>\n\n${tag(input.number)} ከግምገማ በኋላ ጸድቆ አሁን በምግቡ ውስጥ ይገኛል።\n\nለማህበረሰቡ አስተዋጽኦ ስላደረጉ እናመሰግናለን። የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`
+    : `✅ <b>Your confession has been published</b>\n\n${tag(input.number)} has been approved and is now available in the feed.\n\nThank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
+  return deliver(input.telegramId, text, { label: isAm ? 'ምስጢሩን ይመልከቱ' : 'View the confession', url: channelUrl() });
 }
 
 export async function notifyNewConfessionToUsers(input: {
+  confessionId: string;
   number: number;
   content: string;
   categoryEn: string | null;
@@ -129,11 +135,14 @@ export async function notifyNewConfessionToUsers(input: {
           const category = isAm ? input.categoryAm : input.categoryEn;
           const teaser = escapeHtml(preview(input.content));
           const text = isAm
-            ? `🚨 <b>አስቸኳይ ዜና</b>\n\n<b>አዲስ ምስጢር ታትሟል — #${String(input.number).padStart(4, '0')}</b>\n${category ? `\n<b>ምድብ:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>`
-            : `🚨 <b>BREAKING NEWS</b>\n\n<b>A new confession is live — #${String(input.number).padStart(4, '0')}</b>\n${category ? `\n<b>Topic:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>`;
+            ? `📰 <b>አዲስ ምስጢር ታትሟል</b>\n\n<b>ምስጢር #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>ምድብ:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>\n\nከታች በመንካት ያንብቡ ወይም ምላሽ ይስጡ።`
+            : `📰 <b>New confession published</b>\n\n<b>Confession #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>Category:</b> ${escapeHtml(category)}` : ''}\n\n<i>“${teaser}”</i>\n\nRead it or reply below.`;
           return deliver(user.telegramId, text, {
-            label: isAm ? '📖 አሁን አንብብ' : '📖 Read now',
+            label: isAm ? '📖 ለማንበብ ይክፈቱ' : '📖 Read confession',
             url,
+          }, {
+            label: isAm ? '💬 ምላሽ ይስጡ' : '💬 Reply',
+            data: `reply:${input.confessionId}`,
           });
         }),
       );
@@ -201,10 +210,12 @@ export async function notifyRejected(input: {
   reason: string | null;
 }): Promise<boolean> {
   const isAm = lang(input.language) === 'am';
-  const reason = input.reason ? `: ${escapeHtml(preview(input.reason, 220))}` : '.';
+  const reason = input.reason ? escapeHtml(preview(input.reason, 220)) : null;
+  const reasonEn = reason ? `\n\n<b>Reason:</b> ${reason}` : '';
+  const reasonAm = reason ? `\n\n<b>ምክንያት:</b> ${reason}` : '';
   const text = isAm
-    ? `📝 <b>ማሳወቂያህ አልታተመም</b>\n\n${tag(input.number)} ተገምግሟል ነገር ግን የማህበረሰብ ደንቡን አላሟላም${reason}\n\nስለአንተ ምንም አልተጋራም። በፈለግህ ጊዜ አዲስ ማሳወቂያ መላክ ትችላለህ።`
-    : `📝 <b>Your confession was not published</b>\n\n${tag(input.number)} was reviewed but does not meet the community rules${reason}\n\nNothing about you was shared. You can send a new one whenever you like.`;
+    ? `📝 <b>ምስጢርዎ አልታተመም</b>\n\n${tag(input.number)} ከተገመገመ በኋላ ለህትመት አልተፈቀደም።${reasonAm}\n\nየቴሌግራም የመገለጫ መረጃዎ አልተጋራም። ከማህበረሰቡ መመሪያ ጋር የሚስማማ አዲስ ምስጢር ማቅረብ ይችላሉ።`
+    : `📝 <b>Your confession was not published</b>\n\n${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}\n\nYour Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
   return deliver(input.telegramId, text);
 }
 
@@ -215,10 +226,10 @@ export async function notifyRevision(input: {
   note: string | null;
 }): Promise<boolean> {
   const isAm = lang(input.language) === 'am';
-  const note = input.note ? `: ${escapeHtml(preview(input.note, 220))}` : '.';
+  const note = input.note ? `\n\n<b>Reviewer note:</b> ${escapeHtml(preview(input.note, 220))}` : '';
   const text = isAm
-    ? `✏️ <b>አንድ ትንሽ ማስተካከያ ያስፈልጋል</b>\n\nገምጋሚው ${tag(input.number)} ላይ ማስተካከያ ጠይቋል${note}\n\nእንደገና ልክ እና ደግመን እንገምግመዋለን።`
-    : `✏️ <b>A small change is needed</b>\n\nA reviewer asked for an edit to ${tag(input.number)}${note}\n\nSend it again and we will take another look.`;
+    ? `✏️ <b>ማስተካከያ ያስፈልጋል</b>\n\nገምጋሚው ${tag(input.number)} ላይ ማስተካከያ ጠይቋል።${input.note ? `\n\n<b>የገምጋሚ ማስታወሻ:</b> ${escapeHtml(preview(input.note, 220))}` : ''}\n\nእባክዎ በማህበረሰቡ መመሪያ መሠረት ያስተካክሉና በ /submit እንደገና ያቅርቡ።`
+    : `✏️ <b>Revision requested</b>\n\nA reviewer has requested a change to ${tag(input.number)}.${note}\n\nPlease update your text to follow the community guidelines, then submit it again using /submit.`;
   return deliver(input.telegramId, text);
 }
 
@@ -232,12 +243,12 @@ export async function notifyAdminsNewSubmission(input: {
   const cat = input.category ? escapeHtml(input.category) : 'Other';
   const mediaNote = input.hasMedia ? ' · 📎 Attachment' : '';
   const excerpt = escapeHtml(preview(input.content, 200));
-  const text = `🛎️ <b>New confession waiting for review</b>\n\n<b>Topic:</b> ${cat}${mediaNote}\n\n<i>“${excerpt}”</i>`;
+  const text = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}${mediaNote}\n\n<i>“${excerpt}”</i>`;
   const reviewUrl = new URL(env.ADMIN_URL);
   reviewUrl.searchParams.set('review', input.confessionId);
   await Promise.allSettled(
     env.ADMIN_TELEGRAM_IDS.map((id) =>
-      deliver(id, text, { label: 'Review & decide', url: reviewUrl.toString() }),
+      deliver(id, text, { label: 'Open review', url: reviewUrl.toString() }),
     ),
   );
 }
@@ -249,7 +260,7 @@ export async function notifyAdminsNewReport(input: {
 }): Promise<void> {
   if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
   const note = input.details ? `\n<b>Details:</b> ${escapeHtml(preview(input.details, 180))}` : '';
-  const text = `🚩 <b>New report on ${tag(input.number)}</b>\n\n<b>Reason:</b> ${escapeHtml(input.reason)}${note}`;
+  const text = `🚩 <b>New report received</b>\n\n<b>Confession:</b> ${tag(input.number)}\n<b>Reason:</b> ${escapeHtml(input.reason)}${note}`;
   await Promise.allSettled(
     env.ADMIN_TELEGRAM_IDS.map((id) =>
       deliver(id, text, { label: 'Review in Staff Console', url: env.ADMIN_URL }),

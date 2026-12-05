@@ -188,6 +188,7 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         });
       }
       void notifyNewConfessionToUsers({
+        confessionId: id,
         number: publishedNumber,
         content: confession.content,
         categoryEn: confession.category?.nameEn ?? null,
