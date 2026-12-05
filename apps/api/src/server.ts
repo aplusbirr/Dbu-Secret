@@ -42,6 +42,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get('/health', async () => {
     await prisma.$queryRaw`SELECT 1`;
+    await prisma.$queryRaw`SELECT alias FROM users LIMIT 0`;
     // Says where attachments go ("object-storage" or "disk"), never the credentials,
     // and whether Telegram messages can finish after a response ("wait-until" on Vercel).
     return { ok: true, media: mediaStorage(), background: backgroundMode() };

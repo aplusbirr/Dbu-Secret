@@ -3073,6 +3073,7 @@ async function buildApp() {
   });
   app.get("/health", async () => {
     await prisma.$queryRaw`SELECT 1`;
+    await prisma.$queryRaw`SELECT alias FROM users LIMIT 0`;
     return { ok: true, media: mediaStorage(), background: backgroundMode() };
   });
   await app.register(authRoutes, { prefix: "/api/v1/auth" });

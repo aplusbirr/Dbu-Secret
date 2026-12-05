@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npx prisma generate && npm run build:api && npm run build",
+  "buildCommand": "npx prisma db push --schema prisma/schema.prisma && npx prisma generate && npm run build:api && npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
   "rewrites": [
