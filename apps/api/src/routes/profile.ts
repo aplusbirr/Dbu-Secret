@@ -5,6 +5,7 @@ import { anonymousUsernameSchema } from '@dbu/validation';
 import { env } from '../env.js';
 import { telegramProfileData, verifyInitData } from '../telegramAuth.js';
 import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
+import { noReactions, reactionsReceived } from '../reactionStats.js';
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
@@ -33,6 +34,15 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       select: { id: true },
     });
     return { alias: await ensureUsername(user.id) };
+  });
+
+  /* How many reactions the caller's own published confessions have received. Only ever their own. */
+  app.get('/reactions', async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
+    if (!user) return noReactions();
+    return (await reactionsReceived([user.id])).get(user.id) ?? noReactions();
   });
 
   app.put('/alias', async (req, reply) => {

@@ -13,7 +13,7 @@ const prismaMock = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
 vi.mock('../apps/api/src/env.js', () => ({ env: { TELEGRAM_BOT_TOKEN: 'test-token' } }));
 vi.mock('../apps/api/src/telegramAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../apps/api/src/telegramAuth.js')>()),
@@ -50,6 +50,34 @@ describe('unique account usernames', () => {
         create: { telegramId: 78n, language: 'am', ...profile },
       }),
     );
+    await app.close();
+  });
+
+  it('tells a student how many reactions their own confessions got, by kind', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-77' });
+    prismaMock.$queryRaw.mockResolvedValue([
+      { authorId: 'user-77', kind: 'like', count: 7 },
+      { authorId: 'user-77', kind: 'cry', count: 2 },
+      { authorId: 'user-77', kind: 'nonsense', count: 99 },
+    ]);
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    const result = await app.inject({ method: 'GET', url: '/reactions', headers: { 'x-telegram-init-data': 'valid-init-data' } });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toEqual({ total: 9, byKind: { like: 7, dislike: 0, haha: 0, sad: 0, cry: 2 } });
+    await app.close();
+  });
+
+  it('answers zero for a student who has not posted, and 401 for no identity', async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    const app = Fastify();
+    await app.register(profileRoutes);
+
+    const none = await app.inject({ method: 'GET', url: '/reactions', headers: { 'x-telegram-init-data': 'valid-init-data' } });
+    expect(none.json()).toEqual({ total: 0, byKind: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 } });
+    expect((await app.inject({ method: 'GET', url: '/reactions' })).statusCode).toBe(401);
     await app.close();
   });
 

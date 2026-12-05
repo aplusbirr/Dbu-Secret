@@ -10,6 +10,9 @@ import {
   writeAlias,
 } from '../storage';
 import { loadMyUsername, saveMyUsername } from '../api';
+import { loadReactionsReceived, type ReactionsReceived } from '../stats';
+import { reactionMeta } from '../data';
+import { ReactionBadge } from './Reactions';
 import {
   avatarHandle,
   ensureAvatarLook,
@@ -71,6 +74,21 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
   const [myPosts, setMyPosts] = useState(() => readOwnConfessions());
   const [savedCount, setSavedCount] = useState(() => readSavedIds().length);
   const nameRef = useRef<HTMLInputElement>(null);
+  const [received, setReceived] = useState<ReactionsReceived | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadReactionsReceived()
+      .then((stats) => {
+        if (active) setReceived(stats);
+      })
+      .catch(() => {
+        /* the count just stays hidden if it cannot be loaded */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [alertsOn, setAlertsOn] = useState<boolean>(() => {
     try {
@@ -152,6 +170,8 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         errUnavailable: 'ልዩነቱን ማረጋገጥ አልተቻለም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።',
         errLong: `${ALIAS_MAX} ፊደል ብቻ`,
         sent: 'የተላኩ',
+        reactionsMetric: 'ግብረ መልስ',
+        reactionsCaption: 'ልጥፎችዎ ያገኙት ግብረ መልስ',
         inReview: 'በግምገማ',
         saved: 'የተቀመጡ',
         activityGroup: 'እንቅስቃሴና ግብዣ',
@@ -194,6 +214,8 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         errUnavailable: 'Could not verify uniqueness. Check your connection and try again.',
         errLong: `Keep it under ${ALIAS_MAX} characters`,
         sent: 'Sent',
+        reactionsMetric: 'Reactions',
+        reactionsCaption: 'What your confessions have received',
         inReview: 'In review',
         saved: 'Saved',
         activityGroup: 'Activity & invites',
@@ -490,7 +512,28 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
           <b>{savedCount}</b>
           <span>{t.saved}</span>
         </div>
+        <div className="you-metric" data-reactions="true">
+          <b>{received ? received.total.toLocaleString() : '–'}</b>
+          <span>{t.reactionsMetric}</span>
+        </div>
       </div>
+
+      {received && received.total > 0 && (
+        <section className="you-reactions" aria-label={t.reactionsCaption}>
+          <h2 className="you-reactions-title">{t.reactionsCaption}</h2>
+          <ul className="you-reactions-list">
+            {reactionMeta
+              .filter((meta) => received.byKind[meta.kind] > 0)
+              .map((meta) => (
+                <li key={meta.kind} className="you-reaction-chip">
+                  <ReactionBadge kind={meta.kind} />
+                  <b>{received.byKind[meta.kind].toLocaleString()}</b>
+                  <span>{lang === 'am' ? meta.am : meta.en}</span>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
 
       <section className="you-group">
         <h2 className="you-group-title">{t.activityGroup}</h2>

@@ -5,6 +5,7 @@ import { prisma } from '@dbu/database';
 import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
+import { reactionsReceived } from '../reactionStats.js';
 import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../telegramAccount.js';
 
 const PAGE_SIZE = 25;
@@ -259,7 +260,8 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       prisma.user.count({ where: { ...kindFilter('telegram'), ...statusWhere } }),
       prisma.user.count({ where: { ...kindFilter('web'), ...statusWhere } }),
     ]);
-    const tallies = await postTallies(users.map((user) => user.id));
+    const userIds = users.map((user) => user.id);
+    const [tallies, reactions] = await Promise.all([postTallies(userIds), reactionsReceived(userIds)]);
 
     return {
       items: users.map((user) => {
@@ -277,6 +279,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           createdAt: user.createdAt,
           lastSubmitAt: user.confessions[0]?.createdAt ?? null,
           posts: tallies.get(user.id) ?? emptyTally(),
+          reactions: reactions.get(user.id)?.total ?? 0,
         };
       }),
       total,

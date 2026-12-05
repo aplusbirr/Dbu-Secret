@@ -86,6 +86,8 @@ interface ManagedUser {
   username: string | null;
   name: string | null;
   language: string;
+  /** Reactions their published confessions have received. */
+  reactions: number;
   isBanned: boolean;
   createdAt: string;
   lastSubmitAt: string | null;
@@ -181,7 +183,7 @@ interface AuthorSummary {
   banned: boolean;
   posts: PostTally;
   /** Only admins get this: which Telegram account sent the post. */
-  identity?: { userId: string; username: string | null; name: string | null; telegramId: string };
+  identity?: { userId: string; username: string | null; name: string | null; telegramId: string; reactions: number };
 }
 
 interface QueueItem {
@@ -1561,6 +1563,7 @@ export default function App() {
             <span className="user-handle" data-none="true">{copy.noUsername}</span>
           )}
           <span className="user-tgid">ID {identity.telegramId}</span>
+          <span className="user-reactions">{copy.reactionsReceived}: {identity.reactions.toLocaleString()}</span>
         </div>
         <div className="managed-user-actions">
           <a
@@ -2078,6 +2081,7 @@ export default function App() {
         webRef: (id: string) => `አሳሽ #${id.slice(0, 8).toUpperCase()}`,
         showAccount: 'መገለጫ',
         hideAccount: 'መገለጫ ደብቅ',
+        reactionsReceived: 'ያገኙት ግብረ መልስ',
         messageLink: 'መልእክት',
         messageLinkHint: 'በእርስዎ ቴሌግራም ውይይት ይከፍታል፤ እርስዎን ያዩዎታል።',
         messageLinkHintNoUsername: 'የተጠቃሚ ስም የለውም፤ ይህ በቴሌግራም መተግበሪያ ውስጥ ብቻ ሊሠራ ይችላል።',
@@ -2294,6 +2298,7 @@ export default function App() {
         webRef: (id: string) => `Browser #${id.slice(0, 8).toUpperCase()}`,
         showAccount: 'Profile',
         hideAccount: 'Hide profile',
+        reactionsReceived: 'Reactions received',
         messageLink: 'Message',
         messageLinkHint: 'Opens a chat in your own Telegram; they will see your account.',
         messageLinkHintNoUsername: 'No @username, so this may only work in the Telegram app.',
@@ -2823,6 +2828,7 @@ export default function App() {
                         </div>
                       </div>
                       <div className="managed-user-meta">
+                        <span>{copy.reactionsReceived}: {user.reactions.toLocaleString()}</span>
                         <span>{copy.language}: {user.language.toUpperCase()}</span>
                         <span data-warn={user.posts.rejected + user.posts.removed > 0}>
                           {copy.submissions}: {postsSummary(user.posts, am)}

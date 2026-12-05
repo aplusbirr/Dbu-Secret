@@ -485,13 +485,17 @@ describe('moderation queue details', () => {
       { id: 'u-2', telegramId: -5n, isBanned: false, createdAt: new Date('2026-12-01T08:00:00Z'), telegramUsername: null, telegramFirstName: null, telegramLastName: null },
     ]);
     prismaMock.confession.groupBy.mockResolvedValue([]);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { authorId: 'u-1', kind: 'like', count: 3 },
+      { authorId: 'u-1', kind: 'haha', count: 2 },
+    ]);
     const rows = [
       { id: 'c-1', authorId: 'u-1', content: 'x', _count: { reports: 0 } },
       { id: 'c-2', authorId: 'u-2', content: 'y', _count: { reports: 0 } },
     ];
 
     const [forAdmin, webForAdmin] = await describeQueue(rows, true);
-    expect(forAdmin!.author?.identity).toEqual({ userId: 'u-1', username: 'abebe_k', name: 'Abebe Kebede', telegramId: '700000001' });
+    expect(forAdmin!.author?.identity).toEqual({ userId: 'u-1', username: 'abebe_k', name: 'Abebe Kebede', telegramId: '700000001', reactions: 5 });
     expect(webForAdmin!.author).not.toHaveProperty('identity');
 
     const [forModerator] = await describeQueue(rows);

@@ -1313,6 +1313,33 @@ var confessionRoutes = async (app) => {
   });
 };
 
+// apps/api/src/reactionStats.ts
+var REACTION_KINDS2 = ["like", "dislike", "haha", "sad", "cry"];
+function noReactions() {
+  return { total: 0, byKind: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 } };
+}
+async function reactionsReceived(authorIds) {
+  const totals = /* @__PURE__ */ new Map();
+  if (authorIds.length === 0) return totals;
+  const rows = await prisma.$queryRaw`
+    SELECT c.author_id AS "authorId", r.kind AS kind, COUNT(*)::int AS count
+    FROM reactions r
+    JOIN confessions c ON c.id = r.confession_id
+    WHERE c.author_id IN (${src_exports.Prisma.join(authorIds)})
+      AND c.status::text IN ('published', 'approved')
+    GROUP BY c.author_id, r.kind
+  `;
+  for (const row of rows) {
+    const entry = totals.get(row.authorId) ?? noReactions();
+    totals.set(row.authorId, entry);
+    if (REACTION_KINDS2.includes(row.kind)) {
+      entry.byKind[row.kind] += row.count;
+      entry.total += row.count;
+    }
+  }
+  return totals;
+}
+
 // apps/api/src/queueDetails.ts
 function emptyTally() {
   return { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 };
@@ -1341,7 +1368,7 @@ async function postTallies(authorIds) {
 async function authorSummaries(authorIds, identify) {
   const summaries = /* @__PURE__ */ new Map();
   if (authorIds.length === 0) return summaries;
-  const [users, tallies] = await Promise.all([
+  const [users, tallies, reactions] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: authorIds } },
       select: {
@@ -1354,7 +1381,8 @@ async function authorSummaries(authorIds, identify) {
         telegramLastName: true
       }
     }),
-    postTallies(authorIds)
+    postTallies(authorIds),
+    identify ? reactionsReceived(authorIds) : Promise.resolve(/* @__PURE__ */ new Map())
   ]);
   for (const user of users) {
     const telegram = user.telegramId > 0n;
@@ -1369,7 +1397,8 @@ async function authorSummaries(authorIds, identify) {
           userId: user.id,
           username: user.telegramUsername,
           name: [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ") || null,
-          telegramId: String(user.telegramId)
+          telegramId: String(user.telegramId),
+          reactions: reactions.get(user.id)?.total ?? 0
         }
       } : {}
     });
@@ -3001,7 +3030,8 @@ var staffRoutes = async (app) => {
       prisma.user.count({ where: { ...kindFilter("telegram"), ...statusWhere } }),
       prisma.user.count({ where: { ...kindFilter("web"), ...statusWhere } })
     ]);
-    const tallies = await postTallies(users.map((user) => user.id));
+    const userIds = users.map((user) => user.id);
+    const [tallies, reactions] = await Promise.all([postTallies(userIds), reactionsReceived(userIds)]);
     return {
       items: users.map((user) => {
         const verified = user.telegramId > 0n;
@@ -3017,7 +3047,8 @@ var staffRoutes = async (app) => {
           isBanned: user.isBanned,
           createdAt: user.createdAt,
           lastSubmitAt: user.confessions[0]?.createdAt ?? null,
-          posts: tallies.get(user.id) ?? emptyTally()
+          posts: tallies.get(user.id) ?? emptyTally(),
+          reactions: reactions.get(user.id)?.total ?? 0
         };
       }),
       total,
@@ -3286,6 +3317,13 @@ var profileRoutes = async (app) => {
       select: { id: true }
     });
     return { alias: await ensureUsername(user.id) };
+  });
+  app.get("/reactions", async (req, reply) => {
+    const identity = identityFrom2(req);
+    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
+    if (!user) return noReactions();
+    return (await reactionsReceived([user.id])).get(user.id) ?? noReactions();
   });
   app.put("/alias", async (req, reply) => {
     const identity = identityFrom2(req);

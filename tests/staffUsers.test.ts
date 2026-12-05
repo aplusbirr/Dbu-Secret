@@ -11,11 +11,12 @@ const prismaMock = vi.hoisted(() => ({
   moderationAction: { create: vi.fn() },
   auditLog: { create: vi.fn() },
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 
 const { BOT_TOKEN } = vi.hoisted(() => ({ BOT_TOKEN: '4242:secret-bot-token' }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
 vi.mock('../apps/api/src/env.js', () => ({ env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: BOT_TOKEN } }));
 vi.mock('../apps/api/src/media.js', () => ({ mediaForStaff: vi.fn(async () => null) }));
 
@@ -64,6 +65,7 @@ beforeEach(async () => {
   }
   prismaMock.$transaction.mockImplementation(async (work: (tx: typeof prismaMock) => Promise<unknown>) => work(prismaMock));
   prismaMock.confession.groupBy.mockResolvedValue([]);
+  prismaMock.$queryRaw.mockResolvedValue([]);
   app = await buildApp();
 });
 
@@ -141,11 +143,16 @@ describe('GET /staff/users', () => {
       },
     ]);
 
+    prismaMock.$queryRaw.mockResolvedValue([
+      { authorId: 'user-tg', kind: 'like', count: 3 },
+      { authorId: 'user-tg', kind: 'sad', count: 1 },
+    ]);
+
     const res = await app.inject({ method: 'GET', url: '/api/v1/staff/users', headers });
 
     const [telegram, web] = res.json().items;
-    expect(telegram).toMatchObject({ kind: 'telegram', username: 'abebe_k', name: 'Abebe Kebede' });
-    expect(web).toMatchObject({ kind: 'web', username: null, name: null });
+    expect(telegram).toMatchObject({ kind: 'telegram', username: 'abebe_k', name: 'Abebe Kebede', reactions: 4 });
+    expect(web).toMatchObject({ kind: 'web', username: null, name: null, reactions: 0 });
   });
 
   it('finds Telegram accounts by @username or name', async () => {

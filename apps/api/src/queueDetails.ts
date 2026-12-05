@@ -1,5 +1,6 @@
 import { prisma } from '@dbu/database';
 import { mediaForStaff } from './media.js';
+import { reactionsReceived } from './reactionStats.js';
 
 /** How many confessions one account sent, by outcome. */
 export interface PostTally {
@@ -17,6 +18,8 @@ export interface AuthorIdentity {
   username: string | null;
   name: string | null;
   telegramId: string;
+  /** Reactions their published confessions have received. */
+  reactions: number;
 }
 
 /** What moderators may know about whoever sent a confession. It never identifies them; admins also get `identity`. */
@@ -65,7 +68,7 @@ export async function postTallies(authorIds: string[]): Promise<Map<string, Post
 async function authorSummaries(authorIds: string[], identify: boolean): Promise<Map<string, AuthorSummary>> {
   const summaries = new Map<string, AuthorSummary>();
   if (authorIds.length === 0) return summaries;
-  const [users, tallies] = await Promise.all([
+  const [users, tallies, reactions] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: authorIds } },
       select: {
@@ -79,6 +82,7 @@ async function authorSummaries(authorIds: string[], identify: boolean): Promise<
       },
     }),
     postTallies(authorIds),
+    identify ? reactionsReceived(authorIds) : Promise.resolve(new Map()),
   ]);
   for (const user of users) {
     const telegram = user.telegramId > 0n;
@@ -95,6 +99,7 @@ async function authorSummaries(authorIds: string[], identify: boolean): Promise<
               username: user.telegramUsername,
               name: [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(' ') || null,
               telegramId: String(user.telegramId),
+              reactions: reactions.get(user.id)?.total ?? 0,
             },
           }
         : {}),

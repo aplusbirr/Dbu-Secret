@@ -1084,3 +1084,61 @@ label,
     transition: none;
   }
 }
+
+/* ---------- reactions a student's confessions have received ---------- */
+
+.you-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.you-reactions {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--tg-line);
+  border-radius: 16px;
+  background: var(--tg-card);
+}
+
+.you-reactions-title {
+  margin: 0;
+  color: var(--tg-hint);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.you-reactions-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.you-reaction-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px 4px 5px;
+  border-radius: 999px;
+  background: var(--chip, color-mix(in srgb, var(--tg-text) 6%, transparent));
+}
+
+.you-reaction-chip svg {
+  width: 24px;
+  height: 24px;
+}
+
+.you-reaction-chip b {
+  color: var(--tg-heading);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.you-reaction-chip span {
+  color: var(--tg-hint);
+  font-size: 12px;
+}
