@@ -1,5 +1,8 @@
 import { env } from './env.js';
 import { prisma } from '@dbu/database';
+import { alertAdminsNewConfession, type AlertSource } from './adminAlerts.js';
+import { miniAppPostUrl, miniAppUrl } from './miniApp.js';
+import { broadcastPublishedConfession, type PublishedConfession } from './publishedBroadcast.js';
 
 type Lang = 'en' | 'am';
 
@@ -20,18 +23,6 @@ function preview(text: string, max = 160): string {
 
 function tag(number: number | null | undefined): string {
   return number ? `#${String(number).padStart(4, '0')}` : 'your confession';
-}
-
-function miniAppUrl(): string {
-  return process.env.MINIAPP_URL?.trim() || 'https://dbu-secret-bot.vercel.app/';
-}
-
-function miniAppPostUrl(number: number | null): string {
-  const base = miniAppUrl();
-  if (!number) return base;
-  const url = new URL(base);
-  url.searchParams.set('post', String(number));
-  return url.toString();
 }
 
 /**
@@ -126,51 +117,9 @@ export async function notifyPublished(input: {
   });
 }
 
-export async function notifyNewConfessionToUsers(input: {
-  confessionId: string;
-  number: number;
-  content: string;
-  categoryEn: string | null;
-  categoryAm: string | null;
-  authorTelegramId: bigint | null;
-}): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN) return;
-
-  try {
-    const users = await prisma.user.findMany({
-      where: { telegramId: { gt: 0n } },
-      select: { telegramId: true, language: true },
-    });
-    const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);
-    for (let offset = 0; offset < audience.length; offset += 20) {
-      const batch = audience.slice(offset, offset + 20);
-      await Promise.allSettled(
-        batch.map((user) => {
-          const isAm = lang(user.language) === 'am';
-          const category = isAm ? input.categoryAm : input.categoryEn;
-          const teaser = input.content.trim()
-            ? `<i>“${escapeHtml(preview(input.content))}”</i>`
-            : isAm ? '<i>📎 የፎቶ/ቪዲዮ ልጥፍ</i>' : '<i>📎 Photo or video confession</i>';
-          const text = isAm
-            ? `📰 <b>አዲስ ምስጢር ታትሟል</b>\n\n<b>ምስጢር #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>ምድብ:</b> ${escapeHtml(category)}` : ''}\n\n${teaser}\n\nከታች በመንካት ያንብቡ ወይም ምላሽ ይስጡ።`
-            : `📰 <b>New confession published</b>\n\n<b>Confession #${String(input.number).padStart(4, '0')}</b>${category ? `\n<b>Category:</b> ${escapeHtml(category)}` : ''}\n\n${teaser}\n\nRead it or reply below.`;
-          return deliver(user.telegramId, text, {
-            label: isAm ? '📖 ለማንበብ ይክፈቱ' : '📖 Read confession',
-            url: miniAppPostUrl(input.number),
-            webApp: true,
-          }, {
-            label: isAm ? '💬 ምላሽ ይስጡ' : '💬 Reply',
-            data: `reply:${input.confessionId}`,
-          });
-        }),
-      );
-      if (offset + batch.length < audience.length) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-    }
-  } catch (error) {
-    console.warn(`[notify] Could not broadcast a published confession: ${(error as Error).message}`);
-  }
+/** Every student but the author hears about a newly published confession; publishedBroadcast.ts sends it. */
+export async function notifyNewConfessionToUsers(input: PublishedConfession): Promise<void> {
+  await broadcastPublishedConfession(input);
 }
 
 export async function broadcastToUsers(input: {
@@ -256,26 +205,9 @@ export async function notifyRevision(input: {
   return deliver(input.telegramId, text);
 }
 
-export async function notifyAdminsNewSubmission(input: {
-  confessionId: string;
-  category: string | null;
-  content: string;
-  hasMedia?: boolean;
-}): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
-  const cat = input.category ? escapeHtml(input.category) : 'Other';
-  const mediaNote = input.hasMedia ? ' · 📎 Attachment' : '';
-  const excerpt = input.content.trim()
-    ? `<i>“${escapeHtml(preview(input.content, 200))}”</i>`
-    : '<i>📎 Media-only submission</i>';
-  const text = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}${mediaNote}\n\n${excerpt}`;
-  const reviewUrl = new URL(env.ADMIN_URL);
-  reviewUrl.searchParams.set('review', input.confessionId);
-  await Promise.allSettled(
-    env.ADMIN_TELEGRAM_IDS.map((id) =>
-      deliver(id, text, { label: 'Open review', url: reviewUrl.toString() }),
-    ),
-  );
+/** The full alert (attachment, every detail, console buttons) lives in adminAlerts.ts. */
+export async function notifyAdminsNewSubmission(input: { confessionId: string; source: AlertSource }): Promise<void> {
+  await alertAdminsNewConfession(input);
 }
 
 export async function notifyAdminsNewReport(input: {

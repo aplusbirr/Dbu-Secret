@@ -30,9 +30,10 @@ import {
   type BroadcastDraft,
 } from './Outreach';
 import { fillTemplate, findBlanks, type BroadcastTemplate } from './outreachData';
+import { canOpenSection as roleCanOpen, readConsoleLink, withoutConsoleLink, type ConsoleSection } from './consoleLinks';
 
 type Lang = 'en' | 'am';
-type Section = 'overview' | 'queue' | 'reports' | 'history' | 'replies' | 'users' | 'staff' | 'broadcast' | 'buttons';
+type Section = ConsoleSection;
 type NavGroupId = 'moderation' | 'people' | 'outreach';
 
 /** How the console's pages are grouped in the sidebar. */
@@ -911,6 +912,10 @@ export default function App() {
   const notifBoxRef = useRef<HTMLDivElement>(null);
   const broadcastAbortRef = useRef<AbortController | null>(null);
   const pendingReviewIdRef = useRef<string | null>(new URLSearchParams(window.location.search).get('review'));
+  /* A page opened from a bot button (?section=…), applied once the staff member's role is known. */
+  const pendingLinkRef = useRef(readConsoleLink(window.location.search));
+  /* The writer an alert's "Their replies" button asked for, until the Replies page is left. */
+  const [linkWriter, setLinkWriter] = useState<{ id: string; title: string } | null>(null);
   const headerObserverRef = useRef<ResizeObserver | null>(null);
 
   // The header grows when its controls wrap onto a second row. The sticky bulk-action bar
@@ -1110,6 +1115,33 @@ export default function App() {
       showToast(lang === 'am' ? 'ይህ ምስጢር ከአሁን በኋላ በግምገማ ሰልፍ ውስጥ የለም።' : 'This confession is no longer waiting in the review queue.');
     }
   }, [token, lastSync, queue, showToast, lang]);
+
+  useEffect(() => {
+    const link = pendingLinkRef.current;
+    if (!token || !adminProfile || !link.section) return;
+
+    pendingLinkRef.current = { section: null, usersSearch: null, writer: null };
+    window.history.replaceState({}, '', withoutConsoleLink(window.location.href));
+
+    if (!roleCanOpen(adminProfile.role, link.section)) {
+      setSection('overview');
+      showToast(lang === 'am' ? 'ይህን ገጽ ለመክፈት ፈቃድ የለዎትም።' : 'Your staff role can’t open that page.');
+      return;
+    }
+    setSection(link.section);
+    if (link.section === 'queue') setQueueFilter('queue');
+    if (link.section === 'reports') setReportsFilter('open');
+    if (link.usersSearch) {
+      setUsersSearch(link.usersSearch);
+      setUsersPage(1);
+    }
+    setLinkWriter(link.writer);
+  }, [token, adminProfile, showToast, lang]);
+
+  useEffect(() => {
+    // Reopening Replies later shows everyone again.
+    if (section !== 'replies') setLinkWriter(null);
+  }, [section]);
 
   useEffect(() => {
     if (!token || section !== 'broadcast') return;
@@ -2586,12 +2618,7 @@ export default function App() {
   const canManageStaff = adminProfile?.role === 'super_admin';
   const canManageUsers = adminProfile?.role === 'admin' || canManageStaff;
   const canBroadcast = canManageUsers;
-  const canOpenSection = (key: Section) =>
-    (key !== 'staff' || canManageStaff) &&
-    (key !== 'users' || canManageUsers) &&
-    (key !== 'replies' || canManageUsers) &&
-    (key !== 'broadcast' || canBroadcast) &&
-    (key !== 'buttons' || canManageUsers);
+  const canOpenSection = (key: Section) => roleCanOpen(adminProfile?.role, key);
   const navCount = (key: Section) => (key === 'queue' ? queue.length : key === 'reports' ? openReports.length : 0);
   // The phone tab bar keeps the four pages used most; everything else sits behind "More".
   const primaryTabs: Section[] = canManageUsers ? ['overview', 'queue', 'reports', 'users'] : ['overview', 'queue', 'reports', 'history'];
@@ -3878,6 +3905,7 @@ export default function App() {
             <RepliesSection
               token={token}
               lang={lang}
+              initialWriter={linkWriter}
               refreshKey={sectionRefresh}
               onUnauthorized={signOut}
               onToast={showToast}

@@ -4,7 +4,8 @@ import { Telegram } from 'telegraf';
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), upsert: vi.fn() },
   category: { findMany: vi.fn(), findUnique: vi.fn() },
-  confession: { create: vi.fn(), findUnique: vi.fn() },
+  confession: { create: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
+  report: { count: vi.fn() },
   comment: { create: vi.fn() },
   $queryRaw: vi.fn(),
 }));
@@ -72,8 +73,8 @@ function callbackUpdate(updateId: number, messageId: number, data: string, reply
 
 type BotOptions = NonNullable<Parameters<typeof createBot>[1]>;
 
-function newBot(storage?: BotOptions['storage']) {
-  const bot = createBot('123456:TEST_token', storage ? { storage } : undefined);
+function newBot(options?: BotOptions) {
+  const bot = createBot('123456:TEST_token', options);
   bot.botInfo = { id: BOT.id, is_bot: true, first_name: BOT.first_name, username: 'test_bot' } as never;
   return bot;
 }
@@ -115,6 +116,8 @@ beforeEach(() => {
   prismaMock.category.findUnique.mockImplementation(async ({ where }: { where: { slug: string } }) =>
     CATEGORIES.find((category) => category.slug === where.slug) ?? null);
   prismaMock.confession.create.mockResolvedValue({ id: 'confession-123456' });
+  prismaMock.confession.count.mockResolvedValue(5);
+  prismaMock.report.count.mockResolvedValue(2);
 });
 
 afterEach(() => {
@@ -308,9 +311,9 @@ describe('bot buttons', () => {
       author: { id: 'author-1', telegramId: 5555n, language: 'en' },
     });
     const shared = memoryStorage();
-    await newBot(shared).handleUpdate(callbackUpdate(1, 5, 'reply:confession-123456') as never);
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, 'reply:confession-123456') as never);
 
-    await newBot(shared).handleUpdate(messageUpdate(2, 6, 'Thanks for sharing this.') as never);
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(2, 6, 'Thanks for sharing this.') as never);
 
     expect(prismaMock.comment.create).toHaveBeenCalledWith({
       data: { confessionId: 'confession-123456', authorId: 'user-1', content: 'Thanks for sharing this.' },
@@ -319,9 +322,9 @@ describe('bot buttons', () => {
 
   it('creates one confession when Submit is tapped twice on two servers', async () => {
     const shared = memoryStorage();
-    await newBot(shared).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    await newBot(shared).handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
 
     expect(prismaMock.confession.create).toHaveBeenCalledTimes(1);
     expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent for review');
@@ -405,6 +408,80 @@ describe('bot buttons', () => {
       { text: '💬 Reply', callback_data: 'reply:confession-123456' },
       { text: '👀 View comments', web_app: { url: 'https://app.example/?post=7' } },
     ]]);
+  });
+});
+
+describe('staff on Telegram', () => {
+  const CONSOLE = 'https://admin.example/admin';
+  const section = (name: string) => `${CONSOLE}?section=${name}`;
+
+  beforeEach(() => {
+    vi.stubEnv('ADMIN_TELEGRAM_IDS', String(USER.id));
+    vi.stubEnv('ADMIN_URL', CONSOLE);
+  });
+
+  it('shows an admin every console section with live counts', async () => {
+    await newBot().handleUpdate(messageUpdate(1, 1, '/admin') as never);
+
+    const staff = last('sendMessage');
+    expect(staff.payload.text).toContain('Staff console');
+    expect(staff.payload.text).toContain('*5* waiting for review');
+    expect(staff.payload.text).toContain('*2* open reports');
+    expect(prismaMock.confession.count).toHaveBeenCalledWith({
+      where: { status: { in: ['pending', 'under_review', 'revision_requested'] } },
+    });
+    expect(keyboard(staff)).toEqual([
+      [{ text: '📊 Overview', url: section('overview') }, { text: '📋 Review queue · 5', url: section('queue') }],
+      [{ text: '🚩 Reports · 2', url: section('reports') }, { text: '🗂 History', url: section('history') }],
+      [{ text: '💬 Replies', url: section('replies') }, { text: '👥 Users', url: section('users') }],
+      [{ text: '📣 Broadcast', url: section('broadcast') }, { text: '🔘 Bot buttons', url: section('buttons') }],
+      [{ text: '🧑‍💼 Staff accounts', url: section('staff') }],
+    ]);
+  });
+
+  it('answers /admin from anyone else with the normal help', async () => {
+    vi.stubEnv('ADMIN_TELEGRAM_IDS', '9999');
+    await newBot().handleUpdate(messageUpdate(1, 1, '/admin') as never);
+
+    const reply = last('sendMessage');
+    expect(reply.payload.text).toContain('/start');
+    expect(JSON.stringify(reply.payload)).not.toContain('section=');
+    expect(prismaMock.confession.count).not.toHaveBeenCalled();
+  });
+
+  it("adds a Staff console row to an admin's own menu, which opens the sections in place", async () => {
+    const bot = newBot();
+    await bot.handleUpdate(messageUpdate(1, 1, '/start') as never);
+    expect(labels(last('sendMessage')).at(-1)).toEqual(['🛡️ Staff console']);
+    expect(keyboard(last('sendMessage')).at(-1)).toEqual([{ text: '🛡️ Staff console', callback_data: 'admin' }]);
+
+    await bot.handleUpdate(callbackUpdate(2, 5, 'admin') as never);
+    const staff = last('editMessageText');
+    expect(staff.payload.text).toContain('Staff console');
+    expect(labels(staff).at(-1)).toEqual(['◀️ Back']);
+    expect(keyboard(staff).at(-1)).toEqual([{ text: '◀️ Back', callback_data: 'menu' }]);
+  });
+
+  it('keeps the Staff console row out of everyone else’s menu', async () => {
+    vi.stubEnv('ADMIN_TELEGRAM_IDS', '9999');
+    await newBot().handleUpdate(messageUpdate(1, 1, '/start') as never);
+
+    expect(labels(last('sendMessage')).flat()).not.toContain('🛡️ Staff console');
+  });
+
+  it('hands a new confession to the full admin alert when one is set up', async () => {
+    const onConfessionSubmitted = vi.fn();
+    await newBot({ onConfessionSubmitted }).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(onConfessionSubmitted).toHaveBeenCalledWith('confession-123456');
+    expect(calls.filter((call) => call.method === 'sendMessage' && call.payload.chat_id === String(USER.id))).toEqual([]);
+  });
+
+  it('falls back to a short alert when the bot runs on its own', async () => {
+    await newBot().handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    const alert = calls.find((call) => call.method === 'sendMessage' && call.payload.chat_id === String(USER.id));
+    expect(alert?.payload.text).toContain('New confession for review');
   });
 });
 

@@ -16,7 +16,6 @@ import {
   sendMedia,
   uploadRequestProblem,
   verifyUploadToken,
-  type MediaInfo,
   type MediaMime,
 } from '../media.js';
 import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyReceived } from '../notify.js';
@@ -238,7 +237,6 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     // A direct upload's id becomes the confession's id, so the stored file needs
     // no extra column. Resending the same upload (a retry after a dropped
     // connection) returns the confession that already exists.
-    let uploaded: MediaInfo | null = null;
     if (upload) {
       const existing = await prisma.confession.findUnique({
         where: { id: upload.id },
@@ -251,7 +249,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(201).send({ id: existing.id, status: existing.status, createdAt: existing.createdAt });
       }
       try {
-        uploaded = await claimUpload(upload.id);
+        // Checks the file landed and matches its type; the admin alert reads its details later.
+        await claimUpload(upload.id);
       } catch (error) {
         if (error instanceof MediaError) return reply.status(400).send(errorShape('validation_error', error.message));
         throw error;
@@ -280,9 +279,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       }
       inBackground(notifyAdminsNewSubmission({
         confessionId: confession.id,
-        category: category?.nameEn ?? null,
-        content: parsed.data.content,
-        hasMedia: Boolean(media || uploaded),
+        source: identity.isTelegram ? 'miniapp' : 'web',
       }));
       return reply.status(201).send(confession);
     } catch (error) {

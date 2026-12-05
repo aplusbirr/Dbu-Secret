@@ -44,6 +44,7 @@ import {
   decodeMedia,
   mediaForStaff,
   mediaInfo,
+  readMedia,
   removeMedia,
   resetMediaStore,
   saveMedia,
@@ -162,6 +163,16 @@ describe('attachments on disk (local development)', () => {
     expect(await mediaInfo(id)).toBeNull();
     expect(send).not.toHaveBeenCalled();
   });
+
+  it('reads back the bytes of a saved file, and nothing for a missing one', async () => {
+    const id = '12121212-1212-4121-8121-121212121212';
+    await saveMedia(id, decodeMedia({ mime: 'image/png', data: PNG.toString('base64') }));
+
+    const read = await readMedia(id);
+    expect(read?.info).toEqual({ type: 'image', mime: 'image/png', size: PNG.length });
+    expect(read?.bytes.equals(PNG)).toBe(true);
+    expect(await readMedia('13131313-1313-4131-8131-131313131313')).toBeNull();
+  });
 });
 
 describe('attachments in object storage', () => {
@@ -185,6 +196,16 @@ describe('attachments in object storage', () => {
     expect(verifyUploadToken(slot.token, '22222222-2222-4222-8222-222222222222', '42', SECRET)).toBe(false);
     expect(verifyUploadToken(`${slot.token}x`, slot.id, '42', SECRET)).toBe(false);
     expect(verifyUploadToken(slot.token, slot.id, '42', SECRET, Date.now() + 2 * 60 * 60 * 1000)).toBe(false);
+  });
+
+  it('reads the bytes of a stored attachment, and nothing for a missing one', async () => {
+    const id = '14141414-1414-4141-8141-141414141414';
+    bucket.set(`confessions/${id}`, { body: MOV, type: 'video/quicktime' });
+
+    const read = await readMedia(id);
+    expect(read?.info).toEqual({ type: 'video', mime: 'video/quicktime', size: MOV.length });
+    expect(read?.bytes.equals(MOV)).toBe(true);
+    expect(await readMedia('15151515-1515-4151-8151-151515151515')).toBeNull();
   });
 
   it('claims a finished upload and remembers its details', async () => {
@@ -365,7 +386,7 @@ describe('confession upload routes', () => {
     expect(res.json().id).toBe(slot.id);
     expect(prismaMock.confession.create.mock.calls[0]?.[0].data.id).toBe(slot.id);
     expect(prismaMock.confession.create.mock.calls[0]?.[0].data.content).toBe('');
-    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith(expect.objectContaining({ confessionId: slot.id, hasMedia: true }));
+    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: slot.id, source: 'miniapp' });
   });
 
   it('rejects empty text-only submissions at the API boundary', async () => {

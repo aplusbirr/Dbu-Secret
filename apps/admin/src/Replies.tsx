@@ -438,11 +438,17 @@ function ReplyCard({
 }
 
 /* The Replies page: every reply in the app, newest first, each with its post. */
-export function RepliesSection(props: ReplyApiProps & { refreshKey?: number }) {
-  const { token, lang, onUnauthorized, onError, refreshKey } = props;
+export function RepliesSection(
+  props: ReplyApiProps & {
+    refreshKey?: number;
+    /* A writer named in a link from a bot alert. Like "All replies by this person", it includes removed replies. */
+    initialWriter?: { id: string; title: string } | null;
+  },
+) {
+  const { token, lang, onUnauthorized, onError, refreshKey, initialWriter } = props;
   const copy = REPLY_COPY[lang];
-  const [filter, setFilter] = useState<ReplyFilter>('published');
-  const [writer, setWriter] = useState<{ id: string; title: string } | null>(null);
+  const [filter, setFilter] = useState<ReplyFilter>(initialWriter ? 'all' : 'published');
+  const [writer, setWriter] = useState<{ id: string; title: string } | null>(initialWriter ?? null);
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<AdminReply[]>([]);
   const [total, setTotal] = useState(0);

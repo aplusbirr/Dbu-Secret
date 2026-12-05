@@ -141,6 +141,7 @@ function tr(lang: Lang) {
       reply: '💬 Reply',
       viewComments: '👀 View comments',
       viewInApp: '👀 View in the app',
+      staff: '🛡️ Staff console',
     },
     placeholders: {
       confession: 'Type your confession…',
@@ -234,6 +235,7 @@ function tr(lang: Lang) {
       reply: '💬 አስተያየት ስጥ',
       viewComments: '👀 አስተያየቶችን ተመልከት',
       viewInApp: '👀 በመተግበሪያው ተመልከት',
+      staff: '🛡️ የአስተዳዳሪ ማዕከል',
     },
     placeholders: {
       confession: 'ምስጢርዎን ይጻፉ…',
@@ -260,6 +262,50 @@ function miniAppUrl(): string {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
 
+/** Telegram IDs that get staff alerts and the staff console in the bot. */
+function adminTelegramIds(): string[] {
+  return (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => /^\d+$/.test(value));
+}
+
+function isStaff(ctx: Context): boolean {
+  return ctx.from !== undefined && adminTelegramIds().includes(String(ctx.from.id));
+}
+
+function adminConsoleUrl(params: Record<string, string> = {}): string {
+  const url = new URL(process.env.ADMIN_URL?.trim() || 'https://dbu-secret-bot.vercel.app/admin');
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.toString();
+}
+
+/** Every console section as a button, with the live counts that need attention. */
+async function staffConsole(openedFromMenu: boolean) {
+  const [waiting, openReports] = await Promise.all([
+    prisma.confession.count({ where: { status: { in: ['pending', 'under_review', 'revision_requested'] } } }),
+    prisma.report.count({ where: { status: 'open' } }),
+  ]);
+  const open = (label: string, section: string) => Markup.button.url(label, adminConsoleUrl({ section }));
+  const text = [
+    '🛡️ *DBU Secret · Staff console*',
+    '',
+    `⏳ *${waiting}* waiting for review`,
+    `🚩 *${openReports}* open ${openReports === 1 ? 'report' : 'reports'}`,
+    '',
+    'Choose a section to open it. Sign in first if the console asks.',
+  ].join('\n');
+  const keyboard = Markup.inlineKeyboard([
+    [open('📊 Overview', 'overview'), open(`📋 Review queue · ${waiting}`, 'queue')],
+    [open(openReports > 0 ? `🚩 Reports · ${openReports}` : '🚩 Reports', 'reports'), open('🗂 History', 'history')],
+    [open('💬 Replies', 'replies'), open('👥 Users', 'users')],
+    [open('📣 Broadcast', 'broadcast'), open('🔘 Bot buttons', 'buttons')],
+    [open('🧑‍💼 Staff accounts', 'staff')],
+    ...(openedFromMenu ? [[Markup.button.callback(tr('en').buttons.back, 'menu')]] : []),
+  ]);
+  return { text, keyboard };
+}
+
 function miniAppActionUrl(params: Record<string, string>): string {
   const url = new URL(miniAppUrl());
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -279,7 +325,7 @@ function miniAppPostUrl(number: number | null): string {
   }
 }
 
-async function mainMenu(lang: Lang) {
+async function mainMenu(lang: Lang, staff = false) {
   const rows = await prisma.$queryRaw<Array<{ config: unknown }>>`
     SELECT config FROM bot_menu_settings WHERE id = 'main' LIMIT 1
   `;
@@ -306,6 +352,7 @@ async function mainMenu(lang: Lang) {
       // Switches the bot itself, in place; opening the app in the other language left the bot unchanged.
       ...(enabled('language') ? [Markup.button.callback(label('language')!, 'lang')] : []),
     ],
+    staff ? [Markup.button.callback(tr(lang).buttons.staff, 'admin')] : [],
   ].filter((row) => row.length > 0);
   return Markup.inlineKeyboard(rowsToShow);
 }
@@ -475,6 +522,11 @@ export interface BotOptions {
    * long-running bot; the webhook passes the database, because each update may run on a different server.
    */
   storage?: BotStorage<SessionData>;
+  /**
+   * Called with each confession submitted in the chat. The API passes its full admin alert (attachment,
+   * author, console buttons); without it, the bot sends admins a short alert itself.
+   */
+  onConfessionSubmitted?: (confessionId: string) => void | Promise<void>;
 }
 
 export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx> {
@@ -502,7 +554,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
   }
 
   async function showWelcome(ctx: Ctx, lang: Lang) {
-    await ctx.reply(welcomeText(ctx, lang), { parse_mode: 'Markdown', ...await mainMenu(lang) });
+    await ctx.reply(welcomeText(ctx, lang), { parse_mode: 'Markdown', ...await mainMenu(lang, isStaff(ctx)) });
   }
 
   async function startWriting(ctx: Ctx, lang: Lang) {
@@ -557,14 +609,15 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     });
     ctx.session.submit = undefined;
 
-    const adminIds = (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? '')
-      .split(',')
-      .map((v) => v.trim())
-      .filter((v) => /^\d+$/.test(v));
-    if (adminIds.length > 0) {
-      const adminUrl = process.env.ADMIN_URL?.trim() || 'https://dbu-secret-bot.vercel.app/admin';
-      const reviewUrl = new URL(adminUrl);
-      reviewUrl.searchParams.set('review', confession.id);
+    const adminIds = adminTelegramIds();
+    if (options.onConfessionSubmitted) {
+      try {
+        await options.onConfessionSubmitted(confession.id);
+      } catch (error) {
+        console.warn(`[bot] Could not alert admins about a new confession: ${(error as Error).message}`);
+      }
+    } else if (adminIds.length > 0) {
+      const reviewUrl = new URL(adminConsoleUrl({ review: confession.id }));
       const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const snippet = esc(content.replace(/\s+/g, ' ').trim().slice(0, 200));
       const cat = esc(category?.nameEn ?? 'Other');
@@ -598,6 +651,24 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
   bot.command('menu', async (ctx) => {
     const lang = await userLanguage(ctx);
     await showWelcome(ctx, lang);
+  });
+
+  bot.command('admin', async (ctx) => {
+    if (!isStaff(ctx)) {
+      // Not staff: answer as for any other unknown command.
+      const lang = await userLanguage(ctx);
+      await ctx.reply(tr(lang).help, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
+      return;
+    }
+    const staff = await staffConsole(false);
+    await ctx.reply(staff.text, { parse_mode: 'Markdown', ...staff.keyboard });
+  });
+
+  bot.action('admin', async (ctx) => {
+    await ack(ctx);
+    if (!isStaff(ctx)) return;
+    const staff = await staffConsole(true);
+    await show(ctx, staff.text, staff.keyboard, true);
   });
 
   bot.command('help', async (ctx) => {
@@ -664,7 +735,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
   bot.action('menu', async (ctx) => {
     await ack(ctx);
     const lang = await userLanguage(ctx);
-    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang), true);
+    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang, isStaff(ctx)), true);
   });
 
   bot.action('privacy', async (ctx) => {
@@ -688,7 +759,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     });
     // Confirm with a toast and redraw the same menu in the new language.
     await ack(ctx, tr(lang).language(lang));
-    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang), true);
+    await show(ctx, welcomeText(ctx, lang), await mainMenu(lang, isStaff(ctx)), true);
   });
 
   bot.action(/^cat:(.+)$/, async (ctx) => {

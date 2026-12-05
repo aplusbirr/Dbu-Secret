@@ -8,6 +8,7 @@ vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
 vi.mock('../apps/api/src/env.js', () => ({
   env: { TELEGRAM_BOT_TOKEN: 'test-token', ADMIN_TELEGRAM_IDS: [], ADMIN_URL: 'https://example.test/admin' },
 }));
+vi.mock('../apps/api/src/media.js', () => ({ readMedia: vi.fn(async () => null) }));
 
 import { notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../apps/api/src/notify';
 
@@ -17,7 +18,7 @@ describe('published confession Telegram notifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('MINIAPP_URL', 'https://dbu-secret-bot.vercel.app/');
-    fetchMock.mockResolvedValue({ ok: true });
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     prismaMock.user.findMany.mockResolvedValue([{ telegramId: 123n, language: 'en' }]);
   });
@@ -36,7 +37,7 @@ describe('published confession Telegram notifications', () => {
     const payload = JSON.parse(request.body as string);
     expect(payload.reply_markup.inline_keyboard[0]).toEqual([
       {
-        text: '📖 Read confession',
+        text: '📖 Read & react',
         web_app: { url: 'https://dbu-secret-bot.vercel.app/?post=7' },
       },
       { text: '💬 Reply', callback_data: 'reply:confession-123456' },
@@ -56,7 +57,7 @@ describe('published confession Telegram notifications', () => {
       .toBe('https://dbu-secret-bot.vercel.app/?post=13');
   });
 
-  it('labels a published media-only confession without an empty quote', async () => {
+  it('points to the app for a media-only confession whose file it cannot send, without an empty quote', async () => {
     await notifyNewConfessionToUsers({
       confessionId: 'confession-media-only',
       number: 14,
@@ -67,7 +68,8 @@ describe('published confession Telegram notifications', () => {
     });
 
     const payload = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string);
-    expect(payload.text).toContain('Photo or video confession');
+    expect(payload.text).toContain('This confession has a photo or video.');
+    expect(payload.text).not.toContain('<blockquote');
     expect(payload.text).not.toContain('“”');
   });
 });

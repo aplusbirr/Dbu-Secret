@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -301,6 +301,32 @@ export async function mediaForStaff(id: string): Promise<StaffMedia | null> {
   } catch (error) {
     console.warn(`[media] could not sign a link for ${id}: ${(error as Error).message}`);
     return info;
+  }
+}
+
+/** An attachment's bytes, for passing the file on (to admins on Telegram, for example). Null when there is none. */
+export async function readMedia(id: string): Promise<{ bytes: Buffer; info: MediaInfo } | null> {
+  const info = await mediaInfo(id);
+  if (!info) return null;
+  const store = objectStore();
+  if (store) {
+    try {
+      const object = await store.client.send(new GetObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+      const body = object.Body as { transformToByteArray?: () => Promise<Uint8Array> } | undefined;
+      if (!body?.transformToByteArray) return null;
+      return { bytes: Buffer.from(await body.transformToByteArray()), info };
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+  try {
+    // A file on disk starts with its type on one line; the bytes follow.
+    const raw = await readFile(filePath(id));
+    return { bytes: raw.subarray(Buffer.byteLength(`${info.mime}\n`)), info };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
 }
 
