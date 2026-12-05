@@ -818,3 +818,166 @@ label,
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- write sheet v2: one card to write in, attach to and categorise ---------- */
+
+.sheet-overlay .composer-sheet .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 10px;
+}
+
+.sheet-overlay .composer-sheet .composer-field {
+  padding: 14px 14px 10px;
+}
+
+.sheet-overlay .composer-sheet .composer-field textarea {
+  min-height: 112px;
+  font-size: 16px;
+}
+
+.cx-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tg-line);
+}
+
+.cx-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-line);
+  background: var(--surface-2, var(--tg-bg));
+  color: var(--tg-heading, var(--tg-text));
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.cx-tool svg {
+  color: var(--tg-button);
+}
+
+.cx-tool:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--tg-button) 35%, var(--tg-line));
+}
+
+.cx-tool:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cx-tool:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.cx-tools-note {
+  flex: 1 1 100%;
+  min-width: 0;
+  text-align: left;
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.composer-field .attachment-preview {
+  margin-top: 12px;
+}
+
+.composer-field .attachment-error {
+  margin: 10px 0 0;
+}
+
+.composer-field .field-foot {
+  margin-top: 10px;
+  gap: 10px;
+}
+
+.cx-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 6px 2px -4px;
+}
+
+.cx-label small {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Categories as compact wrapping chips instead of a two-column grid of big cards. */
+.sheet-overlay .composer-sheet .cat-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sheet-overlay .composer-sheet .cat-btn {
+  min-height: 38px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  gap: 7px;
+}
+
+.sheet-overlay .composer-sheet .cat-btn > span {
+  overflow: visible;
+}
+
+.sheet-overlay .composer-sheet .cat-btn .cat-18 {
+  position: static;
+  margin-left: 2px;
+}
+
+.cx-privacy {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 2px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--tg-button);
+}
+
+.cx-privacy svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.cx-privacy p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.cx-privacy strong {
+  color: var(--tg-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.cx-privacy span {
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+/* Send is the main action: it takes the room, Cancel stays small. */
+.sheet-overlay .composer-sheet .sheet-foot .ghost {
+  flex: 0 0 auto;
+  padding-inline: 18px;
+}
+
+.sheet-overlay .composer-sheet .sheet-foot .primary {
+  flex: 1;
+}

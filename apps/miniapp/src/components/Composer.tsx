@@ -35,7 +35,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<{ localOnly?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [areaHeight, setAreaHeight] = useState(160);
+  const [areaHeight, setAreaHeight] = useState(112);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
@@ -133,7 +133,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     const el = areaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    setAreaHeight(Math.min(Math.max(el.scrollHeight, 140), Math.round(window.innerHeight * 0.38)));
+    setAreaHeight(Math.min(Math.max(el.scrollHeight, 112), Math.round(window.innerHeight * 0.34)));
   }, [text]);
 
   useEffect(() => {
@@ -233,7 +233,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
             </div>
 
             <div className="sheet-body">
-              <div className="field">
+              <div className="field composer-field">
                 <textarea
                   ref={areaRef}
                   value={text}
@@ -245,6 +245,47 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                   aria-describedby="caption-help"
                   style={{ height: areaHeight }}
                 />
+                <input ref={imageRef} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Choose image" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
+                <input ref={videoRef} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mov" aria-label="Choose video" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
+                <div className="cx-tools">
+                  <button type="button" className="cx-tool" disabled={sending} onClick={() => imageRef.current?.click()} title={lang === 'am' ? 'JPG, PNG, WebP, GIF · እስከ 10 MB' : 'JPG, PNG, WebP, GIF · up to 10 MB'}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>
+                    <span>{lang === 'am' ? 'ፎቶ' : 'Photo'}</span>
+                  </button>
+                  <button type="button" className="cx-tool" disabled={sending} onClick={() => videoRef.current?.click()} title={lang === 'am' ? 'MP4, MOV, WebM · እስከ 20 MB' : 'MP4, MOV, WebM · up to 20 MB'}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3.5"/><path d="m10.5 9.5 4 2.5-4 2.5z"/></svg>
+                    <span>{lang === 'am' ? 'ቪዲዮ' : 'Video'}</span>
+                  </button>
+                  <span className="cx-tools-note">{lang === 'am' ? 'ፎቶ እስከ 10 MB · ቪዲዮ እስከ 20 MB' : 'Photo ≤ 10 MB · Video ≤ 20 MB'}</span>
+                </div>
+                {attachment && preview && (
+                  <div className="attachment-preview">
+                    <ConfessionMedia key={preview} media={{ type: attachment.type.startsWith('image/') ? 'image' : 'video', url: preview }} description="Your attachment preview" lang={lang} />
+                    <div className="attachment-details">
+                      <span>
+                        <strong>{attachment.name}</strong>
+                        <small>
+                          {(attachment.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                          {percent !== null
+                            ? lang === 'am' ? `በመላክ ላይ ${percent}%` : `Uploading ${percent}%`
+                            : lang === 'am' ? 'ተያይዟል' : 'Ready'}
+                        </small>
+                        {percent !== null && (
+                          <progress
+                            className="attachment-progress"
+                            value={percent}
+                            max={100}
+                            aria-label={lang === 'am' ? 'የፋይሉ መላክ ሂደት' : 'Upload progress'}
+                          />
+                        )}
+                      </span>
+                      <button type="button" className="ghost" disabled={sending} onClick={() => { setAttachment(null); setAttachmentError(null); }}>
+                        {lang === 'am' ? 'አስወግድ' : 'Remove'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
                 <div className="field-foot">
                   <span id="caption-help" data-ready={remaining <= 0 || Boolean(attachment)}>
                     {remaining > 0 && !attachment
@@ -285,56 +326,10 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                 </div>
               </div>
 
-              <section className="attachment-panel" aria-labelledby="attachment-title">
-                <div className="attachment-heading">
-                  <h2 id="attachment-title">{lang === 'am' ? 'ፎቶ ወይም ቪዲዮ' : 'Add media'}</h2>
-                  <span>{lang === 'am' ? 'አማራጭ' : 'Optional'}</span>
-                </div>
-                <p className="attachment-help">{lang === 'am' ? 'መግለጫ ያክሉ ወይም ፎቶ/ቪዲዮውን ብቻ ይላኩ። ጽሑፍ ብቻ ለመላክ ቢያንስ 10 ፊደል ያስፈልጋል።' : 'Add a caption or post the photo/video by itself. Text-only posts need at least 10 characters.'}</p>
-                <input ref={imageRef} hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Choose image" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
-                <input ref={videoRef} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mov" aria-label="Choose video" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
-                <div className="attachment-actions">
-                  <button type="button" className="attachment-button" disabled={sending} onClick={() => imageRef.current?.click()}>
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
-                    <span>{lang === 'am' ? 'ፎቶ ያክሉ' : 'Add image'}<small>JPG, PNG, WebP, GIF · 10 MB</small></span>
-                  </button>
-                  <button type="button" className="attachment-button" disabled={sending} onClick={() => videoRef.current?.click()}>
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m10 8 6 4-6 4z"/></svg>
-                    <span>{lang === 'am' ? 'ቪዲዮ ያክሉ' : 'Add video'}<small>MP4, MOV, WebM · 20 MB</small></span>
-                  </button>
-                </div>
-                {attachment && preview && (
-                  <div className="attachment-preview">
-                    <ConfessionMedia key={preview} media={{ type: attachment.type.startsWith('image/') ? 'image' : 'video', url: preview }} description="Your attachment preview" lang={lang} />
-                    <div className="attachment-details">
-                      <span>
-                        <strong>{attachment.name}</strong>
-                        <small>
-                          {(attachment.size / 1024 / 1024).toFixed(1)} MB ·{' '}
-                          {percent !== null
-                            ? lang === 'am' ? `በመላክ ላይ ${percent}%` : `Uploading ${percent}%`
-                            : lang === 'am' ? 'ተያይዟል' : 'Ready'}
-                        </small>
-                        {percent !== null && (
-                          <progress
-                            className="attachment-progress"
-                            value={percent}
-                            max={100}
-                            aria-label={lang === 'am' ? 'የፋይሉ መላክ ሂደት' : 'Upload progress'}
-                          />
-                        )}
-                      </span>
-                      <button type="button" className="ghost" disabled={sending} onClick={() => { setAttachment(null); setAttachmentError(null); }}>
-                        {lang === 'am' ? 'አስወግድ' : 'Remove'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
-                <p className="attachment-privacy">{lang === 'am' ? 'ፊቶችን፣ ስሞችን፣ ድምፆችን እና የአካባቢ መረጃን ያስወግዱ።' : 'Keep it anonymous: avoid faces, names, voices, or location metadata in files.'}</p>
-              </section>
-
-              <div className="label">{lang === 'am' ? 'ምድብ' : 'Category'}</div>
+              <div className="label cx-label">
+                <span>{lang === 'am' ? 'ምድብ' : 'Category'}</span>
+                <small>{lang === 'am' ? 'አማራጭ' : 'Optional'}</small>
+              </div>
               <div className="cat-grid">
                 {categories.map((c) => (
                   <button
@@ -366,14 +361,13 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                 </div>
               )}
 
-              <div className="hint-box">
-                <IconLock width={18} height={18} />
-                <span>{lang === 'am' ? 'የቴሌግራም ስምህ፣ የመገለጫ ፎቶህ እና መታወቂያህ ከጽሑፉ ጋር አይታተሙም።' : 'Your Telegram name, profile picture and ID are never displayed with your post.'}</span>
+              <div className="cx-privacy">
+                <IconLock width={16} height={16} />
+                <p>
+                  <strong>{lang === 'am' ? 'የቴሌግራም ስምህ፣ ፎቶህ እና መታወቂያህ አይታተሙም።' : 'Your Telegram name, photo and ID are never shown.'}</strong>
+                  <span>{lang === 'am' ? 'ስም አይጥቀስ · ማስፈራሪያ አይፈቀድም · ከመታተሙ በፊት ይታያል' : 'No names · No threats · Reviewed before publishing'}</span>
+                </p>
               </div>
-
-              <p className="composer-rules">
-                {lang === 'am' ? 'ስም አይጥቀስ · ማስፈራሪያ አይፈቀድም · ከመታተሙ በፊት ይታያል' : 'No names · No threats · Reviewed before publishing'}
-              </p>
             </div>
 
             {error && <div className="sheet-alert"><div className="hint-box" role="alert"><IconClose width={16} height={16} /><span>{error}</span></div></div>}
