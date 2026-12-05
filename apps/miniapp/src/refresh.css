@@ -981,3 +981,106 @@ label,
 .sheet-overlay .composer-sheet .sheet-foot .primary {
   flex: 1;
 }
+
+/* ---------- video: first frame, one tap to play, one video at a time ---------- */
+
+.confession-media .video-frame {
+  position: relative;
+  width: 100%;
+  max-height: min(72vh, 540px);
+  background: #0b0b0a;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.confession-media .video-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  background: #0b0b0a;
+}
+
+.video-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.35));
+  color: #fff;
+  cursor: pointer;
+}
+
+.video-play-disc {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  padding-left: 3px;
+  border-radius: 50%;
+  background: rgba(14, 14, 12, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.video-play:hover .video-play-disc {
+  background: rgba(14, 14, 12, 0.78);
+}
+
+.video-play:active .video-play-disc {
+  transform: scale(0.94);
+}
+
+.video-play:focus-visible {
+  outline: 3px solid var(--tg-button);
+  outline-offset: -3px;
+}
+
+.video-duration {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(14, 14, 12, 0.72);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.video-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 3px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: video-spin 0.8s linear infinite;
+}
+
+@keyframes video-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-spinner {
+    animation-duration: 2.4s;
+  }
+
+  .video-play-disc {
+    transition: none;
+  }
+}
