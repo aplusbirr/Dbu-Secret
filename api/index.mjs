@@ -780,6 +780,26 @@ async function notifyAdminsNewReport(input) {
   );
 }
 
+// apps/api/src/background.ts
+var REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
+var warnedMissingContext = false;
+function inBackground(work) {
+  const settled = work.then(
+    () => void 0,
+    (error) => {
+      console.warn(`[background] ${error instanceof Error ? error.message : String(error)}`);
+    }
+  );
+  const holder = globalThis[REQUEST_CONTEXT];
+  const context = holder?.get?.();
+  if (context?.waitUntil) {
+    context.waitUntil(settled);
+  } else if (process.env.VERCEL && !warnedMissingContext) {
+    warnedMissingContext = true;
+    console.warn("[background] No Vercel request context: work that runs after the response may be cut off.");
+  }
+}
+
 // apps/api/src/routes/confessions.ts
 function isAdmin(req) {
   return activeAdmin(req).then(Boolean);
@@ -972,14 +992,14 @@ var confessionRoutes = async (app) => {
         select: { id: true, status: true, createdAt: true }
       });
       if (identity.isTelegram) {
-        void notifyReceived({ telegramId: user.telegramId, language: user.language });
+        inBackground(notifyReceived({ telegramId: user.telegramId, language: user.language }));
       }
-      void notifyAdminsNewSubmission({
+      inBackground(notifyAdminsNewSubmission({
         confessionId: confession.id,
         category: category?.nameEn ?? null,
         content: parsed.data.content,
         hasMedia: Boolean(media || uploaded)
-      });
+      }));
       return reply.status(201).send(confession);
     } catch (error) {
       if (media) await removeMedia(id);
@@ -1073,12 +1093,12 @@ var confessionRoutes = async (app) => {
       select: { id: true, content: true, createdAt: true }
     });
     if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
-      void notifyComment({
+      inBackground(notifyComment({
         telegramId: confession.author.telegramId,
         language: confession.author.language,
         number: confession.confessionNumber,
         body: parsed.data.content
-      });
+      }));
     }
     return reply.status(201).send(comment);
   });
@@ -1128,11 +1148,11 @@ var confessionRoutes = async (app) => {
       },
       select: { id: true, status: true, createdAt: true }
     });
-    void notifyAdminsNewReport({
+    inBackground(notifyAdminsNewReport({
       number: confession.confessionNumber,
       reason: parsed.data.reason,
       details: parsed.data.details ?? null
-    });
+    }));
     return reply.status(201).send(report);
   });
 };
@@ -1346,20 +1366,20 @@ var moderationRoutes = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyPublished({
+        inBackground(notifyPublished({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number: publishedNumber
-        });
+        }));
       }
-      void notifyNewConfessionToUsers({
+      inBackground(notifyNewConfessionToUsers({
         confessionId: id,
         number: publishedNumber,
         content: confession.content,
         categoryEn: confession.category?.nameEn ?? null,
         categoryAm: confession.category?.nameAm ?? null,
         authorTelegramId: confession.author?.telegramId ?? null
-      });
+      }));
     } else if (action === "reject") {
       await prisma.$transaction(async (tx) => {
         await tx.confession.update({
@@ -1374,12 +1394,12 @@ var moderationRoutes = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyRejected({
+        inBackground(notifyRejected({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number,
           reason
-        });
+        }));
       }
     } else {
       await prisma.$transaction(async (tx) => {
@@ -1395,12 +1415,12 @@ var moderationRoutes = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyRevision({
+        inBackground(notifyRevision({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number,
           note
-        });
+        }));
       }
     }
     return { ok: true, id, action, status: action === "publish" ? "published" : action === "reject" ? "rejected" : "revision_requested", number };

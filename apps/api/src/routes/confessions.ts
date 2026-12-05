@@ -20,6 +20,7 @@ import {
   type MediaMime,
 } from '../media.js';
 import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyReceived } from '../notify.js';
+import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 
 function isAdmin(req: FastifyRequest): Promise<boolean> {
@@ -259,14 +260,14 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         select: { id: true, status: true, createdAt: true },
       });
       if (identity.isTelegram) {
-        void notifyReceived({ telegramId: user.telegramId, language: user.language });
+        inBackground(notifyReceived({ telegramId: user.telegramId, language: user.language }));
       }
-      void notifyAdminsNewSubmission({
+      inBackground(notifyAdminsNewSubmission({
         confessionId: confession.id,
         category: category?.nameEn ?? null,
         content: parsed.data.content,
         hasMedia: Boolean(media || uploaded),
-      });
+      }));
       return reply.status(201).send(confession);
     } catch (error) {
       // An inline file is removed with the failed confession. A direct upload is
@@ -378,12 +379,12 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     });
     // The confessor hears about replies; people never see who answered.
     if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
-      void notifyComment({
+      inBackground(notifyComment({
         telegramId: confession.author.telegramId,
         language: confession.author.language,
         number: confession.confessionNumber,
         body: parsed.data.content,
-      });
+      }));
     }
     return reply.status(201).send(comment);
   });
@@ -437,11 +438,11 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       },
       select: { id: true, status: true, createdAt: true },
     });
-    void notifyAdminsNewReport({
+    inBackground(notifyAdminsNewReport({
       number: confession.confessionNumber,
       reason: parsed.data.reason,
       details: parsed.data.details ?? null,
-    });
+    }));
     return reply.status(201).send(report);
   });
 };

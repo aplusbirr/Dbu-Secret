@@ -2,6 +2,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '@dbu/database';
 import { describeQueue } from '../queueDetails.js';
 import { broadcastToUsers, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
+import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 
 type Decision = 'publish' | 'reject' | 'revise';
@@ -181,20 +182,20 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyPublished({
+        inBackground(notifyPublished({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number: publishedNumber,
-        });
+        }));
       }
-      void notifyNewConfessionToUsers({
+      inBackground(notifyNewConfessionToUsers({
         confessionId: id,
         number: publishedNumber,
         content: confession.content,
         categoryEn: confession.category?.nameEn ?? null,
         categoryAm: confession.category?.nameAm ?? null,
         authorTelegramId: confession.author?.telegramId ?? null,
-      });
+      }));
     } else if (action === 'reject') {
       await prisma.$transaction(async (tx) => {
         await tx.confession.update({
@@ -209,12 +210,12 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyRejected({
+        inBackground(notifyRejected({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number,
           reason,
-        });
+        }));
       }
     } else {
       await prisma.$transaction(async (tx) => {
@@ -230,12 +231,12 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         });
       });
       if (confession.author && confession.author.telegramId > 0n) {
-        void notifyRevision({
+        inBackground(notifyRevision({
           telegramId: confession.author.telegramId,
           language: confession.author.language,
           number,
           note,
-        });
+        }));
       }
     }
 
