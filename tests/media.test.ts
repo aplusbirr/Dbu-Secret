@@ -470,4 +470,32 @@ describe('moderation queue details', () => {
     expect(third!.author).toBeNull();
     expect(JSON.stringify([first, second, third], (_key, value) => (typeof value === 'bigint' ? 'BIGINT' : value))).not.toContain('BIGINT');
   });
+
+  it('tells admins which Telegram account sent a post, and never a web visitor', async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      {
+        id: 'u-1',
+        telegramId: 700000001n,
+        isBanned: false,
+        createdAt: new Date('2026-11-01T08:00:00Z'),
+        telegramUsername: 'abebe_k',
+        telegramFirstName: 'Abebe',
+        telegramLastName: 'Kebede',
+      },
+      { id: 'u-2', telegramId: -5n, isBanned: false, createdAt: new Date('2026-12-01T08:00:00Z'), telegramUsername: null, telegramFirstName: null, telegramLastName: null },
+    ]);
+    prismaMock.confession.groupBy.mockResolvedValue([]);
+    const rows = [
+      { id: 'c-1', authorId: 'u-1', content: 'x', _count: { reports: 0 } },
+      { id: 'c-2', authorId: 'u-2', content: 'y', _count: { reports: 0 } },
+    ];
+
+    const [forAdmin, webForAdmin] = await describeQueue(rows, true);
+    expect(forAdmin!.author?.identity).toEqual({ userId: 'u-1', username: 'abebe_k', name: 'Abebe Kebede', telegramId: '700000001' });
+    expect(webForAdmin!.author).not.toHaveProperty('identity');
+
+    const [forModerator] = await describeQueue(rows);
+    expect(forModerator!.author).not.toHaveProperty('identity');
+    expect(JSON.stringify(forModerator)).not.toContain('abebe_k');
+  });
 });

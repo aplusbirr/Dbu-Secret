@@ -32,7 +32,10 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
     if (!(await activeAdmin(req, reply))) return reply;
   });
 
-  app.get('/queue', async () => {
+  app.get('/queue', async (req) => {
+    // The hook above already checked the token; this only reads the role. Admins see who sent each post.
+    const staff = await activeAdmin(req);
+    const identify = staff?.role === 'admin' || staff?.role === 'super_admin';
     const items = await prisma.confession.findMany({
       where: { status: { in: ['pending', 'under_review', 'revision_requested'] } },
       orderBy: { createdAt: 'asc' },
@@ -41,7 +44,7 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
         _count: { select: { reports: { where: { status: 'open' } } } },
       },
     });
-    return describeQueue(items);
+    return describeQueue(items, identify);
   });
 
   app.get('/history', async () => {

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BOT_MENU_CONFIG,
   validateBotMenuConfig,
@@ -178,6 +178,8 @@ interface AuthorSummary {
   joinedAt: string;
   banned: boolean;
   posts: PostTally;
+  /** Only admins get this: which Telegram account sent the post. */
+  identity?: { userId: string; username: string | null; name: string | null; telegramId: string };
 }
 
 interface QueueItem {
@@ -648,11 +650,13 @@ function PostFacts({
   lang,
   onSenderBan,
   senderBanBusy = false,
+  senderTools,
 }: {
   item: QueueItem;
   lang: Lang;
   onSenderBan?: () => void;
   senderBanBusy?: boolean;
+  senderTools?: ReactNode;
 }) {
   const am = lang === 'am';
   const characters = [...item.content].length;
@@ -677,12 +681,13 @@ function PostFacts({
       </div>
       {author && (
         <div className="post-facts-wide post-facts-sender">
-          <dt>{am ? 'ላኪ (ማንነቱ አይታይም)' : 'Sender (identity hidden)'}</dt>
+          <dt>{author.identity ? (am ? 'ላኪ (ለአስተዳዳሪዎች ብቻ)' : 'Sender (admins only)') : am ? 'ላኪ (ማንነቱ አይታይም)' : 'Sender (identity hidden)'}</dt>
           <dd data-warn={troubled}>
             <KindBadge kind={author.source} am={am} />
             {author.banned && <span className="post-facts-badge">{am ? 'ታግዷል' : 'Banned'}</span>}
             {senderLine(author, am)}
           </dd>
+          {senderTools}
           {onSenderBan && (
             <button
               type="button"
@@ -1451,13 +1456,13 @@ export default function App() {
     setBotMessages((prev) => (id in prev ? { ...prev, [id]: { text, status: 'editing' } } : prev));
 
   /* Sends one person a message from the team through the bot. The API audit-logs each delivered message. */
-  const sendBotMessage = async (user: ManagedUser) => {
-    const draft = botMessages[user.id];
+  const sendBotMessage = async (userId: string) => {
+    const draft = botMessages[userId];
     if (!token || !draft || !draft.text.trim() || draft.status === 'sending') return;
-    setBotMessages((prev) => ({ ...prev, [user.id]: { ...draft, status: 'sending', note: undefined } }));
+    setBotMessages((prev) => ({ ...prev, [userId]: { ...draft, status: 'sending', note: undefined } }));
     let note: string;
     try {
-      const res = await fetch(`${API}/staff/users/${encodeURIComponent(user.id)}/message`, {
+      const res = await fetch(`${API}/staff/users/${encodeURIComponent(userId)}/message`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ text: draft.text }),
@@ -1471,7 +1476,7 @@ export default function App() {
         throw new Error(body?.error?.message ?? `Message failed (${res.status})`);
       }
       if (body.delivered) {
-        closeBotMessage(user.id);
+        closeBotMessage(userId);
         showToast(copy.messageDelivered);
         return;
       }
@@ -1481,9 +1486,116 @@ export default function App() {
       note = err instanceof Error ? err.message : 'Message failed.';
     }
     setBotMessages((prev) => {
-      const current = prev[user.id];
-      return current ? { ...prev, [user.id]: { ...current, status: 'failed', note } } : prev;
+      const current = prev[userId];
+      return current ? { ...prev, [userId]: { ...current, status: 'failed', note } } : prev;
     });
+  };
+
+  /* The message box shared by the Users list and the review dialog. */
+  const botComposer = (userId: string, who: string, composerId: string) => {
+    const draft = botMessages[userId];
+    if (!draft) return null;
+    return (
+      <form
+        id={composerId}
+        className="bot-composer"
+        data-status={draft.status}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendBotMessage(userId);
+        }}
+      >
+        <label className="bot-composer-label" htmlFor={`${composerId}-text`}>
+          {copy.botComposerLabel(who)}
+        </label>
+        <textarea
+          id={`${composerId}-text`}
+          className="field-input bot-composer-text"
+          rows={3}
+          maxLength={1000}
+          value={draft.text}
+          placeholder={copy.botComposerPlaceholder}
+          disabled={draft.status === 'sending'}
+          autoFocus
+          onChange={(e) => editBotMessage(userId, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void sendBotMessage(userId);
+            }
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              closeBotMessage(userId);
+            }
+          }}
+        />
+        <p className="bot-composer-hint">{copy.botComposerHint}</p>
+        {draft.status === 'failed' && draft.note && (
+          <p className="bot-composer-note" role="alert">{draft.note}</p>
+        )}
+        <div className="bot-composer-foot">
+          <span className="bot-composer-count" aria-live="polite">{draft.text.length}/1000</span>
+          <button type="button" className="pill-btn" onClick={() => closeBotMessage(userId)}>
+            {copy.cancel}
+          </button>
+          <button
+            type="submit"
+            className="admin-cta bot-composer-send"
+            disabled={!draft.text.trim() || draft.status === 'sending'}
+          >
+            {draft.status === 'sending' ? copy.sending : copy.send}
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  /* Who sent a post, with ways to reach them. Admins only: the API sends `identity` to no one else. */
+  const senderTools = (identity: NonNullable<AuthorSummary['identity']>): ReactNode => {
+    const title = identity.name ?? (identity.username ? `@${identity.username}` : copy.unknownName);
+    const chatLink = identity.username
+      ? `https://t.me/${encodeURIComponent(identity.username)}`
+      : `tg://user?id=${encodeURIComponent(identity.telegramId)}`;
+    const composerId = `review-message-${identity.userId}`;
+    const open = Boolean(botMessages[identity.userId]);
+    return (
+      <div className="post-facts-identity">
+        <div className="managed-user-title">
+          <strong data-unknown={!identity.name && !identity.username}>{title}</strong>
+          {identity.username ? (
+            <a className="user-handle" href={chatLink} target="_blank" rel="noopener noreferrer">@{identity.username}</a>
+          ) : (
+            <span className="user-handle" data-none="true">{copy.noUsername}</span>
+          )}
+          <span className="user-tgid">ID {identity.telegramId}</span>
+        </div>
+        <div className="managed-user-actions">
+          <a
+            className="pill-btn user-action-btn"
+            data-tone="tg"
+            href={chatLink}
+            target={identity.username ? '_blank' : undefined}
+            rel="noopener noreferrer"
+            title={identity.username ? copy.messageLinkHint : copy.messageLinkHintNoUsername}
+          >
+            <ChatIcon />
+            <span>{copy.messageLink}</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+          <button
+            type="button"
+            className="pill-btn user-action-btn"
+            aria-expanded={open}
+            aria-controls={open ? composerId : undefined}
+            onClick={() => (open ? closeBotMessage(identity.userId) : openBotMessage(identity.userId))}
+          >
+            <BotIcon />
+            <span>{copy.sendViaBot}</span>
+          </button>
+        </div>
+        {botComposer(identity.userId, title, composerId)}
+      </div>
+    );
   };
 
   const hideTelegramAccount = (id: string) => {
@@ -2739,56 +2851,7 @@ export default function App() {
                           {user.isBanned ? copy.unbanUser : copy.banUser}
                         </button>
                       </div>
-                      {draft && (
-                        <form
-                          id={composerId}
-                          className="bot-composer"
-                          data-status={draft.status}
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void sendBotMessage(user);
-                          }}
-                        >
-                          <label className="bot-composer-label" htmlFor={`${composerId}-text`}>
-                            {copy.botComposerLabel(title)}
-                          </label>
-                          <textarea
-                            id={`${composerId}-text`}
-                            className="field-input bot-composer-text"
-                            rows={3}
-                            maxLength={1000}
-                            value={draft.text}
-                            placeholder={copy.botComposerPlaceholder}
-                            disabled={draft.status === 'sending'}
-                            autoFocus
-                            onChange={(e) => editBotMessage(user.id, e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                                e.preventDefault();
-                                void sendBotMessage(user);
-                              }
-                              if (e.key === 'Escape') closeBotMessage(user.id);
-                            }}
-                          />
-                          <p className="bot-composer-hint">{copy.botComposerHint}</p>
-                          {draft.status === 'failed' && draft.note && (
-                            <p className="bot-composer-note" role="alert">{draft.note}</p>
-                          )}
-                          <div className="bot-composer-foot">
-                            <span className="bot-composer-count" aria-live="polite">{draft.text.length}/1000</span>
-                            <button type="button" className="pill-btn" onClick={() => closeBotMessage(user.id)}>
-                              {copy.cancel}
-                            </button>
-                            <button
-                              type="submit"
-                              className="admin-cta bot-composer-send"
-                              disabled={!draft.text.trim() || draft.status === 'sending'}
-                            >
-                              {draft.status === 'sending' ? copy.sending : copy.send}
-                            </button>
-                          </div>
-                        </form>
-                      )}
+                      {botComposer(user.id, title, composerId)}
                       {lookup && (
                         <TelegramAccountPanel
                           id={panelId}
@@ -3788,6 +3851,7 @@ export default function App() {
               lang={lang}
               onSenderBan={canManageUsers && reviewTarget.author ? () => void changeSenderBan(reviewTarget) : undefined}
               senderBanBusy={senderBanBusy}
+              senderTools={canManageUsers && reviewTarget.author?.identity ? senderTools(reviewTarget.author.identity) : undefined}
             />
 
             <div className="review-actions">

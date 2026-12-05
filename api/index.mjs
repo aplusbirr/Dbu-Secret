@@ -1337,29 +1337,47 @@ async function postTallies(authorIds) {
   }
   return tallies;
 }
-async function authorSummaries(authorIds) {
+async function authorSummaries(authorIds, identify) {
   const summaries = /* @__PURE__ */ new Map();
   if (authorIds.length === 0) return summaries;
   const [users, tallies] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: authorIds } },
-      select: { id: true, telegramId: true, isBanned: true, createdAt: true }
+      select: {
+        id: true,
+        telegramId: true,
+        isBanned: true,
+        createdAt: true,
+        telegramUsername: true,
+        telegramFirstName: true,
+        telegramLastName: true
+      }
     }),
     postTallies(authorIds)
   ]);
   for (const user of users) {
+    const telegram = user.telegramId > 0n;
     summaries.set(user.id, {
-      source: user.telegramId > 0n ? "telegram" : "web",
+      source: telegram ? "telegram" : "web",
       joinedAt: user.createdAt.toISOString(),
       banned: user.isBanned,
-      posts: tallies.get(user.id) ?? emptyTally()
+      posts: tallies.get(user.id) ?? emptyTally(),
+      // Web visitors have nothing to identify them by.
+      ...identify && telegram ? {
+        identity: {
+          userId: user.id,
+          username: user.telegramUsername,
+          name: [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ") || null,
+          telegramId: String(user.telegramId)
+        }
+      } : {}
     });
   }
   return summaries;
 }
-async function describeQueue(items) {
+async function describeQueue(items, identify = false) {
   const authorIds = [...new Set(items.map((item) => item.authorId).filter((id) => Boolean(id)))];
-  const authors = await authorSummaries(authorIds);
+  const authors = await authorSummaries(authorIds, identify);
   return Promise.all(
     items.map(async ({ authorId, ...item }) => ({
       ...item,
@@ -1391,7 +1409,9 @@ var moderationRoutes = async (app) => {
   app.addHook("onRequest", async (req, reply) => {
     if (!await activeAdmin(req, reply)) return reply;
   });
-  app.get("/queue", async () => {
+  app.get("/queue", async (req) => {
+    const staff = await activeAdmin(req);
+    const identify = staff?.role === "admin" || staff?.role === "super_admin";
     const items = await prisma.confession.findMany({
       where: { status: { in: ["pending", "under_review", "revision_requested"] } },
       orderBy: { createdAt: "asc" },
@@ -1400,7 +1420,7 @@ var moderationRoutes = async (app) => {
         _count: { select: { reports: { where: { status: "open" } } } }
       }
     });
-    return describeQueue(items);
+    return describeQueue(items, identify);
   });
   app.get("/history", async () => {
     return prisma.confession.findMany({

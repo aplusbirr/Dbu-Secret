@@ -10,13 +10,23 @@ export interface PostTally {
   waiting: number;
 }
 
-/** What staff may know about whoever sent a confession. It never identifies them. */
+/** Who a Telegram account is. Only sent to admins, never to moderators. */
+export interface AuthorIdentity {
+  /** The user id the staff user routes take, so an admin can message them. */
+  userId: string;
+  username: string | null;
+  name: string | null;
+  telegramId: string;
+}
+
+/** What moderators may know about whoever sent a confession. It never identifies them; admins also get `identity`. */
 export interface AuthorSummary {
   source: 'telegram' | 'web';
   joinedAt: string;
   banned: boolean;
   /** Every confession from this author, including the one being reviewed. */
   posts: PostTally;
+  identity?: AuthorIdentity;
 }
 
 interface QueueRow {
@@ -52,22 +62,42 @@ export async function postTallies(authorIds: string[]): Promise<Map<string, Post
   return tallies;
 }
 
-async function authorSummaries(authorIds: string[]): Promise<Map<string, AuthorSummary>> {
+async function authorSummaries(authorIds: string[], identify: boolean): Promise<Map<string, AuthorSummary>> {
   const summaries = new Map<string, AuthorSummary>();
   if (authorIds.length === 0) return summaries;
   const [users, tallies] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: authorIds } },
-      select: { id: true, telegramId: true, isBanned: true, createdAt: true },
+      select: {
+        id: true,
+        telegramId: true,
+        isBanned: true,
+        createdAt: true,
+        telegramUsername: true,
+        telegramFirstName: true,
+        telegramLastName: true,
+      },
     }),
     postTallies(authorIds),
   ]);
   for (const user of users) {
+    const telegram = user.telegramId > 0n;
     summaries.set(user.id, {
-      source: user.telegramId > 0n ? 'telegram' : 'web',
+      source: telegram ? 'telegram' : 'web',
       joinedAt: user.createdAt.toISOString(),
       banned: user.isBanned,
       posts: tallies.get(user.id) ?? emptyTally(),
+      // Web visitors have nothing to identify them by.
+      ...(identify && telegram
+        ? {
+            identity: {
+              userId: user.id,
+              username: user.telegramUsername,
+              name: [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(' ') || null,
+              telegramId: String(user.telegramId),
+            },
+          }
+        : {}),
     });
   }
   return summaries;
@@ -76,11 +106,12 @@ async function authorSummaries(authorIds: string[]): Promise<Map<string, AuthorS
 /**
  * Everything a moderator needs to judge a waiting confession: the attachment
  * with a direct link, the open report count, and the author's track record.
- * The raw author id is left out, so posts cannot be linked to one person.
+ * The raw author id is left out, so moderators cannot link posts to one person.
+ * Admins pass `identify` to also see which Telegram account sent each post.
  */
-export async function describeQueue<T extends QueueRow>(items: T[]) {
+export async function describeQueue<T extends QueueRow>(items: T[], identify = false) {
   const authorIds = [...new Set(items.map((item) => item.authorId).filter((id): id is string => Boolean(id)))];
-  const authors = await authorSummaries(authorIds);
+  const authors = await authorSummaries(authorIds, identify);
   return Promise.all(
     items.map(async ({ authorId, ...item }) => ({
       ...item,

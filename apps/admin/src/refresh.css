@@ -2260,3 +2260,32 @@ a.user-handle:hover {
     height: 40px;
   }
 }
+
+/* ---------- who sent a post, for admins in the review dialog ---------- */
+
+.post-facts-identity {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--tg-blue) 22%, var(--hairline));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tg-blue) 5%, var(--surface-sunk));
+}
+
+.post-facts-identity .managed-user-title {
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.post-facts-identity .managed-user-actions {
+  justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  .post-facts-identity .managed-user-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
