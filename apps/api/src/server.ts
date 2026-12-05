@@ -8,6 +8,7 @@ import { prisma } from '@dbu/database';
 import { authRoutes } from './routes/auth.js';
 import { confessionRoutes } from './routes/confessions.js';
 import { moderationRoutes } from './routes/moderation.js';
+import { broadcastDraftRoutes } from './routes/broadcastDrafts.js';
 import { reportRoutes } from './routes/reports.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { telegramRoutes } from './routes/telegram.js';
@@ -51,6 +52,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(authRoutes, { prefix: '/api/v1/auth' });
   await app.register(confessionRoutes, { prefix: '/api/v1/confessions' });
   await app.register(moderationRoutes, { prefix: '/api/v1/moderation' });
+  await app.register(broadcastDraftRoutes, { prefix: '/api/v1/moderation/broadcast/drafts' });
   await app.register(reportRoutes, { prefix: '/api/v1/reports' });
   await app.register(analyticsRoutes, { prefix: '/api/v1/analytics' });
   await app.register(telegramRoutes, { prefix: '/api/v1/telegram' });

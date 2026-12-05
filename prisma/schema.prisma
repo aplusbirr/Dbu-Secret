@@ -126,6 +126,21 @@ model BotMenuSetting {
   @@map("bot_menu_settings")
 }
 
+/// A broadcast an admin is still preparing. Shared by every admin; nothing is sent from here.
+model BroadcastDraft {
+  id        String   @id @default(uuid())
+  title     String   @default("")
+  message   String   @default("")
+  audience  String   @default("all")
+  /// Username of the admin who last saved it.
+  updatedBy String?  @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([updatedAt])
+  @@map("broadcast_drafts")
+}
+
 model Report {
   id           String       @id @default(uuid())
   confessionId String       @map("confession_id")

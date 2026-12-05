@@ -18,6 +18,18 @@ import {
 } from './icons';
 import { API, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
+import {
+  BlanksWarning,
+  BotMenuPreview,
+  BotMenuStyles,
+  DraftsPanel,
+  TelegramPreview,
+  TemplatePicker,
+  outreachCopy,
+  useBroadcastDrafts,
+  type BroadcastDraft,
+} from './Outreach';
+import { fillTemplate, findBlanks, type BroadcastTemplate } from './outreachData';
 
 type Lang = 'en' | 'am';
 type Section = 'overview' | 'queue' | 'reports' | 'history' | 'replies' | 'users' | 'staff' | 'broadcast' | 'buttons';
@@ -352,6 +364,9 @@ const ACTION_LABELS: Record<string, { en: string; am: string }> = {
   view_confession_comments: { en: 'Replies on a confession viewed', am: 'የኑዛዜ ምላሾች ታይተዋል' },
   remove_comment: { en: 'Reply removed', am: 'ምላሽ ተወግዷል' },
   remove_confession: { en: 'Confession deleted', am: 'ኑዛዜ ተሰርዟል' },
+  create_broadcast_draft: { en: 'Broadcast draft saved', am: 'የመልእክት ረቂቅ ተቀምጧል' },
+  update_broadcast_draft: { en: 'Broadcast draft edited', am: 'የመልእክት ረቂቅ ተስተካክሏል' },
+  delete_broadcast_draft: { en: 'Broadcast draft deleted', am: 'የመልእክት ረቂቅ ተሰርዟል' },
   message_user: { en: 'Message sent to a user', am: 'ለተጠቃሚ መልእክት ተልኳል' },
   create_admin: { en: 'Staff account created', am: 'የሰራተኛ አካውንት ተፈጥሯል' },
   activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
@@ -857,6 +872,10 @@ export default function App() {
   const [botMenuConfig, setBotMenuConfig] = useState<BotMenuConfig>(DEFAULT_BOT_MENU_CONFIG);
   const [botMenuLoading, setBotMenuLoading] = useState(false);
   const [botMenuSaving, setBotMenuSaving] = useState(false);
+  /* The bot menu as last loaded from or saved to the server, to spot unsaved edits. */
+  const [botMenuSaved, setBotMenuSaved] = useState<BotMenuConfig>(DEFAULT_BOT_MENU_CONFIG);
+  /* The saved draft the broadcast form was opened from, as last saved. */
+  const [openDraft, setOpenDraft] = useState<BroadcastDraft | null>(null);
 
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
@@ -956,6 +975,7 @@ export default function App() {
     setBroadcastCounts(null);
     setBroadcastProgress(null);
     setBroadcastResult(null);
+    setOpenDraft(null);
     setSection('overview');
     seenQueueRef.current = null;
     seenReportsRef.current = null;
@@ -1213,7 +1233,10 @@ export default function App() {
         if (!res.ok) throw new Error(body?.error?.message ?? `Could not load bot buttons (${res.status})`);
         const result = validateBotMenuConfig(body);
         if (!result.ok) throw new Error(result.message);
-        if (active) setBotMenuConfig(result.config);
+        if (active) {
+          setBotMenuConfig(result.config);
+          setBotMenuSaved(result.config);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Could not load bot buttons.');
@@ -1714,6 +1737,66 @@ export default function App() {
     }
   };
 
+  const broadcastDrafts = useBroadcastDrafts({
+    token,
+    lang,
+    enabled: section === 'broadcast' && (adminProfile?.role === 'admin' || adminProfile?.role === 'super_admin'),
+    onUnauthorized: signOut,
+    onError: setError,
+  });
+  const outreach = outreachCopy(lang);
+  const broadcastText = { title: broadcastTitle.trim(), message: broadcastMessage.trim(), audience: broadcastAudience };
+  const broadcastHasText = Boolean(broadcastText.title || broadcastText.message);
+  const broadcastDirty = openDraft
+    ? openDraft.title !== broadcastText.title ||
+      openDraft.message !== broadcastText.message ||
+      openDraft.audience !== broadcastText.audience
+    : broadcastHasText;
+  const broadcastBlanks = findBlanks(`${broadcastTitle}\n${broadcastMessage}`);
+
+  const setBroadcastForm = (title: string, message: string, audience: BroadcastAudience = broadcastAudience) => {
+    setBroadcastTitle(title.slice(0, 100));
+    setBroadcastMessage(message.slice(0, 3900));
+    setBroadcastAudience(audience);
+    setBroadcastConfirmed(false);
+    setBroadcastResult(null);
+  };
+
+  /* A template starts a new message, written for the audience picked right now. */
+  const pickTemplate = (template: BroadcastTemplate) => {
+    if (broadcastHasText && !window.confirm(outreach.confirmReplace)) return;
+    const filled = fillTemplate(template, broadcastAudience);
+    setOpenDraft(null);
+    setBroadcastForm(filled.title, filled.message);
+  };
+
+  const openSavedDraft = (draft: BroadcastDraft) => {
+    if (broadcastDirty && broadcastHasText && !window.confirm(outreach.confirmOpenDraft)) return;
+    setOpenDraft(draft);
+    setBroadcastForm(draft.title, draft.message, draft.audience);
+  };
+
+  const startNewBroadcast = () => {
+    if (broadcastDirty && broadcastHasText && !window.confirm(outreach.confirmNewMessage)) return;
+    setOpenDraft(null);
+    setBroadcastForm('', '');
+  };
+
+  const saveBroadcastDraft = async (asNew: boolean) => {
+    const saved = await broadcastDrafts.save(broadcastText, asNew ? null : openDraft?.id ?? null);
+    if (!saved) return;
+    setOpenDraft(saved);
+    showToast(outreach.draftSaved);
+  };
+
+  /* Deleting the open draft keeps its text in the form, as a new unsaved message. */
+  const deleteBroadcastDraft = async (draft: BroadcastDraft) => {
+    if (!window.confirm(outreach.confirmDeleteDraft(draft.title || outreach.untitled))) return;
+    if (!(await broadcastDrafts.remove(draft.id))) return;
+    if (openDraft?.id === draft.id) setOpenDraft(null);
+    showToast(outreach.draftDeleted);
+  };
+
   const updateBotMenuButton = (id: BotMenuButtonId, changes: Partial<BotMenuButton>) => {
     setBotMenuConfig((current) => ({
       buttons: current.buttons.map((button) => button.id === id ? { ...button, ...changes } : button),
@@ -1746,6 +1829,7 @@ export default function App() {
       const saved = validateBotMenuConfig(body?.config);
       if (!saved.ok) throw new Error(saved.message);
       setBotMenuConfig(saved.config);
+      setBotMenuSaved(saved.config);
       showToast(langRef.current === 'am' ? 'የቦት ቁልፎች ተቀምጠዋል' : 'Bot buttons saved');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save bot buttons.');
@@ -2518,6 +2602,9 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
   const userPages = Math.max(1, Math.ceil(managedUsersTotal / 25));
+  const botMenuDirty = JSON.stringify(botMenuConfig.buttons) !== JSON.stringify(botMenuSaved.buttons);
+  // The server refuses a menu with both Open and Write switched off.
+  const botMenuPrimaryOff = !botMenuConfig.buttons.some((button) => (button.id === 'open' || button.id === 'write') && button.enabled);
   const botButtonNames: Record<BotMenuButtonId, string> = {
     open: copy.botButtonOpen,
     write: copy.botButtonWrite,
@@ -3030,63 +3117,93 @@ export default function App() {
             {botMenuLoading ? (
               <div className="admin-empty" role="status">{copy.botButtonsLoading}</div>
             ) : (
-              <form className="bot-menu-form" onSubmit={(e) => void saveBotMenu(e)}>
-                <div className="bot-menu-button-list">
-                  {botMenuConfig.buttons.map((button) => (
-                    <article className="bot-menu-button-row" key={button.id}>
-                      <label className="bot-menu-toggle">
-                        <input
-                          type="checkbox"
-                          checked={button.enabled}
-                          disabled={botMenuSaving}
-                          onChange={(e) => updateBotMenuButton(button.id, { enabled: e.target.checked })}
-                        />
-                        <span>
-                          <strong>{botButtonNames[button.id]}</strong>
-                          <small>{copy.buttonEnabled}</small>
-                        </span>
-                      </label>
-                      <label className="field">
-                        <span>{copy.englishLabel}</span>
-                        <input
-                          className="field-input"
-                          value={button.labelEn}
-                          maxLength={64}
-                          required
-                          disabled={botMenuSaving}
-                          onChange={(e) => updateBotMenuButton(button.id, { labelEn: e.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>{copy.amharicLabel}</span>
-                        <input
-                          className="field-input"
-                          value={button.labelAm}
-                          maxLength={64}
-                          required
-                          disabled={botMenuSaving}
-                          onChange={(e) => updateBotMenuButton(button.id, { labelAm: e.target.value })}
-                        />
-                      </label>
-                    </article>
-                  ))}
+              <>
+                <BotMenuStyles lang={lang} current={botMenuConfig} disabled={botMenuSaving} onApply={setBotMenuConfig} />
+                <div className="outreach-split">
+                  <form className="bot-menu-form" onSubmit={(e) => void saveBotMenu(e)}>
+                    <div className="bot-menu-button-list">
+                      {botMenuConfig.buttons.map((button) => (
+                        <article className="bot-menu-button-row" key={button.id} data-off={!button.enabled}>
+                          <label className="bot-menu-toggle">
+                            <input
+                              type="checkbox"
+                              checked={button.enabled}
+                              disabled={botMenuSaving}
+                              onChange={(e) => updateBotMenuButton(button.id, { enabled: e.target.checked })}
+                            />
+                            <span>
+                              <strong>{botButtonNames[button.id]}</strong>
+                              <small>{copy.buttonEnabled}</small>
+                            </span>
+                          </label>
+                          <label className="field">
+                            <span>
+                              {copy.englishLabel}
+                              <small className="bot-label-count">{button.labelEn.length}/64</small>
+                            </span>
+                            <input
+                              className="field-input"
+                              value={button.labelEn}
+                              maxLength={64}
+                              required
+                              disabled={botMenuSaving}
+                              onChange={(e) => updateBotMenuButton(button.id, { labelEn: e.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>
+                              {copy.amharicLabel}
+                              <small className="bot-label-count">{button.labelAm.length}/64</small>
+                            </span>
+                            <input
+                              className="field-input"
+                              value={button.labelAm}
+                              maxLength={64}
+                              required
+                              disabled={botMenuSaving}
+                              onChange={(e) => updateBotMenuButton(button.id, { labelAm: e.target.value })}
+                            />
+                          </label>
+                        </article>
+                      ))}
+                    </div>
+                    {botMenuPrimaryOff && <p className="outreach-warning" role="alert">{outreach.primaryOff}</p>}
+                    <div className="bot-menu-actions">
+                      <button
+                        type="submit"
+                        className="admin-cta"
+                        disabled={botMenuSaving || botMenuLoading || !botMenuDirty || botMenuPrimaryOff}
+                      >
+                        {botMenuSaving ? copy.savingBotButtons : copy.saveBotButtons}
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        disabled={botMenuSaving || !botMenuDirty}
+                        onClick={() => setBotMenuConfig({ buttons: botMenuSaved.buttons.map((button) => ({ ...button })) })}
+                      >
+                        {outreach.undoChanges}
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        disabled={botMenuSaving}
+                        onClick={() => setBotMenuConfig({
+                          buttons: DEFAULT_BOT_MENU_CONFIG.buttons.map((button) => ({ ...button })),
+                        })}
+                      >
+                        {copy.resetBotButtons}
+                      </button>
+                      <span className="draft-status-state" data-dirty={botMenuDirty}>
+                        {botMenuDirty ? outreach.unsaved : outreach.saved}
+                      </span>
+                    </div>
+                  </form>
+                  <aside className="outreach-aside">
+                    <BotMenuPreview lang={lang} config={botMenuConfig} />
+                  </aside>
                 </div>
-                <div className="bot-menu-actions">
-                  <button type="submit" className="admin-cta" disabled={botMenuSaving || botMenuLoading}>
-                    {botMenuSaving ? copy.savingBotButtons : copy.saveBotButtons}
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={botMenuSaving}
-                    onClick={() => setBotMenuConfig({
-                      buttons: DEFAULT_BOT_MENU_CONFIG.buttons.map((button) => ({ ...button })),
-                    })}
-                  >
-                    {copy.resetBotButtons}
-                  </button>
-                </div>
-              </form>
+              </>
             )}
           </section>
         )}
@@ -3103,120 +3220,183 @@ export default function App() {
               </span>
             </div>
 
-            <form className="broadcast-form" onSubmit={(e) => void sendBroadcast(e)}>
-              <label className="field">
-                <span>{copy.broadcastAudience}</span>
-                <select
-                  className="field-input"
-                  value={broadcastAudience}
-                  onChange={(e) => {
-                    setBroadcastAudience(e.target.value as BroadcastAudience);
-                    setBroadcastConfirmed(false);
-                    setBroadcastResult(null);
-                  }}
-                >
-                  <option value="all">{copy.allTelegramUsers}</option>
-                  <option value="en">{copy.englishUsers}</option>
-                  <option value="am">{copy.amharicUsers}</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>{copy.messageTitle}</span>
-                <input
-                  className="field-input"
-                  value={broadcastTitle}
-                  maxLength={100}
-                  onChange={(e) => {
-                    setBroadcastTitle(e.target.value);
-                    setBroadcastConfirmed(false);
-                    setBroadcastResult(null);
-                  }}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>{copy.messageBody}</span>
-                <textarea
-                  className="broadcast-textarea"
-                  value={broadcastMessage}
-                  maxLength={3900}
-                  rows={7}
-                  onChange={(e) => {
-                    setBroadcastMessage(e.target.value);
-                    setBroadcastConfirmed(false);
-                    setBroadcastResult(null);
-                  }}
-                  required
-                />
-                <small className="broadcast-count">{broadcastMessage.length}/3900</small>
-              </label>
+            <div className="outreach-top">
+              <TemplatePicker lang={lang} disabled={broadcastSending} onPick={pickTemplate} />
+              <DraftsPanel
+                lang={lang}
+                items={broadcastDrafts.items}
+                loading={broadcastDrafts.loading}
+                busy={broadcastDrafts.busy || broadcastSending}
+                openId={openDraft?.id ?? null}
+                onOpen={openSavedDraft}
+                onDelete={(draft) => void deleteBroadcastDraft(draft)}
+              />
+            </div>
 
-              <div className="broadcast-preview">
-                <strong>{copy.broadcastPreview}</strong>
-                <article>
-                  <b>{broadcastTitle.trim() || copy.messageTitle}</b>
-                  <p>{broadcastMessage.trim() || copy.messageBody}</p>
-                  <span>✨ Open DBU Secret</span>
-                </article>
-              </div>
+            <div className="outreach-split">
+              <form className="broadcast-form" onSubmit={(e) => void sendBroadcast(e)}>
+                <div className="draft-status">
+                  <strong className="draft-status-name">
+                    {openDraft ? outreach.editingDraft(openDraft.title || outreach.untitled) : outreach.newMessage}
+                  </strong>
+                  {broadcastHasText && (
+                    <span className="draft-status-state" data-dirty={broadcastDirty}>
+                      {broadcastDirty ? outreach.unsaved : outreach.saved}
+                    </span>
+                  )}
+                  {(openDraft || broadcastHasText) && (
+                    <button type="button" className="pill-btn" disabled={broadcastSending} onClick={startNewBroadcast}>
+                      {outreach.newMessage}
+                    </button>
+                  )}
+                </div>
 
-              <label className="broadcast-confirm">
-                <input
-                  type="checkbox"
-                  checked={broadcastConfirmed}
-                  onChange={(e) => setBroadcastConfirmed(e.target.checked)}
-                />
-                <span>{copy.confirmBroadcast}</span>
-              </label>
-
-              {broadcastCounts?.[broadcastAudience] === 0 && !broadcastLoading && (
-                <p className="broadcast-empty">{copy.noRecipients}</p>
-              )}
-
-              {broadcastSending && broadcastProgress && (
-                <div className="broadcast-live-progress" role="status" aria-live="polite">
-                  <div className="broadcast-progress-label">
-                    <strong>{copy.sendingBroadcast}</strong>
-                    <span>{broadcastProgress.processed}/{broadcastProgress.targeted}</span>
-                  </div>
-                  <div
-                    className="broadcast-progress-track"
-                    role="progressbar"
-                    aria-valuemin={0}
-                    aria-valuemax={broadcastProgress.targeted}
-                    aria-valuenow={broadcastProgress.processed}
-                  >
-                    <i
-                      style={{
-                        width: `${broadcastProgress.targeted
-                          ? Math.min(100, (broadcastProgress.processed / broadcastProgress.targeted) * 100)
-                          : 100}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="broadcast-result">
-                    <span>{copy.processed}: {broadcastProgress.processed}</span>
-                    <span>{copy.delivered}: {broadcastProgress.sent}</span>
-                    <span data-failed={broadcastProgress.failed > 0}>{copy.failed}: {broadcastProgress.failed}</span>
+                <div className="field">
+                  <span>{copy.broadcastAudience}</span>
+                  <div className="admin-seg broadcast-audience" role="tablist" aria-label={copy.broadcastAudience}>
+                    {(['all', 'en', 'am'] as BroadcastAudience[]).map((key) => (
+                      <button
+                        type="button"
+                        key={key}
+                        role="tab"
+                        aria-selected={broadcastAudience === key}
+                        className="admin-seg-btn"
+                        disabled={broadcastSending}
+                        onClick={() => {
+                          setBroadcastAudience(key);
+                          setBroadcastConfirmed(false);
+                          setBroadcastResult(null);
+                        }}
+                      >
+                        <span>{key === 'all' ? copy.allTelegramUsers : key === 'en' ? copy.englishUsers : copy.amharicUsers}</span>
+                        {broadcastCounts && <span className="admin-seg-count">{broadcastCounts[key]}</span>}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
+                <label className="field">
+                  <span>{copy.messageTitle}</span>
+                  <input
+                    className="field-input"
+                    value={broadcastTitle}
+                    maxLength={100}
+                    onChange={(e) => {
+                      setBroadcastTitle(e.target.value);
+                      setBroadcastConfirmed(false);
+                      setBroadcastResult(null);
+                    }}
+                    required
+                  />
+                  <small className="broadcast-count">{broadcastTitle.length}/100</small>
+                </label>
+                <label className="field">
+                  <span>{copy.messageBody}</span>
+                  <textarea
+                    className="broadcast-textarea"
+                    value={broadcastMessage}
+                    maxLength={3900}
+                    rows={9}
+                    onChange={(e) => {
+                      setBroadcastMessage(e.target.value);
+                      setBroadcastConfirmed(false);
+                      setBroadcastResult(null);
+                    }}
+                    required
+                  />
+                  <small className="broadcast-count">{broadcastMessage.length}/3900</small>
+                </label>
 
-              <button
-                className="admin-cta"
-                type="submit"
-                disabled={
-                  broadcastSending ||
-                  broadcastLoading ||
-                  !broadcastConfirmed ||
-                  !broadcastTitle.trim() ||
-                  !broadcastMessage.trim() ||
-                  (broadcastCounts?.[broadcastAudience] ?? 0) === 0
-                }
-              >
-                {broadcastSending ? copy.sendingBroadcast : `${copy.sendBroadcast} (${broadcastCounts?.[broadcastAudience] ?? 0})`}
-              </button>
-            </form>
+                <BlanksWarning lang={lang} blanks={broadcastBlanks} />
+
+                <div className="draft-actions">
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    disabled={!broadcastHasText || broadcastDrafts.busy || broadcastSending || (openDraft !== null && !broadcastDirty)}
+                    onClick={() => void saveBroadcastDraft(false)}
+                  >
+                    {broadcastDrafts.busy ? outreach.savingDraft : outreach.saveDraft}
+                  </button>
+                  {openDraft && (
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      disabled={!broadcastHasText || broadcastDrafts.busy || broadcastSending}
+                      onClick={() => void saveBroadcastDraft(true)}
+                    >
+                      {outreach.saveAsNew}
+                    </button>
+                  )}
+                </div>
+
+                <label className="broadcast-confirm">
+                  <input
+                    type="checkbox"
+                    checked={broadcastConfirmed}
+                    onChange={(e) => setBroadcastConfirmed(e.target.checked)}
+                  />
+                  <span>{copy.confirmBroadcast}</span>
+                </label>
+
+                {broadcastCounts?.[broadcastAudience] === 0 && !broadcastLoading && (
+                  <p className="broadcast-empty">{copy.noRecipients}</p>
+                )}
+
+                {broadcastSending && broadcastProgress && (
+                  <div className="broadcast-live-progress" role="status" aria-live="polite">
+                    <div className="broadcast-progress-label">
+                      <strong>{copy.sendingBroadcast}</strong>
+                      <span>{broadcastProgress.processed}/{broadcastProgress.targeted}</span>
+                    </div>
+                    <div
+                      className="broadcast-progress-track"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={broadcastProgress.targeted}
+                      aria-valuenow={broadcastProgress.processed}
+                    >
+                      <i
+                        style={{
+                          width: `${broadcastProgress.targeted
+                            ? Math.min(100, (broadcastProgress.processed / broadcastProgress.targeted) * 100)
+                            : 100}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="broadcast-result">
+                      <span>{copy.processed}: {broadcastProgress.processed}</span>
+                      <span>{copy.delivered}: {broadcastProgress.sent}</span>
+                      <span data-failed={broadcastProgress.failed > 0}>{copy.failed}: {broadcastProgress.failed}</span>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  className="admin-cta"
+                  type="submit"
+                  disabled={
+                    broadcastSending ||
+                    broadcastLoading ||
+                    !broadcastConfirmed ||
+                    !broadcastTitle.trim() ||
+                    !broadcastMessage.trim() ||
+                    (broadcastCounts?.[broadcastAudience] ?? 0) === 0
+                  }
+                >
+                  {broadcastSending ? copy.sendingBroadcast : `${copy.sendBroadcast} (${broadcastCounts?.[broadcastAudience] ?? 0})`}
+                </button>
+              </form>
+
+              <aside className="outreach-aside">
+                <TelegramPreview
+                  lang={lang}
+                  title={broadcastTitle}
+                  message={broadcastMessage}
+                  emptyTitle={copy.messageTitle}
+                  emptyMessage={copy.messageBody}
+                />
+              </aside>
+            </div>
 
             {broadcastResult && (
               <div className="broadcast-result" role="status">

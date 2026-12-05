@@ -1643,6 +1643,84 @@ var moderationRoutes = async (app) => {
   });
 };
 
+// apps/api/src/routes/broadcastDrafts.ts
+var AUDIENCES = ["all", "en", "am"];
+var TITLE_MAX = 100;
+var MESSAGE_MAX = 3900;
+var MAX_DRAFTS = 50;
+function errorShape3(code, message) {
+  return { error: { code, message, requestId: "n/a" } };
+}
+function readDraft(body) {
+  const value = body ?? {};
+  if (typeof value.title !== "string" || typeof value.message !== "string") {
+    return "A draft needs a title and a message, even if one of them is empty.";
+  }
+  const title = value.title.trim();
+  const message = value.message.trim();
+  if (!title && !message) return "Write a title or a message before saving the draft.";
+  if (title.length > TITLE_MAX) return `Keep the title under ${TITLE_MAX} characters.`;
+  if (message.length > MESSAGE_MAX) return `Keep the message under ${MESSAGE_MAX} characters.`;
+  if (!AUDIENCES.includes(value.audience)) return "Choose all users, English, or Amharic.";
+  return { title, message, audience: value.audience };
+}
+var broadcastDraftRoutes = async (app) => {
+  app.addHook("onRequest", async (req, reply) => {
+    if (!await activeAdmin(req, reply, false, true)) return reply;
+  });
+  app.get("/", async () => {
+    const items = await prisma.broadcastDraft.findMany({ orderBy: { updatedAt: "desc" }, take: MAX_DRAFTS });
+    return { items };
+  });
+  app.post("/", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const input = readDraft(req.body);
+    if (typeof input === "string") return reply.status(400).send(errorShape3("validation_error", input));
+    if (await prisma.broadcastDraft.count() >= MAX_DRAFTS) {
+      return reply.status(409).send(errorShape3("drafts_full", `There are already ${MAX_DRAFTS} saved drafts. Delete one you no longer need.`));
+    }
+    const draft = await prisma.$transaction(async (tx) => {
+      const created = await tx.broadcastDraft.create({ data: { ...input, updatedBy: actor.username } });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "create_broadcast_draft", entity: "broadcast_draft", entityId: created.id }
+      });
+      return created;
+    });
+    return reply.status(201).send(draft);
+  });
+  app.put("/:id", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const input = readDraft(req.body);
+    if (typeof input === "string") return reply.status(400).send(errorShape3("validation_error", input));
+    const existing = await prisma.broadcastDraft.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return reply.status(404).send(errorShape3("not_found", "That draft was deleted."));
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.broadcastDraft.update({ where: { id }, data: { ...input, updatedBy: actor.username } });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "update_broadcast_draft", entity: "broadcast_draft", entityId: id }
+      });
+      return updated;
+    });
+  });
+  app.delete("/:id", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    const existing = await prisma.broadcastDraft.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return reply.status(404).send(errorShape3("not_found", "That draft was already deleted."));
+    await prisma.$transaction(async (tx) => {
+      await tx.broadcastDraft.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "delete_broadcast_draft", entity: "broadcast_draft", entityId: id }
+      });
+    });
+    return { ok: true, id };
+  });
+};
+
 // apps/api/src/routes/reports.ts
 var reportRoutes = async (app) => {
   app.addHook("onRequest", async (req, reply) => {
@@ -2819,7 +2897,7 @@ function kindFilter(kind) {
   if (kind === "web") return { telegramId: { lt: 0n } };
   return {};
 }
-function errorShape3(code, message) {
+function errorShape4(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2855,7 +2933,7 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const { id } = req.params;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true } });
-    if (!confession) return reply.status(404).send(errorShape3("not_found", "Confession not found."));
+    if (!confession) return reply.status(404).send(errorShape4("not_found", "Confession not found."));
     const comments = await prisma.comment.findMany({
       where: { confessionId: id },
       orderBy: { createdAt: "asc" },
@@ -2883,13 +2961,13 @@ var staffRoutes = async (app) => {
     const userId = query.userId?.trim() || null;
     const page = Number(query.page ?? 1);
     if (!REPLY_STATUSES.includes(status)) {
-      return reply.status(400).send(errorShape3("validation_error", "Choose visible, removed, or all replies."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose visible, removed, or all replies."));
     }
     if (!Number.isInteger(page) || page < 1 || page > 1e6) {
-      return reply.status(400).send(errorShape3("validation_error", "Page must be between 1 and 1,000,000."));
+      return reply.status(400).send(errorShape4("validation_error", "Page must be between 1 and 1,000,000."));
     }
     if (userId !== null && !UUID.test(userId)) {
-      return reply.status(400).send(errorShape3("validation_error", "That user id is not valid."));
+      return reply.status(400).send(errorShape4("validation_error", "That user id is not valid."));
     }
     const where = {
       ...status === "all" ? {} : { status },
@@ -2948,9 +3026,9 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const { id } = req.params;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true, status: true } });
-    if (!confession) return reply.status(404).send(errorShape3("not_found", "Confession not found."));
+    if (!confession) return reply.status(404).send(errorShape4("not_found", "Confession not found."));
     if (confession.status === "removed") {
-      return reply.status(409).send(errorShape3("already_removed", "This confession has already been removed."));
+      return reply.status(409).send(errorShape4("already_removed", "This confession has already been removed."));
     }
     await prisma.$transaction(async (tx) => {
       await tx.confession.update({ where: { id }, data: { status: "removed" } });
@@ -2972,9 +3050,9 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const { id } = req.params;
     const comment = await prisma.comment.findUnique({ where: { id }, select: { id: true, status: true } });
-    if (!comment) return reply.status(404).send(errorShape3("not_found", "Reply not found."));
+    if (!comment) return reply.status(404).send(errorShape4("not_found", "Reply not found."));
     if (comment.status === "removed") {
-      return reply.status(409).send(errorShape3("already_removed", "This reply has already been removed."));
+      return reply.status(409).send(errorShape4("already_removed", "This reply has already been removed."));
     }
     await prisma.$transaction(async (tx) => {
       await tx.comment.update({ where: { id }, data: { status: "removed" } });
@@ -2992,16 +3070,16 @@ var staffRoutes = async (app) => {
     const kind = query.kind ?? "all";
     const pageValue = Number(query.page ?? 1);
     if (!["all", "active", "banned"].includes(status)) {
-      return reply.status(400).send(errorShape3("validation_error", "Choose all, active, or banned users."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose all, active, or banned users."));
     }
     if (!KINDS.includes(kind)) {
-      return reply.status(400).send(errorShape3("validation_error", "Choose all accounts, Telegram accounts, or web visitors."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose all accounts, Telegram accounts, or web visitors."));
     }
     if (!Number.isInteger(pageValue) || pageValue < 1 || pageValue > 1e6) {
-      return reply.status(400).send(errorShape3("validation_error", "Page must be between 1 and 1,000,000."));
+      return reply.status(400).send(errorShape4("validation_error", "Page must be between 1 and 1,000,000."));
     }
     if (search.length > 64) {
-      return reply.status(400).send(errorShape3("validation_error", "Search with a Telegram ID, @username or name."));
+      return reply.status(400).send(errorShape4("validation_error", "Search with a Telegram ID, @username or name."));
     }
     const numeric = /^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n;
     const text = search.replace(/^@/, "");
@@ -3073,9 +3151,9 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const { id } = req.params;
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true } });
-    if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
+    if (!user) return reply.status(404).send(errorShape4("not_found", "User not found."));
     if (user.telegramId <= 0n) {
-      return reply.status(409).send(errorShape3("web_visitor", "This is a web visitor, not a Telegram account, so there is no Telegram profile to show."));
+      return reply.status(409).send(errorShape4("web_visitor", "This is a web visitor, not a Telegram account, so there is no Telegram profile to show."));
     }
     await prisma.auditLog.create({
       data: { adminId: actor.id, action: "view_telegram_account", entity: "user", entityId: user.id }
@@ -3100,12 +3178,12 @@ var staffRoutes = async (app) => {
     const body = req.body ?? {};
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text || text.length > STAFF_MESSAGE_MAX) {
-      return reply.status(400).send(errorShape3("validation_error", `Write a message of 1 to ${STAFF_MESSAGE_MAX} characters.`));
+      return reply.status(400).send(errorShape4("validation_error", `Write a message of 1 to ${STAFF_MESSAGE_MAX} characters.`));
     }
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true, language: true } });
-    if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
+    if (!user) return reply.status(404).send(errorShape4("not_found", "User not found."));
     if (user.telegramId <= 0n) {
-      return reply.status(409).send(errorShape3("web_visitor", "This is a web visitor, so the bot has no Telegram chat to send to."));
+      return reply.status(409).send(errorShape4("web_visitor", "This is a web visitor, so the bot has no Telegram chat to send to."));
     }
     const result = await sendStaffMessage(user.telegramId, text, user.language);
     if (result.delivered) {
@@ -3121,14 +3199,14 @@ var staffRoutes = async (app) => {
     const { id } = req.params;
     const body = req.body ?? {};
     if (typeof body.banned !== "boolean") {
-      return reply.status(400).send(errorShape3("validation_error", "Choose whether the sender should be banned."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose whether the sender should be banned."));
     }
     const banned = body.banned;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { authorId: true } });
-    if (!confession) return reply.status(404).send(errorShape3("not_found", "That confession no longer exists."));
+    if (!confession) return reply.status(404).send(errorShape4("not_found", "That confession no longer exists."));
     const authorId = confession.authorId;
     if (!authorId) {
-      return reply.status(409).send(errorShape3("no_sender", "This confession has no sender account on record."));
+      return reply.status(409).send(errorShape4("no_sender", "This confession has no sender account on record."));
     }
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: authorId }, data: { isBanned: banned } });
@@ -3147,13 +3225,13 @@ var staffRoutes = async (app) => {
     const { id } = req.params;
     const body = req.body ?? {};
     if (typeof body.banned !== "boolean") {
-      return reply.status(400).send(errorShape3("validation_error", "Choose whether the user should be banned."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose whether the user should be banned."));
     }
     const banned = body.banned;
     const actor = await activeAdmin(req, reply, false, true);
     if (!actor) return reply;
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
-    if (!user) return reply.status(404).send(errorShape3("not_found", "User not found."));
+    if (!user) return reply.status(404).send(errorShape4("not_found", "User not found."));
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { isBanned: banned } });
       await tx.auditLog.create({
@@ -3179,7 +3257,7 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const result = validateBotMenuConfig(req.body);
     if (!result.ok) {
-      return reply.status(400).send(errorShape3("validation_error", result.message));
+      return reply.status(400).send(errorShape4("validation_error", result.message));
     }
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
@@ -3231,16 +3309,16 @@ var staffRoutes = async (app) => {
     const password = typeof body.password === "string" ? body.password : "";
     const role = body.role;
     if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
-      return reply.status(400).send(errorShape3("validation_error", "Username must be 3\u201332 letters, numbers, dots, underscores or hyphens."));
+      return reply.status(400).send(errorShape4("validation_error", "Username must be 3\u201332 letters, numbers, dots, underscores or hyphens."));
     }
     if (password.length < 12 || password.length > 128) {
-      return reply.status(400).send(errorShape3("validation_error", "Password must be 12\u2013128 characters."));
+      return reply.status(400).send(errorShape4("validation_error", "Password must be 12\u2013128 characters."));
     }
     if (role !== "moderator" && role !== "admin") {
-      return reply.status(400).send(errorShape3("validation_error", "Choose moderator or admin; super admins cannot be created here."));
+      return reply.status(400).send(errorShape4("validation_error", "Choose moderator or admin; super admins cannot be created here."));
     }
     if (await prisma.admin.findUnique({ where: { username }, select: { id: true } })) {
-      return reply.status(409).send(errorShape3("already_exists", "That username is already in use."));
+      return reply.status(409).send(errorShape4("already_exists", "That username is already in use."));
     }
     const passwordHash = await bcrypt2.hash(password, 12);
     const admin = await prisma.$transaction(async (tx) => {
@@ -3267,15 +3345,15 @@ var staffRoutes = async (app) => {
     const hasActive = typeof body.isActive === "boolean";
     const hasRole = body.role === "moderator" || body.role === "admin";
     if (!hasActive && body.isActive !== void 0 || !hasRole && body.role !== void 0 || !hasActive && !hasRole) {
-      return reply.status(400).send(errorShape3("validation_error", "Provide a valid active status or role."));
+      return reply.status(400).send(errorShape4("validation_error", "Provide a valid active status or role."));
     }
     const existing = await prisma.admin.findUnique({
       where: { id },
       select: { id: true, role: true, isActive: true }
     });
-    if (!existing) return reply.status(404).send(errorShape3("not_found", "Admin account not found."));
+    if (!existing) return reply.status(404).send(errorShape4("not_found", "Admin account not found."));
     if (existing.role === "super_admin" || existing.id === actor.id) {
-      return reply.status(403).send(errorShape3("protected_account", "The super admin account cannot be changed here."));
+      return reply.status(403).send(errorShape4("protected_account", "The super admin account cannot be changed here."));
     }
     const updateData = {
       ...hasActive ? { isActive: body.isActive === true } : {},
@@ -3303,7 +3381,7 @@ var staffRoutes = async (app) => {
 
 // apps/api/src/routes/profile.ts
 import { createHash as createHash2 } from "node:crypto";
-function errorShape4(code, message) {
+function errorShape5(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
 function identityFrom2(req) {
@@ -3320,7 +3398,7 @@ function identityFrom2(req) {
 var profileRoutes = async (app) => {
   app.get("/alias", async (req, reply) => {
     const identity = identityFrom2(req);
-    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
       update: telegramProfileData(identity),
@@ -3331,17 +3409,17 @@ var profileRoutes = async (app) => {
   });
   app.get("/reactions", async (req, reply) => {
     const identity = identityFrom2(req);
-    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
     if (!user) return noReactions();
     return (await reactionsReceived([user.id])).get(user.id) ?? noReactions();
   });
   app.put("/alias", async (req, reply) => {
     const identity = identityFrom2(req);
-    if (!identity) return reply.status(401).send(errorShape4("unauthorized", "Reload the app and try again."));
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const parsed = anonymousUsernameSchema.safeParse(req.body?.alias);
     if (!parsed.success) {
-      return reply.status(400).send(errorShape4("validation_error", parsed.error.issues[0]?.message ?? "Choose a valid username."));
+      return reply.status(400).send(errorShape5("validation_error", parsed.error.issues[0]?.message ?? "Choose a valid username."));
     }
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
@@ -3353,7 +3431,7 @@ var profileRoutes = async (app) => {
       await updateUsername(user.id, parsed.data);
     } catch (error) {
       if (error instanceof UsernameTakenError || error && typeof error === "object" && "code" in error && error.code === "P2002") {
-        return reply.status(409).send(errorShape4("username_taken", "That username is already in use. Choose another."));
+        return reply.status(409).send(errorShape5("username_taken", "That username is already in use. Choose another."));
       }
       throw error;
     }
@@ -3389,6 +3467,7 @@ async function buildApp() {
   await app.register(authRoutes, { prefix: "/api/v1/auth" });
   await app.register(confessionRoutes, { prefix: "/api/v1/confessions" });
   await app.register(moderationRoutes, { prefix: "/api/v1/moderation" });
+  await app.register(broadcastDraftRoutes, { prefix: "/api/v1/moderation/broadcast/drafts" });
   await app.register(reportRoutes, { prefix: "/api/v1/reports" });
   await app.register(analyticsRoutes, { prefix: "/api/v1/analytics" });
   await app.register(telegramRoutes, { prefix: "/api/v1/telegram" });
