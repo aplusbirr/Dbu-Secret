@@ -1,0 +1,10 @@
+# Files a `vercel deploy` from this folder must never upload. `npm run deploy`
+# already deploys from a clean copy of the last commit; this is the backstop
+# for a manual deploy.
+.env
+.env.*
+!.env.example
+node_modules
+dist
+var
+*.log

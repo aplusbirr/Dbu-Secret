@@ -347,7 +347,7 @@ function isMissing(error) {
 }
 var infoCache = /* @__PURE__ */ new Map();
 var FOUND_TTL_MS = 10 * 60 * 1e3;
-var MISSING_TTL_MS = 60 * 1e3;
+var MISSING_TTL_MS = 30 * 60 * 1e3;
 function remember(id, value) {
   if (infoCache.size >= 5e3) infoCache.clear();
   infoCache.set(id, { value, expires: Date.now() + (value ? FOUND_TTL_MS : MISSING_TTL_MS) });

@@ -185,10 +185,12 @@ function isMissing(error: unknown): boolean {
  * A confession's attachment never changes once it is submitted, so details
  * read from the bucket are kept for a while; the feed and the moderation queue
  * would otherwise make one HEAD request per card on every load.
+ * "No attachment" is final too: a confession is only saved after its file is
+ * stored, and claimUpload checks the bucket directly instead of this cache.
  */
 const infoCache = new Map<string, { value: MediaInfo | null; expires: number }>();
 const FOUND_TTL_MS = 10 * 60 * 1000;
-const MISSING_TTL_MS = 60 * 1000;
+const MISSING_TTL_MS = 30 * 60 * 1000;
 
 function remember<T extends MediaInfo | null>(id: string, value: T): T {
   if (infoCache.size >= 5000) infoCache.clear();

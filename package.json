@@ -8,19 +8,21 @@
   ],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "node scripts/typecheck.mjs",
+    "deploy": "node scripts/deploy.mjs",
     "build": "vite build && npm run build --workspace=apps/admin",
     "build:api": "esbuild apps/api/src/vercel.ts --bundle --platform=node --format=esm --external:fastify --external:@fastify/* --external:@prisma/client --external:bcryptjs --external:zod --external:telegraf --external:@aws-sdk/* --outfile=api/index.mjs",
     "lint": "npm run typecheck --workspace=apps/miniapp",
     "dev": "vite",
     "dev:api": "npm run dev --workspace=apps/api",
     "dev:bot": "npm run dev --workspace=apps/bot",
+    "start:bot": "npm run start --workspace=apps/bot",
     "dev:admin": "npm run dev --workspace=apps/admin",
     "db:migrate": "npm run migrate --workspace=packages/database",
     "db:seed": "npm run seed --workspace=packages/database"
   },
   "engines": {
-    "node": ">=20"
+    "node": "26.x"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",
@@ -34,5 +36,12 @@
   "dependencies": {
     "@neon/config": "^1.14.17",
     "@neon/env": "^2.1.20"
+  },
+  "allowScripts": {
+    "@prisma/client@5.22.0": true,
+    "@prisma/engines@5.22.0": true,
+    "prisma@5.22.0": true,
+    "esbuild@0.21.5": true,
+    "esbuild@0.28.2": true
   }
 }
