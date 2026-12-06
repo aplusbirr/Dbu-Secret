@@ -74,8 +74,14 @@ function confession(overrides: Partial<PublishedConfession> = {}): PublishedConf
   };
 }
 
-function students(...list: Array<[bigint, string]>) {
-  prismaMock.user.findMany.mockResolvedValue(list.map(([telegramId, language]) => ({ telegramId, language })));
+/** Students in the database; a third value of false means they turned new-confession messages off. */
+function students(...list: Array<[bigint, string, boolean?]>) {
+  const rows = list.map(([telegramId, language, alerts = true]) => ({ telegramId, language, notifyNewConfessions: alerts }));
+  // Like the database: a filter on the setting leaves out every student it doesn't match.
+  prismaMock.user.findMany.mockImplementation(async (query?: { where?: { notifyNewConfessions?: boolean } }) => {
+    const wanted = query?.where?.notifyNewConfessions;
+    return rows.filter((row) => wanted === undefined || row.notifyNewConfessions === wanted);
+  });
 }
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -100,7 +106,7 @@ afterEach(() => {
 });
 
 describe('telling students about a newly published confession', () => {
-  it('sends each student a clean card in their own language, with buttons to read and reply', async () => {
+  it('sends each student a clean card in their own language, with buttons to read, reply or stop these messages', async () => {
     students([101n, 'en'], [102n, 'am']);
 
     await broadcastPublishedConfession(confession());
@@ -110,16 +116,30 @@ describe('telling students about a newly published confession', () => {
     expect(field(en, 'text')).toBe(`${EN_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
     expect(field(en, 'parse_mode')).toBe('HTML');
     expect(field(en, 'link_preview_options')).toEqual({ is_disabled: true });
-    expect(keyboard(en)).toEqual([[
-      { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
-      { text: '💬 Reply', callback_data: `reply:${ID}` },
-    ]]);
+    expect(keyboard(en)).toEqual([
+      [
+        { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
+        { text: '💬 Reply', callback_data: `reply:${ID}` },
+      ],
+      [{ text: '🔕 Stop these messages', callback_data: 'alerts:off' }],
+    ]);
     const am = sentTo('102');
     expect(field(am, 'text')).toBe(`${AM_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
-    expect(keyboard(am)).toEqual([[
-      { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
-      { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
-    ]]);
+    expect(keyboard(am)).toEqual([
+      [
+        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
+        { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
+      ],
+      [{ text: '🔕 እነዚህን መልእክቶች ያቁሙ', callback_data: 'alerts:off' }],
+    ]);
+  });
+
+  it('leaves out students who turned these messages off', async () => {
+    students([101n, 'en'], [102n, 'am', false], [103n, 'en']);
+
+    await broadcastPublishedConfession(confession());
+
+    expect(calls.map(chat)).toEqual(['101', '103']);
   });
 
   it('leaves the category line out when the confession has none', async () => {
@@ -184,10 +204,13 @@ describe('telling students about a newly published confession', () => {
     expect(field(first!, 'photo')).toBeInstanceOf(Blob);
     expect(field(first!, 'caption')).toBe(`${EN_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
     expect(field(first!, 'parse_mode')).toBe('HTML');
-    expect(keyboard(first!)).toEqual([[
-      { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
-      { text: '💬 Reply', callback_data: `reply:${ID}` },
-    ]]);
+    expect(keyboard(first!)).toEqual([
+      [
+        { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
+        { text: '💬 Reply', callback_data: `reply:${ID}` },
+      ],
+      [{ text: '🔕 Stop these messages', callback_data: 'alerts:off' }],
+    ]);
     for (const call of rest) expect(field(call, 'photo')).toBe('large');
     expect(field(sentTo('102'), 'caption')).toBe(`${AM_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
   });
@@ -271,10 +294,13 @@ describe('telling students about a newly published confession', () => {
       `${EN_CARD}\n\n<blockquote>A newly published confession.</blockquote>\n\n📎 <i>This confession has a photo or video. Tap 📖 Read &amp; react to see it.</i>`,
     );
     expect(field(sent[3]!, 'text')).toContain('📎 <i>ይህ ምስጢር ፎቶ ወይም ቪዲዮ አለው። ለማየት «📖 ለማንበብ ይክፈቱ»ን ይንኩ።</i>');
-    expect(keyboard(sent[3]!)).toEqual([[
-      { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
-      { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
-    ]]);
+    expect(keyboard(sent[3]!)).toEqual([
+      [
+        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
+        { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
+      ],
+      [{ text: '🔕 እነዚህን መልእክቶች ያቁሙ', callback_data: 'alerts:off' }],
+    ]);
     warn.mockRestore();
   });
 

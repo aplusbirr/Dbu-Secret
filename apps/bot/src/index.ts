@@ -105,22 +105,25 @@ function tr(lang: Lang) {
       `/start — open the welcome menu`,
       `/submit — submit a confession`,
       `/name — view your public display name`,
-      `/notifications — learn about bot notifications`,
+      `/notifications — turn new-confession messages on or off`,
       `/privacy — read our privacy guidance`,
       `/cancel — cancel the current submission or reply`,
       // Escaped: in Telegram Markdown a bare "_" pair turns "en · /lang" into italics.
       `/lang\\_en · /lang\\_am — change language`,
     ].join('\n'),
     language: (l: Lang) => (l === 'am' ? `ቋንቋው ወደ አማርኛ ተቀይሯል።` : `Language changed to English.`),
-    notifications: [
+    notifications: (on: boolean) => [
       `*Bot notifications*`,
-      `This bot may message you directly when:`,
-      `· your submission is received,`,
-      `· a decision is made about your submission,`,
-      `· someone comments on your confession, or`,
-      `· a new confession is published.`,
       ``,
-      `Notifications are sent in this private chat. Published posts do not display your Telegram profile details. You can stop receiving messages by blocking the bot.`,
+      `About your own confessions — always on:`,
+      `· when your submission is received`,
+      `· when a decision is made about it`,
+      `· when someone comments on it`,
+      ``,
+      on ? `New confessions — 🔔 *On*` : `New confessions — 🔕 *Off*`,
+      on
+        ? `You get a message each time a confession is published.`
+        : `You won’t get a message when a confession is published.`,
     ].join('\n'),
     buttons: {
       open: '✨ Open DBU Secret',
@@ -142,6 +145,8 @@ function tr(lang: Lang) {
       viewComments: '👀 View comments',
       viewInApp: '👀 View in the app',
       staff: '🛡️ Staff console',
+      alertsOff: '🔕 Turn off new confessions',
+      alertsOn: '🔔 Turn on new confessions',
     },
     placeholders: {
       confession: 'Type your confession…',
@@ -150,12 +155,14 @@ function tr(lang: Lang) {
     toasts: {
       sending: '⏳ Sending…',
       alreadySent: '✅ Already sent for review',
+      alertsOff: '🔕 New-confession messages turned off',
+      alertsOn: '🔔 New-confession messages turned on',
     },
     commands: [
       { command: 'start', description: 'Welcome and main menu' },
       { command: 'submit', description: 'Write a confession' },
       { command: 'privacy', description: 'How your anonymity is protected' },
-      { command: 'notifications', description: 'What the bot will message you about' },
+      { command: 'notifications', description: 'Turn new-confession messages on or off' },
       { command: 'name', description: 'Your anonymous display name' },
       { command: 'cancel', description: 'Cancel what you are doing' },
       { command: 'help', description: 'All commands' },
@@ -200,21 +207,24 @@ function tr(lang: Lang) {
       `/start — የመግቢያ ምናሌን ክፈት`,
       `/submit — ምስጢር አቅርብ`,
       `/name — በይፋ የሚታይ ስምህን ተመልከት`,
-      `/notifications — ስለ ቦት ማሳወቂያዎች እወቅ`,
+      `/notifications — የአዲስ ምስጢር ማሳወቂያዎችን አብራ ወይም አጥፋ`,
       `/privacy — የግላዊነት መመሪያን አንብብ`,
       `/cancel — ማቅረቢያን ወይም ምላሽን ሰርዝ`,
       `/lang\\_en · /lang\\_am — ቋንቋ ቀይር`,
     ].join('\n'),
     language: (l: Lang) => (l === 'am' ? `ቋንቋው ወደ አማርኛ ተቀይሯል።` : `Language changed to English.`),
-    notifications: [
+    notifications: (on: boolean) => [
       `*የቦት ማሳወቂያዎች*`,
-      `ቦቱ በግል ውይይት የሚከተሉትን ዝመናዎች ሊልክልዎ ይችላል፦`,
-      `· ማቅረቢያዎ ሲደርስ፣`,
-      `· ስለ ማቅረቢያዎ ውሳኔ ሲደረግ፣`,
-      `· በምስጢርዎ ላይ አስተያየት ሲጻፍ፣ ወይም`,
-      `· አዲስ ምስጢር ሲታተም።`,
       ``,
-      `በሕዝብ የሚታተሙ ልጥፎች የቴሌግራም የመገለጫ መረጃዎን አያሳዩም። ማሳወቂያዎችን ማቆም ከፈለጉ ቦቱን ማገድ ይችላሉ።`,
+      `ስለራስዎ ምስጢሮች — ሁልጊዜ ይደርስዎታል፦`,
+      `· ማቅረቢያዎ ሲደርስ`,
+      `· ስለ ማቅረቢያዎ ውሳኔ ሲደረግ`,
+      `· በምስጢርዎ ላይ አስተያየት ሲጻፍ`,
+      ``,
+      on ? `አዲስ ምስጢሮች — 🔔 *በርቷል*` : `አዲስ ምስጢሮች — 🔕 *ጠፍቷል*`,
+      on
+        ? `አዲስ ምስጢር በታተመ ቁጥር መልእክት ይደርስዎታል።`
+        : `አዲስ ምስጢር ሲታተም መልእክት አይደርስዎትም።`,
     ].join('\n'),
     buttons: {
       open: '✨ DBU Secret ክፈት',
@@ -236,6 +246,8 @@ function tr(lang: Lang) {
       viewComments: '👀 አስተያየቶችን ተመልከት',
       viewInApp: '👀 በመተግበሪያው ተመልከት',
       staff: '🛡️ የአስተዳዳሪ ማዕከል',
+      alertsOff: '🔕 የአዲስ ምስጢር ማሳወቂያ አጥፋ',
+      alertsOn: '🔔 የአዲስ ምስጢር ማሳወቂያ አብራ',
     },
     placeholders: {
       confession: 'ምስጢርዎን ይጻፉ…',
@@ -244,12 +256,14 @@ function tr(lang: Lang) {
     toasts: {
       sending: '⏳ በመላክ ላይ…',
       alreadySent: '✅ አስቀድሞ ለግምገማ ተልኳል',
+      alertsOff: '🔕 የአዲስ ምስጢር ማሳወቂያዎች ጠፍተዋል',
+      alertsOn: '🔔 የአዲስ ምስጢር ማሳወቂያዎች በርተዋል',
     },
     commands: [
       { command: 'start', description: 'መግቢያና ዋና ምናሌ' },
       { command: 'submit', description: 'ምስጢር ጻፍ' },
       { command: 'privacy', description: 'ስም-አልባነትዎ እንዴት እንደሚጠበቅ' },
-      { command: 'notifications', description: 'ቦቱ ስለሚልካቸው ማሳወቂያዎች' },
+      { command: 'notifications', description: 'የአዲስ ምስጢር ማሳወቂያዎችን አብራ ወይም አጥፋ' },
       { command: 'name', description: 'በይፋ የሚታይ ስምዎ' },
       { command: 'cancel', description: 'የጀመሩትን ሂደት ሰርዝ' },
       { command: 'help', description: 'ሁሉም ትዕዛዞች' },
@@ -364,6 +378,15 @@ function infoKeyboard(lang: Lang, openedFrom: 'menu' | 'command') {
     Markup.button.callback(openedFrom === 'menu' ? b.back : b.menu, 'menu'),
     Markup.button.callback(b.write, 'write'),
   ]]);
+}
+
+/** Under the notifications screen: the new-confession switch, then the menu and the main action. */
+function alertsKeyboard(lang: Lang, on: boolean) {
+  const b = tr(lang).buttons;
+  return Markup.inlineKeyboard([
+    [on ? Markup.button.callback(b.alertsOff, 'alerts:off:screen') : Markup.button.callback(b.alertsOn, 'alerts:on:screen')],
+    [Markup.button.callback(b.menu, 'menu'), Markup.button.callback(b.write, 'write')],
+  ]);
 }
 
 /** After a cancelled or expired draft: no dead end and no command to type. */
@@ -549,6 +572,23 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     return existing?.language === 'am' ? 'am' : 'en';
   }
 
+  /** The student's language, and whether they get a message for each new confession (yes unless they turned it off). */
+  async function userAlerts(ctx: Ctx): Promise<{ lang: Lang; on: boolean }> {
+    const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
+    return { lang: existing?.language === 'am' ? 'am' : 'en', on: existing?.notifyNewConfessions !== false };
+  }
+
+  /** Saves the new-confession setting. Returns the student's language, for the answer. */
+  async function setAlerts(ctx: Ctx, on: boolean): Promise<Lang> {
+    const lang = await userLanguage(ctx);
+    await prisma.user.upsert({
+      where: { telegramId: ctx.from?.id ?? 0 },
+      update: { notifyNewConfessions: on },
+      create: { telegramId: ctx.from?.id ?? 0, language: lang, notifyNewConfessions: on },
+    });
+    return lang;
+  }
+
   function welcomeText(ctx: Ctx, lang: Lang): string {
     return tr(lang).welcome(anonymousNameFor(ctx.from?.id ?? 0));
   }
@@ -692,8 +732,8 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
   });
 
   bot.command('notifications', async (ctx) => {
-    const lang = await userLanguage(ctx);
-    await ctx.reply(tr(lang).notifications, { parse_mode: 'Markdown', ...infoKeyboard(lang, 'command') });
+    const { lang, on } = await userAlerts(ctx);
+    await ctx.reply(tr(lang).notifications(on), { parse_mode: 'Markdown', ...alertsKeyboard(lang, on) });
   });
 
   bot.command('cancel', async (ctx) => {
@@ -760,6 +800,22 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     // Confirm with a toast and redraw the same menu in the new language.
     await ack(ctx, tr(lang).language(lang));
     await show(ctx, welcomeText(ctx, lang), await mainMenu(lang, isStaff(ctx)), true);
+  });
+
+  // 🔕 under a new-confession message. That message keeps its confession and buttons;
+  // the notifications screen arrives as a new message, with the way to turn them back on.
+  bot.action('alerts:off', async (ctx) => {
+    const lang = await setAlerts(ctx, false);
+    await ack(ctx, tr(lang).toasts.alertsOff);
+    await ctx.reply(tr(lang).notifications(false), { parse_mode: 'Markdown', ...alertsKeyboard(lang, false) });
+  });
+
+  // The switch on the notifications screen: saves the choice and redraws the screen in place.
+  bot.action(/^alerts:(on|off):screen$/, async (ctx) => {
+    const on = ctx.match[1] === 'on';
+    const lang = await setAlerts(ctx, on);
+    await ack(ctx, on ? tr(lang).toasts.alertsOn : tr(lang).toasts.alertsOff);
+    await show(ctx, tr(lang).notifications(on), alertsKeyboard(lang, on), true);
   });
 
   bot.action(/^cat:(.+)$/, async (ctx) => {

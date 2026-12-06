@@ -42,6 +42,9 @@ model User {
   alias         String?   @unique
   aliasKey      String?   @unique @map("alias_key")
   language      String    @default("en")
+  /// Whether this student gets a message each time a confession is published (🔕 in the bot turns it off).
+  /// Messages about their own confessions always arrive.
+  notifyNewConfessions Boolean @default(true) @map("notify_new_confessions")
   role          UserRole  @default(student)
   isBanned      Boolean   @default(false) @map("is_banned")
   submissions   Int       @default(0)

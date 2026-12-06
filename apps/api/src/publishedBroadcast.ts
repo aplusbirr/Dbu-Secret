@@ -6,8 +6,9 @@ import { callTelegram, escapeHtml, refusedByChat, ReusableAttachment, visibleLen
 
 /*
  * The message every student gets when a confession is published: the photo or
- * video itself, the confession in a quote, and buttons to read it in the app
- * or reply right here in the chat. Each student gets it in their own language.
+ * video itself, the confession in a quote, and buttons to read it in the app,
+ * reply right here in the chat, or stop these messages. Each student gets it in
+ * their own language.
  */
 
 type Lang = 'en' | 'am';
@@ -21,11 +22,12 @@ const FOLD_AFTER_LINES = 6;
 const BATCH_SIZE = 20;
 const BATCH_PAUSE_MS = 1000;
 
-const COPY: Record<Lang, { heading: (tag: string) => string; read: string; reply: string; rest: string; attachment: string }> = {
+const COPY: Record<Lang, { heading: (tag: string) => string; read: string; reply: string; stop: string; rest: string; attachment: string }> = {
   en: {
     heading: (tag) => `📰 <b>New confession</b> · <b>${tag}</b>`,
     read: '📖 Read & react',
     reply: '💬 Reply',
+    stop: '🔕 Stop these messages',
     rest: '<i>Tap 📖 Read &amp; react to read the whole confession.</i>',
     attachment: '📎 <i>This confession has a photo or video. Tap 📖 Read &amp; react to see it.</i>',
   },
@@ -33,6 +35,7 @@ const COPY: Record<Lang, { heading: (tag: string) => string; read: string; reply
     heading: (tag) => `📰 <b>አዲስ ምስጢር</b> · <b>${tag}</b>`,
     read: '📖 ለማንበብ ይክፈቱ',
     reply: '💬 ምላሽ ይስጡ',
+    stop: '🔕 እነዚህን መልእክቶች ያቁሙ',
     rest: '<i>ሙሉውን ለማንበብ «📖 ለማንበብ ይክፈቱ»ን ይንኩ።</i>',
     attachment: '📎 <i>ይህ ምስጢር ፎቶ ወይም ቪዲዮ አለው። ለማየት «📖 ለማንበብ ይክፈቱ»ን ይንኩ።</i>',
   },
@@ -97,10 +100,14 @@ export function publishedCard(input: {
 function keyboard(lang: Lang, input: PublishedConfession): InlineKeyboard {
   const copy = COPY[lang];
   return {
-    inline_keyboard: [[
-      { text: copy.read, web_app: { url: miniAppPostUrl(input.number) } },
-      { text: copy.reply, callback_data: `reply:${input.confessionId}` },
-    ]],
+    inline_keyboard: [
+      [
+        { text: copy.read, web_app: { url: miniAppPostUrl(input.number) } },
+        { text: copy.reply, callback_data: `reply:${input.confessionId}` },
+      ],
+      // The bot's "alerts:off" action turns these messages off for this student.
+      [{ text: copy.stop, callback_data: 'alerts:off' }],
+    ],
   };
 }
 
@@ -109,7 +116,8 @@ export async function broadcastPublishedConfession(input: PublishedConfession): 
   if (!env.TELEGRAM_BOT_TOKEN) return;
   try {
     const users = await prisma.user.findMany({
-      where: { telegramId: { gt: 0n } },
+      // Students who tapped 🔕 are left out; they still get messages about their own confessions.
+      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
       select: { telegramId: true, language: true },
     });
     const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);

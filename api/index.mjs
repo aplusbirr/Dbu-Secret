@@ -1177,6 +1177,7 @@ var COPY = {
     heading: (tag2) => `\u{1F4F0} <b>New confession</b> \xB7 <b>${tag2}</b>`,
     read: "\u{1F4D6} Read & react",
     reply: "\u{1F4AC} Reply",
+    stop: "\u{1F515} Stop these messages",
     rest: "<i>Tap \u{1F4D6} Read &amp; react to read the whole confession.</i>",
     attachment: "\u{1F4CE} <i>This confession has a photo or video. Tap \u{1F4D6} Read &amp; react to see it.</i>"
   },
@@ -1184,6 +1185,7 @@ var COPY = {
     heading: (tag2) => `\u{1F4F0} <b>\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D</b> \xB7 <b>${tag2}</b>`,
     read: "\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271",
     reply: "\u{1F4AC} \u121D\u120B\u123D \u12ED\u1235\u1321",
+    stop: "\u{1F515} \u12A5\u1290\u12DA\u1205\u1295 \u1218\u120D\u12A5\u12AD\u1276\u127D \u12EB\u1241\u1219",
     rest: "<i>\u1219\u1209\u12CD\u1295 \u1208\u121B\u1295\u1260\u1265 \xAB\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271\xBB\u1295 \u12ED\u1295\u12A9\u1362</i>",
     attachment: "\u{1F4CE} <i>\u12ED\u1205 \u121D\u1235\u1322\u122D \u134E\u1276 \u12C8\u12ED\u121D \u126A\u12F2\u12EE \u12A0\u1208\u12CD\u1362 \u1208\u121B\u12E8\u1275 \xAB\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271\xBB\u1295 \u12ED\u1295\u12A9\u1362</i>"
   }
@@ -1219,17 +1221,22 @@ ${copy.rest}`;
 function keyboard2(lang2, input) {
   const copy = COPY[lang2];
   return {
-    inline_keyboard: [[
-      { text: copy.read, web_app: { url: miniAppPostUrl(input.number) } },
-      { text: copy.reply, callback_data: `reply:${input.confessionId}` }
-    ]]
+    inline_keyboard: [
+      [
+        { text: copy.read, web_app: { url: miniAppPostUrl(input.number) } },
+        { text: copy.reply, callback_data: `reply:${input.confessionId}` }
+      ],
+      // The bot's "alerts:off" action turns these messages off for this student.
+      [{ text: copy.stop, callback_data: "alerts:off" }]
+    ]
   };
 }
 async function broadcastPublishedConfession(input) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
   try {
     const users = await prisma.user.findMany({
-      where: { telegramId: { gt: 0n } },
+      // Students who tapped 🔕 are left out; they still get messages about their own confessions.
+      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
       select: { telegramId: true, language: true }
     });
     const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);
@@ -2808,22 +2815,23 @@ It is used to identify your posts in the app; your Telegram profile details are 
       `/start \u2014 open the welcome menu`,
       `/submit \u2014 submit a confession`,
       `/name \u2014 view your public display name`,
-      `/notifications \u2014 learn about bot notifications`,
+      `/notifications \u2014 turn new-confession messages on or off`,
       `/privacy \u2014 read our privacy guidance`,
       `/cancel \u2014 cancel the current submission or reply`,
       // Escaped: in Telegram Markdown a bare "_" pair turns "en · /lang" into italics.
       `/lang\\_en \xB7 /lang\\_am \u2014 change language`
     ].join("\n"),
     language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
-    notifications: [
+    notifications: (on) => [
       `*Bot notifications*`,
-      `This bot may message you directly when:`,
-      `\xB7 your submission is received,`,
-      `\xB7 a decision is made about your submission,`,
-      `\xB7 someone comments on your confession, or`,
-      `\xB7 a new confession is published.`,
       ``,
-      `Notifications are sent in this private chat. Published posts do not display your Telegram profile details. You can stop receiving messages by blocking the bot.`
+      `About your own confessions \u2014 always on:`,
+      `\xB7 when your submission is received`,
+      `\xB7 when a decision is made about it`,
+      `\xB7 when someone comments on it`,
+      ``,
+      on ? `New confessions \u2014 \u{1F514} *On*` : `New confessions \u2014 \u{1F515} *Off*`,
+      on ? `You get a message each time a confession is published.` : `You won\u2019t get a message when a confession is published.`
     ].join("\n"),
     buttons: {
       open: "\u2728 Open DBU Secret",
@@ -2844,7 +2852,9 @@ It is used to identify your posts in the app; your Telegram profile details are 
       reply: "\u{1F4AC} Reply",
       viewComments: "\u{1F440} View comments",
       viewInApp: "\u{1F440} View in the app",
-      staff: "\u{1F6E1}\uFE0F Staff console"
+      staff: "\u{1F6E1}\uFE0F Staff console",
+      alertsOff: "\u{1F515} Turn off new confessions",
+      alertsOn: "\u{1F514} Turn on new confessions"
     },
     placeholders: {
       confession: "Type your confession\u2026",
@@ -2852,13 +2862,15 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 Sending\u2026",
-      alreadySent: "\u2705 Already sent for review"
+      alreadySent: "\u2705 Already sent for review",
+      alertsOff: "\u{1F515} New-confession messages turned off",
+      alertsOn: "\u{1F514} New-confession messages turned on"
     },
     commands: [
       { command: "start", description: "Welcome and main menu" },
       { command: "submit", description: "Write a confession" },
       { command: "privacy", description: "How your anonymity is protected" },
-      { command: "notifications", description: "What the bot will message you about" },
+      { command: "notifications", description: "Turn new-confession messages on or off" },
       { command: "name", description: "Your anonymous display name" },
       { command: "cancel", description: "Cancel what you are doing" },
       { command: "help", description: "All commands" }
@@ -2915,21 +2927,22 @@ It is used to identify your posts in the app; your Telegram profile details are 
       `/start \u2014 \u12E8\u1218\u130D\u1262\u12EB \u121D\u1293\u120C\u1295 \u12AD\u1348\u1275`,
       `/submit \u2014 \u121D\u1235\u1322\u122D \u12A0\u1245\u122D\u1265`,
       `/name \u2014 \u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u1205\u1295 \u1270\u1218\u120D\u12A8\u1275`,
-      `/notifications \u2014 \u1235\u1208 \u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u12A5\u12C8\u1245`,
+      `/notifications \u2014 \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u12A0\u1265\u122B \u12C8\u12ED\u121D \u12A0\u1325\u134B`,
       `/privacy \u2014 \u12E8\u130D\u120B\u12CA\u1290\u1275 \u1218\u1218\u122A\u12EB\u1295 \u12A0\u1295\u1265\u1265`,
       `/cancel \u2014 \u121B\u1245\u1228\u1262\u12EB\u1295 \u12C8\u12ED\u121D \u121D\u120B\u123D\u1295 \u1230\u122D\u12DD`,
       `/lang\\_en \xB7 /lang\\_am \u2014 \u124B\u1295\u124B \u1240\u12ED\u122D`
     ].join("\n"),
     language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
-    notifications: [
+    notifications: (on) => [
       `*\u12E8\u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D*`,
-      `\u1266\u1271 \u1260\u130D\u120D \u12CD\u12ED\u12ED\u1275 \u12E8\u121A\u12A8\u1270\u1209\u1275\u1295 \u12DD\u1218\u1293\u12CE\u127D \u120A\u120D\u12AD\u120D\u12CE \u12ED\u127D\u120B\u120D\u1366`,
-      `\xB7 \u121B\u1245\u1228\u1262\u12EB\u12CE \u1232\u12F0\u122D\u1235\u1363`,
-      `\xB7 \u1235\u1208 \u121B\u1245\u1228\u1262\u12EB\u12CE \u12CD\u1233\u1294 \u1232\u12F0\u1228\u130D\u1363`,
-      `\xB7 \u1260\u121D\u1235\u1322\u122D\u12CE \u120B\u12ED \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1232\u133B\u134D\u1363 \u12C8\u12ED\u121D`,
-      `\xB7 \u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D\u1362`,
       ``,
-      `\u1260\u1215\u12DD\u1265 \u12E8\u121A\u1273\u1270\u1219 \u120D\u1325\u134E\u127D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE\u1295 \u12A0\u12EB\u1233\u12E9\u121D\u1362 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u121B\u1246\u121D \u12A8\u1348\u1208\u1309 \u1266\u1271\u1295 \u121B\u1308\u12F5 \u12ED\u127D\u120B\u1209\u1362`
+      `\u1235\u1208\u122B\u1235\u12CE \u121D\u1235\u1322\u122E\u127D \u2014 \u1201\u120D\u130A\u12DC \u12ED\u12F0\u122D\u1235\u12CE\u1273\u120D\u1366`,
+      `\xB7 \u121B\u1245\u1228\u1262\u12EB\u12CE \u1232\u12F0\u122D\u1235`,
+      `\xB7 \u1235\u1208 \u121B\u1245\u1228\u1262\u12EB\u12CE \u12CD\u1233\u1294 \u1232\u12F0\u1228\u130D`,
+      `\xB7 \u1260\u121D\u1235\u1322\u122D\u12CE \u120B\u12ED \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1232\u133B\u134D`,
+      ``,
+      on ? `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122E\u127D \u2014 \u{1F514} *\u1260\u122D\u1277\u120D*` : `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122E\u127D \u2014 \u{1F515} *\u1320\u134D\u1277\u120D*`,
+      on ? `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1260\u1273\u1270\u1218 \u1241\u1325\u122D \u1218\u120D\u12A5\u12AD\u1275 \u12ED\u12F0\u122D\u1235\u12CE\u1273\u120D\u1362` : `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D \u1218\u120D\u12A5\u12AD\u1275 \u12A0\u12ED\u12F0\u122D\u1235\u12CE\u1275\u121D\u1362`
     ].join("\n"),
     buttons: {
       open: "\u2728 DBU Secret \u12AD\u1348\u1275",
@@ -2950,7 +2963,9 @@ It is used to identify your posts in the app; your Telegram profile details are 
       reply: "\u{1F4AC} \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1235\u1325",
       viewComments: "\u{1F440} \u12A0\u1235\u1270\u12EB\u12E8\u1276\u127D\u1295 \u1270\u1218\u120D\u12A8\u1275",
       viewInApp: "\u{1F440} \u1260\u1218\u1270\u130D\u1260\u122A\u12EB\u12CD \u1270\u1218\u120D\u12A8\u1275",
-      staff: "\u{1F6E1}\uFE0F \u12E8\u12A0\u1235\u1270\u12F3\u12F3\u122A \u121B\u12D5\u12A8\u120D"
+      staff: "\u{1F6E1}\uFE0F \u12E8\u12A0\u1235\u1270\u12F3\u12F3\u122A \u121B\u12D5\u12A8\u120D",
+      alertsOff: "\u{1F515} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB \u12A0\u1325\u134B",
+      alertsOn: "\u{1F514} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB \u12A0\u1265\u122B"
     },
     placeholders: {
       confession: "\u121D\u1235\u1322\u122D\u12CE\u1295 \u12ED\u133B\u1349\u2026",
@@ -2958,13 +2973,15 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 \u1260\u1218\u120B\u12AD \u120B\u12ED\u2026",
-      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1208\u130D\u121D\u1308\u121B \u1270\u120D\u12B3\u120D"
+      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1208\u130D\u121D\u1308\u121B \u1270\u120D\u12B3\u120D",
+      alertsOff: "\u{1F515} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1320\u134D\u1270\u12CB\u120D",
+      alertsOn: "\u{1F514} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1260\u122D\u1270\u12CB\u120D"
     },
     commands: [
       { command: "start", description: "\u1218\u130D\u1262\u12EB\u1293 \u12CB\u1293 \u121D\u1293\u120C" },
       { command: "submit", description: "\u121D\u1235\u1322\u122D \u133B\u134D" },
       { command: "privacy", description: "\u1235\u121D-\u12A0\u120D\u1263\u1290\u1275\u12CE \u12A5\u1295\u12F4\u1275 \u12A5\u1295\u12F0\u121A\u1320\u1260\u1245" },
-      { command: "notifications", description: "\u1266\u1271 \u1235\u1208\u121A\u120D\u12AB\u1278\u12CD \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D" },
+      { command: "notifications", description: "\u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u12A0\u1265\u122B \u12C8\u12ED\u121D \u12A0\u1325\u134B" },
       { command: "name", description: "\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE" },
       { command: "cancel", description: "\u12E8\u1300\u1218\u1229\u1275\u1295 \u1202\u12F0\u1275 \u1230\u122D\u12DD" },
       { command: "help", description: "\u1201\u1209\u121D \u1275\u12D5\u12DB\u12DE\u127D" }
@@ -3063,6 +3080,13 @@ function infoKeyboard(lang2, openedFrom) {
     Markup.button.callback(openedFrom === "menu" ? b.back : b.menu, "menu"),
     Markup.button.callback(b.write, "write")
   ]]);
+}
+function alertsKeyboard(lang2, on) {
+  const b = tr(lang2).buttons;
+  return Markup.inlineKeyboard([
+    [on ? Markup.button.callback(b.alertsOff, "alerts:off:screen") : Markup.button.callback(b.alertsOn, "alerts:on:screen")],
+    [Markup.button.callback(b.menu, "menu"), Markup.button.callback(b.write, "write")]
+  ]);
 }
 function restartKeyboard(lang2) {
   const b = tr(lang2).buttons;
@@ -3197,6 +3221,19 @@ function createBot(token, options = {}) {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
     return existing?.language === "am" ? "am" : "en";
   }
+  async function userAlerts(ctx) {
+    const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
+    return { lang: existing?.language === "am" ? "am" : "en", on: existing?.notifyNewConfessions !== false };
+  }
+  async function setAlerts(ctx, on) {
+    const lang2 = await userLanguage(ctx);
+    await prisma.user.upsert({
+      where: { telegramId: ctx.from?.id ?? 0 },
+      update: { notifyNewConfessions: on },
+      create: { telegramId: ctx.from?.id ?? 0, language: lang2, notifyNewConfessions: on }
+    });
+    return lang2;
+  }
   function welcomeText(ctx, lang2) {
     return tr(lang2).welcome(anonymousNameFor(ctx.from?.id ?? 0));
   }
@@ -3320,8 +3357,8 @@ function createBot(token, options = {}) {
     await ctx.reply(tr(lang2).privacy, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
   });
   bot.command("notifications", async (ctx) => {
-    const lang2 = await userLanguage(ctx);
-    await ctx.reply(tr(lang2).notifications, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
+    const { lang: lang2, on } = await userAlerts(ctx);
+    await ctx.reply(tr(lang2).notifications(on), { parse_mode: "Markdown", ...alertsKeyboard(lang2, on) });
   });
   bot.command("cancel", async (ctx) => {
     const lang2 = await userLanguage(ctx);
@@ -3379,6 +3416,17 @@ function createBot(token, options = {}) {
     });
     await ack(ctx, tr(lang2).language(lang2));
     await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2, isStaff(ctx)), true);
+  });
+  bot.action("alerts:off", async (ctx) => {
+    const lang2 = await setAlerts(ctx, false);
+    await ack(ctx, tr(lang2).toasts.alertsOff);
+    await ctx.reply(tr(lang2).notifications(false), { parse_mode: "Markdown", ...alertsKeyboard(lang2, false) });
+  });
+  bot.action(/^alerts:(on|off):screen$/, async (ctx) => {
+    const on = ctx.match[1] === "on";
+    const lang2 = await setAlerts(ctx, on);
+    await ack(ctx, on ? tr(lang2).toasts.alertsOn : tr(lang2).toasts.alertsOff);
+    await show(ctx, tr(lang2).notifications(on), alertsKeyboard(lang2, on), true);
   });
   bot.action(/^cat:(.+)$/, async (ctx) => {
     const slug = ctx.match[1] ?? "skip";
