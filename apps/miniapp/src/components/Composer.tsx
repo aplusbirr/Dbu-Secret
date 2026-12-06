@@ -8,8 +8,9 @@ import {
   writeAdultOk,
   writeComposerDraft,
 } from '../storage';
-import { prepareAttachment, submitConfession, type PreparedAttachment } from '../api';
-import { haptic, setClosingConfirmation, useTelegramBack, webApp } from '../telegram';
+import { prepareAttachment, submitConfession, type CreatedConfession, type PreparedAttachment } from '../api';
+import { postingLimitMessage } from '../postingLimit';
+import { haptic, inTelegram, setClosingConfirmation, useTelegramBack, webApp } from '../telegram';
 import { IconCheck, IconClose, IconLock, IconSend } from './Icons';
 import { validateAttachment } from '../media';
 import { ConfessionMedia } from './ConfessionMedia';
@@ -33,7 +34,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
   const [restoredDraft, setRestoredDraft] = useState(() => Boolean(initialDraft?.text));
   const [adultOk, setAdultOk] = useState(() => readAdultOk());
   const [sending, setSending] = useState(false);
-  const [done, setDone] = useState<{ localOnly?: boolean } | null>(null);
+  const [done, setDone] = useState<{ status: CreatedConfession['status'] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [areaHeight, setAreaHeight] = useState(112);
   const areaRef = useRef<HTMLTextAreaElement>(null);
@@ -74,6 +75,10 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     percent !== null
       ? lang === 'am' ? `ፋይሉ በመላክ ላይ… ${percent}%` : `Uploading ${percent}%…`
       : lang === 'am' ? 'በመላክ ላይ…' : 'Sending…';
+  // Only a verified Telegram account publishes at once; a browser post waits for an admin.
+  const sendLabel = inTelegram
+    ? lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously'
+    : lang === 'am' ? 'ለግምገማ ላክ' : 'Send for review';
 
   const submit = useCallback(async () => {
     if (!valid || busyRef.current) return;
@@ -112,7 +117,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       clearComposerDraft();
       setRestoredDraft(false);
       haptic('success');
-      setDone({ localOnly: created.localOnly });
+      setDone({ status: created.status });
       onSent?.();
     } catch (cause) {
       // Keep a finished upload only when the request may never have arrived (a dropped
@@ -120,7 +125,12 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       // If the server answered with an error, the next attempt sends the file again.
       const unreachable = cause instanceof TypeError || (cause instanceof DOMException && cause.name === 'TimeoutError');
       if (!unreachable) uploadedRef.current = null;
-      setError(lang === 'am' ? 'መላክ አልተቻለም። እንደገና ይሞክሩ።' : cause instanceof Error ? cause.message : "Couldn't send that. Your draft is still here. Try again.");
+      const details = cause as { code?: string | null; max?: number | null; minutes?: number | null } | null;
+      const limitText = postingLimitMessage(
+        { code: details?.code ?? null, max: details?.max ?? null, minutes: details?.minutes ?? null },
+        lang,
+      );
+      setError(limitText ?? (lang === 'am' ? 'መላክ አልተቻለም። እንደገና ይሞክሩ።' : cause instanceof Error ? cause.message : "Couldn't send that. Your draft is still here. Try again."));
       haptic('error');
     } finally {
       busyRef.current = false;
@@ -144,7 +154,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       mb.hide();
       return;
     }
-    mb.setText(sending ? sendingLabel : lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously');
+    mb.setText(sending ? sendingLabel : sendLabel);
     mb.show();
     if (sending) mb.showProgress?.(false);
     else mb.hideProgress?.();
@@ -158,7 +168,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     };
     // sendingLabel is left out on purpose: the next effect updates the text as
     // an upload advances, without hiding and re-showing the button each time.
-  }, [lang, valid, submit, sending, done]);
+  }, [sendLabel, valid, submit, sending, done]);
 
   useEffect(() => {
     if (sending && !done) webApp?.MainButton?.setText(sendingLabel);
@@ -205,16 +215,25 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
         {done ? (
           <div className="success" role="status">
             <div className="success-ring"><IconCheck width={34} height={34} /></div>
-            <h2>{done.localOnly ? (lang === 'am' ? 'በቅድመ-እይታ ተቀምጧል' : 'Saved to preview feed') : (lang === 'am' ? 'ታትሟል' : 'Published')}</h2>
-            <p>
-              {done.localOnly
-                ? (lang === 'am'
-                    ? 'ማሳወቂያዎ በዚህ መሣሪያ ቅድመ-እይታና «የእኔ ኑዛዜዎች» ውስጥ ተቀምጧል። ከቴሌግራም ሲከፍቱ ወዲያውኑ ይታተማል።'
-                    : 'Your confession is saved in this device’s preview feed and My confessions. It publishes automatically when sent from Telegram.')
-                : (lang === 'am'
+            {done.status === 'published' ? (
+              <>
+                <h2>{lang === 'am' ? 'ታትሟል' : 'Published'}</h2>
+                <p>
+                  {lang === 'am'
                     ? 'ምስጢርዎ ወዲያውኑ ታትሟል። ህጎቹን በመጣሱ ሪፖርት ከተደረገ አስተዳዳሪዎች ሊያስወግዱት ይችላሉ።'
-                    : 'Your confession is live now. Admins may remove it if it is reported for breaking the rules.')}
-            </p>
+                    : 'Your confession is live now. Admins may remove it if it is reported for breaking the rules.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <h2>{lang === 'am' ? 'ለግምገማ ተልኳል' : 'Sent for review'}</h2>
+                <p>
+                  {lang === 'am'
+                    ? 'ከአሳሽ የተላኩ ምስጢሮች ከመታተማቸው በፊት በአስተዳዳሪ ይገመገማሉ። በቴሌግራም ከከፈቱት የሚልኩት ምስጢር ወዲያውኑ ይታተማል።'
+                    : 'Confessions sent from a browser are checked by an admin before they appear. Open the app in Telegram to publish instantly.'}
+                </p>
+              </>
+            )}
             <button type="button" className="primary" autoFocus onClick={onClose}>
               {lang === 'am' ? 'ወደ ዜና ተመለስ' : 'Back to feed'}
             </button>
@@ -376,7 +395,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
               <button type="button" className="ghost" disabled={sending} onClick={onClose}>{lang === 'am' ? 'ሰርዝ' : 'Cancel'}</button>
               <button type="button" className="primary" disabled={!valid} onClick={() => void submit()} data-busy={sending}>
                 {sending ? <span className="spinner" aria-hidden="true" /> : <IconSend width={17} height={17} />}
-                <span role="status">{sending ? sendingLabel : lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously'}</span>
+                <span role="status">{sending ? sendingLabel : sendLabel}</span>
               </button>
             </div>
           </>

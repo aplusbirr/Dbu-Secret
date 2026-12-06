@@ -1,6 +1,7 @@
 import { prisma, type ConfessionStatus } from '@dbu/database';
 import { env } from './env.js';
 import { readMedia, type MediaInfo, type MediaMime } from './media.js';
+import { miniAppPostUrl } from './miniApp.js';
 import { postTallies, type PostTally } from './queueDetails.js';
 import { reactionsReceived, type ReactionsReceived } from './reactionStats.js';
 import { callTelegram, escapeHtml, ReusableAttachment, visibleLength } from './telegramApi.js';
@@ -10,7 +11,10 @@ import { ensureUsername } from './userAliases.js';
  * The Telegram alert admins get for every new confession: the attachment
  * itself, every detail an admin needs to judge the post and its author, and
  * buttons that open the staff console where they act. Decisions stay in the
- * console, where the login records who made them.
+ * console, where the login records who made them. A post from Telegram is
+ * already live when the alert arrives, so its alert links to the post and to
+ * History, where it can be taken down; a post waiting in the queue gets the
+ * review buttons.
  */
 
 /** Telegram allows 1,024 characters in a caption and 4,096 in a message; text parts stay well under. */
@@ -44,6 +48,9 @@ export interface AlertInput {
   language: string;
   category: { nameEn: string; nameAm: string } | null;
   source: AlertSource;
+  /** "published" when the post is already live; anything else is waiting for review. */
+  status: ConfessionStatus;
+  number: number | null;
   media: MediaInfo | null;
   /** True when the confession has an attachment that could not be read from storage. */
   mediaUnreadable?: boolean;
@@ -140,18 +147,26 @@ function authorLines(author: AlertAuthor | null): string[] {
 }
 
 function details(input: AlertInput): string {
+  const live = input.status === 'published';
   const category = input.category
     ? `${escapeHtml(input.category.nameEn)} · ${escapeHtml(input.category.nameAm)}`
     : 'None (shown as Other)';
+  const heading = live
+    ? ['📢 <b>New confession published</b>', input.number ? `#${String(input.number).padStart(4, '0')}` : null]
+      .filter(Boolean)
+      .join(' · ')
+    : '📥 <b>New confession waiting for review</b>';
   return [
-    '📥 <b>New confession waiting for review</b>',
+    heading,
     `<b>Ref</b> <code>${reference(input.confessionId)}</code> · ${dateTime.format(input.createdAt)} (Addis Ababa)`,
     '',
     `🏷 <b>Category:</b> ${category}`,
     `🌐 <b>Language:</b> ${input.language === 'am' ? 'Amharic' : 'English'}`,
     `📱 <b>Sent from:</b> ${SOURCES[input.source]}`,
     `📎 <b>Attachment:</b> ${input.media ? mediaLabel(input.media) : input.mediaUnreadable ? 'Could not be loaded' : 'None'}`,
-    `⏳ <b>Queue:</b> ${input.waiting} waiting · ${reportsLabel(input.openReports)}`,
+    live
+      ? `🚩 <b>Reports:</b> ${reportsLabel(input.openReports)}`
+      : `⏳ <b>Queue:</b> ${input.waiting} waiting · ${reportsLabel(input.openReports)}`,
     '',
     ...authorLines(input.author),
   ].join('\n');
@@ -204,6 +219,16 @@ function keyboard(input: AlertInput): AlertButton[][] {
         { text: '💬 Their replies', url: link({ section: 'replies', user: author.userId, name: writerLabel(author) }) },
       ]
     : [];
+  const reports = { text: input.openReports > 0 ? `🚩 Reports · ${input.openReports}` : '🚩 Reports', url: link({ section: 'reports' }) };
+  if (input.status === 'published') {
+    // Already live: open it as students see it, or take it down from History, where it is at the top.
+    return [
+      [{ text: '👀 View in the app', url: miniAppPostUrl(input.number) }],
+      [{ text: '🗂 Remove or manage in History', url: link({ section: 'history' }) }],
+      ...(authorRow.length > 0 ? [authorRow] : []),
+      [reports, { text: '📊 Overview', url: link({ section: 'overview' }) }],
+    ];
+  }
   return [
     [{ text: '🛡️ Review this confession', url: link({ review: input.confessionId }) }],
     [
@@ -211,10 +236,7 @@ function keyboard(input: AlertInput): AlertButton[][] {
       { text: '❌ Reject', url: link({ review: input.confessionId, reviewAction: 'reject' }) },
     ],
     ...(authorRow.length > 0 ? [authorRow] : []),
-    [
-      { text: `📋 Queue · ${input.waiting}`, url: link({ section: 'queue' }) },
-      { text: input.openReports > 0 ? `🚩 Reports · ${input.openReports}` : '🚩 Reports', url: link({ section: 'reports' }) },
-    ],
+    [{ text: `📋 Queue · ${input.waiting}`, url: link({ section: 'queue' }) }, reports],
     [
       { text: '📊 Overview', url: link({ section: 'overview' }) },
       { text: '🗂 History', url: link({ section: 'history' }) },
@@ -300,6 +322,8 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
         content: true,
         language: true,
         createdAt: true,
+        status: true,
+        confessionNumber: true,
         category: { select: { nameEn: true, nameAm: true } },
         author: {
           select: {
@@ -338,6 +362,8 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
       language: confession.language,
       category: confession.category,
       source: input.source,
+      status: confession.status,
+      number: confession.confessionNumber,
       media: file?.info ?? null,
       mediaUnreadable: unreadable,
       waiting,

@@ -57,7 +57,8 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         save: 'አስቀምጥ',
         cancel: 'ተው',
         delete: 'ሰርዝ',
-        confirmDelete: 'ይህን ግምገማ ላይ ያለ ኑዛዜ ሰርዝ?',
+        confirmDelete: 'ይህን ኑዛዜ ሰርዝ? ከሁሉም ሰው ዜና ይወገዳል።',
+        attachment: '📎 ፎቶ/ቪዲዮ ተያይዟል',
         comments: (n: number) => (n === 0 ? 'አስተያየት የለም' : `${n} አስተያየቶች`),
         open: 'አስተያየቶችን ክፈት',
         mine: 'እርስዎ',
@@ -77,7 +78,8 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         save: 'Save changes',
         cancel: 'Cancel',
         delete: 'Delete',
-        confirmDelete: 'Delete this confession that is still awaiting review?',
+        confirmDelete: 'Delete this confession? It will be removed from the app for everyone.',
+        attachment: '📎 Photo/video attached',
         comments: (n: number) => (n === 0 ? 'No comments' : n === 1 ? '1 comment' : `${n} comments`),
         open: 'Open comments',
         mine: 'You',
@@ -192,9 +194,7 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                   </div>
                   {editingId !== post.id && (
                     <p className="my-text">
-                      {post.content || (post.hasMedia
-                        ? lang === 'am' ? '📎 ፎቶ/ቪዲዮ ተያይዟል · ግምገማ ላይ' : '📎 Photo/video attached · In review'
-                        : '')}
+                      {post.content || (post.hasMedia ? t.attachment : '')}
                     </p>
                   )}
                   {editingId === post.id && (
@@ -252,9 +252,12 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                   </div>
 
                   <div className="my-post-actions">
-                    {!post.id.startsWith('local-') && post.status === 'pending' && (
+                    {/* A post can be deleted while waiting or live, but edited only before anyone has seen it. */}
+                    {!post.id.startsWith('local-') && (post.status === 'pending' || post.status === 'published') && (
                       <>
-                        <button type="button" className="my-open" onClick={() => startEditing(post)}>{t.edit}</button>
+                        {post.status === 'pending' && (
+                          <button type="button" className="my-open" onClick={() => startEditing(post)}>{t.edit}</button>
+                        )}
                         {deleteId === post.id ? (
                           <div className="my-delete-confirm">
                             <span>{t.confirmDelete}</span>

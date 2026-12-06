@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   transaction: vi.fn(),
   lock: vi.fn(),
   aggregate: vi.fn(),
+  recent: vi.fn(),
   create: vi.fn(),
   order: [] as string[],
 }));
@@ -32,10 +33,19 @@ function transactionClient() {
     $executeRaw: state.lock,
     confession: {
       aggregate: state.aggregate,
+      findMany: state.recent,
       create: state.create,
     },
   };
 }
+
+const minutesAgo = (minutes: number) => ({ createdAt: new Date(Date.now() - minutes * 60_000) });
+const NEW_POST = {
+  content: 'A confession that is published automatically.',
+  language: 'en',
+  authorId: 'author-1',
+  categoryId: null,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -48,6 +58,10 @@ beforeEach(() => {
   state.aggregate.mockImplementation(async () => {
     state.order.push('highest number');
     return { _max: { confessionNumber: 8 } };
+  });
+  state.recent.mockImplementation(async () => {
+    state.order.push('recent posts');
+    return [];
   });
   state.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => data);
 });
@@ -76,6 +90,48 @@ describe('automatic confession publication', () => {
     });
     expect(result.number).toBe(9);
     expect(result.confession.status).toBe('published');
+  });
+});
+
+describe('posting limits', () => {
+  it("reads the author's posts from the last day while holding the numbering lock", async () => {
+    await createPublishedConfession(NEW_POST);
+
+    expect(state.order).toEqual(['lock', 'highest number', 'recent posts']);
+    const query = state.recent.mock.calls[0]?.[0];
+    expect(query).toEqual({ where: { authorId: 'author-1', createdAt: { gte: expect.any(Date) } }, select: { createdAt: true } });
+    expect(Date.now() - query.where.createdAt.gte.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60_000 - 1000);
+    expect(Date.now() - query.where.createdAt.gte.getTime()).toBeLessThanOrEqual(24 * 60 * 60_000 + 1000);
+  });
+
+  it('refuses a fourth confession within ten minutes', async () => {
+    state.recent.mockResolvedValueOnce([minutesAgo(1), minutesAgo(4), minutesAgo(9)]);
+
+    await expect(createPublishedConfession(NEW_POST)).rejects.toMatchObject({
+      name: 'PostingLimitError',
+      limit: 'burst',
+      max: 3,
+      minutes: 10,
+    });
+    expect(state.create).not.toHaveBeenCalled();
+  });
+
+  it('lets the author post again once those ten minutes have passed', async () => {
+    state.recent.mockResolvedValueOnce([minutesAgo(11), minutesAgo(12), minutesAgo(13)]);
+
+    await expect(createPublishedConfession(NEW_POST)).resolves.toMatchObject({ number: 9 });
+  });
+
+  it('refuses an eleventh confession within a day', async () => {
+    state.recent.mockResolvedValueOnce(Array.from({ length: 10 }, (_, index) => minutesAgo(60 + index * 120)));
+
+    await expect(createPublishedConfession(NEW_POST)).rejects.toMatchObject({
+      name: 'PostingLimitError',
+      limit: 'daily',
+      max: 10,
+      minutes: 24 * 60,
+    });
+    expect(state.create).not.toHaveBeenCalled();
   });
 });
 

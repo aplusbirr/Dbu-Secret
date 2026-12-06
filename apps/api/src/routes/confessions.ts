@@ -18,7 +18,7 @@ import {
   verifyUploadToken,
   type MediaMime,
 } from '../media.js';
-import { notifyAdminsNewReport, notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
+import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
@@ -87,6 +87,30 @@ async function commentCounts(confessionIds: string[]): Promise<Map<string, numbe
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
+}
+
+interface PostingLimit {
+  limit: 'burst' | 'daily';
+  max: number;
+  minutes: number;
+}
+
+/** The posting limit an author ran into (createPublishedConfession refuses with it), or null for any other error. */
+function postingLimitOf(error: unknown): PostingLimit | null {
+  if (!(error instanceof Error) || error.name !== 'PostingLimitError') return null;
+  const { limit, max, minutes } = error as Error & Partial<Record<keyof PostingLimit, unknown>>;
+  if ((limit !== 'burst' && limit !== 'daily') || typeof max !== 'number' || typeof minutes !== 'number') return null;
+  return { limit, max, minutes };
+}
+
+function postingLimitShape({ limit, max, minutes }: PostingLimit) {
+  const hours = minutes / 60;
+  const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? '' : 's'}` : `${minutes} minutes`;
+  const message = limit === 'burst'
+    ? `You've posted ${max} confessions in the last ${span}. Wait a few minutes, then try again. Your draft is still here.`
+    : `You've posted ${max} confessions in the last ${span}, the most allowed. Try again later. Your draft is still here.`;
+  const shape = errorShape(limit === 'burst' ? 'too_many_posts' : 'daily_post_limit', message);
+  return { error: { ...shape.error, max, minutes } };
 }
 
 /*
@@ -341,25 +365,42 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       : null;
     const id = upload?.id ?? randomUUID();
     if (media) await saveMedia(id, media);
+    const fields = {
+      id,
+      content: parsed.data.content,
+      language: parsed.data.language ?? identity.language,
+      authorId: user.id,
+      categoryId: category?.id ?? null,
+    };
     try {
-      const { confession, number } = await createPublishedConfession({
-        id,
-        content: parsed.data.content,
-        language: parsed.data.language ?? identity.language,
-        authorId: user.id,
-        categoryId: category?.id ?? null,
-      });
-      if (identity.isTelegram) {
-        inBackground(notifyPublished({ telegramId: user.telegramId, language: user.language, number }));
+      if (!identity.isTelegram) {
+        // A browser identity is a device id anyone can make up, so it can't publish on its own or
+        // message every student: its post waits in the review queue, and only the admins hear of it.
+        const confession = await prisma.confession.create({
+          data: { ...fields, status: 'pending' },
+          select: { id: true, status: true, createdAt: true },
+        });
+        inBackground(notifyAdminsNewSubmission({ confessionId: confession.id, source: 'web' }));
+        return reply.status(201).send({
+          id: confession.id,
+          status: confession.status,
+          confessionNumber: null,
+          createdAt: confession.createdAt,
+        });
       }
+
+      const { confession, number } = await createPublishedConfession(fields);
+      inBackground(notifyPublished({ telegramId: user.telegramId, language: user.language, number }));
       inBackground(notifyNewConfessionToUsers({
         confessionId: confession.id,
         number,
         content: confession.content,
         categoryEn: category?.nameEn ?? null,
         categoryAm: category?.nameAm ?? null,
-        authorTelegramId: identity.isTelegram ? user.telegramId : null,
+        authorTelegramId: user.telegramId,
       }));
+      // Nobody reviews a post before it goes live, so admins see each one, in full, as it is published.
+      inBackground(notifyAdminsNewSubmission({ confessionId: confession.id, source: 'miniapp' }));
       return reply.status(201).send({
         id: confession.id,
         status: confession.status,
@@ -370,6 +411,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       // An inline file is removed with the failed confession. A direct upload is
       // kept so the same upload can be resent.
       if (media) await removeMedia(id);
+      const limit = postingLimitOf(error);
+      if (limit) return reply.status(429).send(postingLimitShape(limit));
       throw error;
     }
   });
@@ -399,7 +442,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
     }
     if (confession.status !== 'pending') {
-      return reply.status(409).send(errorShape('not_editable', 'Only confessions still awaiting review can be edited.'));
+      // A live post keeps the text its reactions and replies answered; its author can delete it instead.
+      return reply.status(409).send(errorShape(
+        'not_editable',
+        confession.status === 'published'
+          ? 'A published confession can’t be edited. You can delete it and post it again.'
+          : 'Only confessions still awaiting review can be edited.',
+      ));
     }
     if (parsed.data.content.length < 10 && !(await mediaInfo(id))) {
       return reply.status(400).send(errorShape('validation_error', 'A text-only confession must be at least 10 characters.'));
@@ -440,16 +489,17 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (!confession || confession.authorId !== user.id) {
       return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
     }
-    if (confession.status !== 'pending' && confession.status !== 'removed') {
-      return reply.status(409).send(errorShape('not_deletable', 'Only confessions still awaiting review can be deleted.'));
+    // Posts go live without review, so an author can take back a published one as well as a waiting one.
+    if (confession.status !== 'pending' && confession.status !== 'published' && confession.status !== 'removed') {
+      return reply.status(409).send(errorShape('not_deletable', 'This confession can no longer be deleted.'));
     }
-    if (confession.status === 'pending') {
+    if (confession.status !== 'removed') {
       const changed = await prisma.confession.updateMany({
-        where: { id, authorId: user.id, status: 'pending' },
+        where: { id, authorId: user.id, status: { in: ['pending', 'published'] } },
         data: { status: 'removed' },
       });
       if (changed.count !== 1) {
-        return reply.status(409).send(errorShape('not_deletable', 'This confession is no longer awaiting review.'));
+        return reply.status(409).send(errorShape('not_deletable', 'This confession can no longer be deleted.'));
       }
     }
 

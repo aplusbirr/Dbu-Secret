@@ -309,7 +309,6 @@ export interface CreatedConfession {
   number: number;
   status: 'pending' | 'published' | 'rejected';
   createdAt: string;
-  localOnly?: boolean;
 }
 
 export async function submitConfession(input: Submission): Promise<CreatedConfession> {
@@ -321,7 +320,15 @@ export async function submitConfession(input: Submission): Promise<CreatedConfes
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not send (${res.status}). Your draft is still here; please try again.`);
+    const error = new Error(body?.error?.message ?? `Could not send (${res.status}). Your draft is still here; please try again.`);
+    // A posting limit also says which limit and its numbers, so the composer can explain it in Amharic.
+    Object.assign(error, {
+      status: res.status,
+      code: typeof body?.error?.code === 'string' ? body.error.code : null,
+      max: Number.isSafeInteger(body?.error?.max) ? body.error.max : null,
+      minutes: Number.isSafeInteger(body?.error?.minutes) ? body.error.minutes : null,
+    });
+    throw error;
   }
   const body = await res.json().catch(() => null);
   return {

@@ -691,8 +691,8 @@ export function Feed({
           </div>
           <p className="rail-copy">
             {lang === 'am'
-              ? 'ሁሉም ማሳወቂያዎች ከመታተማቸው በፊት ይገመገማሉ። ስም፣ የዶርም ቁጥር ወይም ማስፈራሪያ አይታተምም።'
-              : 'Every confession is moderated before it appears on the channel. No names, dorm numbers, or harassment.'}
+              ? 'ስም፣ የዶርም ቁጥር ወይም ማስፈራሪያ አይፈቀድም። ህግ የሚጥስ ምስጢር ሪፖርት ያድርጉ፤ አስተዳዳሪዎች ያስወግዱታል።'
+              : 'No names, dorm numbers, or harassment. Report a confession that breaks the rules and admins will take it down.'}
           </p>
           <div className="rail-meta">
             <IconLock width={14} height={14} />

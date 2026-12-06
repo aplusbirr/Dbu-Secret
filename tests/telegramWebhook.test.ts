@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   syncBotMenu: vi.fn(async () => undefined),
   inBackground: vi.fn(),
   notifyNewConfessionToUsers: vi.fn(async () => undefined),
+  notifyAdminsNewSubmission: vi.fn(async () => undefined),
 }));
 
 vi.mock('../apps/api/src/env.js', () => ({ env: state.env }));
@@ -17,7 +18,10 @@ vi.mock('@dbu/bot', () => ({
   syncBotMenu: state.syncBotMenu,
 }));
 vi.mock('../apps/api/src/background.js', () => ({ inBackground: state.inBackground }));
-vi.mock('../apps/api/src/notify.js', () => ({ notifyNewConfessionToUsers: state.notifyNewConfessionToUsers }));
+vi.mock('../apps/api/src/notify.js', () => ({
+  notifyNewConfessionToUsers: state.notifyNewConfessionToUsers,
+  notifyAdminsNewSubmission: state.notifyAdminsNewSubmission,
+}));
 
 import { telegramRoutes } from '../apps/api/src/routes/telegram';
 
@@ -108,6 +112,10 @@ describe('the bot on Vercel', () => {
 
     expect(state.notifyNewConfessionToUsers).toHaveBeenCalledWith(published);
     expect(state.inBackground).toHaveBeenCalledWith(announcement);
+    // Admins get the full alert for every post made in the bot chat, too.
+    expect(state.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: 'confession-1', source: 'bot' });
+    const adminAlert = state.notifyAdminsNewSubmission.mock.results[0]?.value;
+    expect(state.inBackground.mock.calls.some(([work]) => work === adminAlert)).toBe(true);
     await server.close();
   });
 

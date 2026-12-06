@@ -100,6 +100,10 @@ describe('inBackground', () => {
 
 describe('Telegram messages after a submission', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    notifyMock.notifyAdminsNewSubmission.mockResolvedValue(undefined);
+    notifyMock.notifyPublished.mockResolvedValue(true);
+    notifyMock.notifyNewConfessionToUsers.mockResolvedValue(undefined);
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.$executeRaw.mockResolvedValue(1);
     prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
@@ -118,20 +122,29 @@ describe('Telegram messages after a submission', () => {
     }));
   });
 
-  it('publishes immediately and hands author and subscriber notifications to Vercel', async () => {
+  async function post(headers: Record<string, string>) {
+    const server = Fastify();
+    await server.register(confessionRoutes, { prefix: '/api/v1/confessions' });
+    return server.inject({
+      method: 'POST',
+      url: '/api/v1/confessions',
+      headers,
+      payload: { content: 'A confession long enough to pass validation.', language: 'en' },
+    });
+  }
+
+  function postingLimit(limit: 'burst' | 'daily', max: number, minutes: number) {
+    return Object.assign(new Error('Posting limit reached.'), { name: 'PostingLimitError', limit, max, minutes });
+  }
+
+  it('publishes immediately and hands the author, subscriber and admin messages to Vercel', async () => {
     const waitUntil = simulateVercel();
     const telegram = deferred();
     notifyMock.notifyPublished.mockReturnValue(telegram.promise);
     notifyMock.notifyNewConfessionToUsers.mockReturnValue(telegram.promise);
+    notifyMock.notifyAdminsNewSubmission.mockReturnValue(telegram.promise);
 
-    const server = Fastify();
-    await server.register(confessionRoutes, { prefix: '/api/v1/confessions' });
-    const res = await server.inject({
-      method: 'POST',
-      url: '/api/v1/confessions',
-      headers: { 'x-telegram-init-data': 'tg:2001' },
-      payload: { content: 'A confession long enough to pass validation.', language: 'en' },
-    });
+    const res = await post({ 'x-telegram-init-data': 'tg:2001' });
 
     // The reply went out while Telegram had not answered yet.
     expect(res.statusCode).toBe(201);
@@ -139,10 +152,54 @@ describe('Telegram messages after a submission', () => {
     expect(res.json()).not.toHaveProperty('authorId');
     expect(notifyMock.notifyPublished).toHaveBeenCalledTimes(1);
     expect(notifyMock.notifyNewConfessionToUsers).toHaveBeenCalledTimes(1);
-    expect(notifyMock.notifyAdminsNewSubmission).not.toHaveBeenCalled();
-    expect(waitUntil).toHaveBeenCalledTimes(2);
+    // Nobody reviews a post before it goes live any more, so admins see each one as it is published.
+    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: expect.any(String), source: 'miniapp' });
+    expect(waitUntil).toHaveBeenCalledTimes(3);
 
     telegram.resolve();
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+  });
+
+  it("sends a browser visitor's confession to the review queue, and tells only the admins", async () => {
+    // A browser identity is a made-up device id that costs nothing to change, so it can't publish
+    // on its own or reach every student's Telegram.
+    prismaMock.confession.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      ...data,
+      createdAt: new Date('2026-12-05T10:00:00Z'),
+    }));
+
+    const res = await post({ 'x-anonymous-id': 'browser-device-1' });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ status: 'pending', confessionNumber: null });
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
+    expect(prismaMock.confession.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'pending', content: 'A confession long enough to pass validation.' }),
+    }));
+    expect(notifyMock.notifyNewConfessionToUsers).not.toHaveBeenCalled();
+    expect(notifyMock.notifyPublished).not.toHaveBeenCalled();
+    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: expect.any(String), source: 'web' });
+  });
+
+  it('explains a burst of posts with a 429 the app can show', async () => {
+    prismaMock.createPublishedConfession.mockRejectedValueOnce(postingLimit('burst', 3, 10));
+
+    const res = await post({ 'x-telegram-init-data': 'tg:2001' });
+
+    expect(res.statusCode).toBe(429);
+    expect(res.json().error).toMatchObject({ code: 'too_many_posts', max: 3, minutes: 10 });
+    expect(res.json().error.message).toContain('3 confessions in the last 10 minutes');
+    expect(notifyMock.notifyNewConfessionToUsers).not.toHaveBeenCalled();
+    expect(notifyMock.notifyAdminsNewSubmission).not.toHaveBeenCalled();
+  });
+
+  it('explains the daily limit with its own code', async () => {
+    prismaMock.createPublishedConfession.mockRejectedValueOnce(postingLimit('daily', 10, 24 * 60));
+
+    const res = await post({ 'x-telegram-init-data': 'tg:2001' });
+
+    expect(res.statusCode).toBe(429);
+    expect(res.json().error).toMatchObject({ code: 'daily_post_limit', max: 10, minutes: 24 * 60 });
+    expect(res.json().error.message).toContain('10 confessions in the last 24 hours');
   });
 });

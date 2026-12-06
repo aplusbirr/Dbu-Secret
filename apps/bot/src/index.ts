@@ -91,6 +91,13 @@ function tr(lang: Lang) {
     replyCancelled: `Reply cancelled.`,
     commentNotice: (tag: string, comment: string) => `💬 <b>New comment on your confession ${tag}</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *Published* — ${tag} is now live in the feed.\n\nYour Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
+    postingLimit: (limit: PostingLimit) => {
+      const hours = limit.minutes / 60;
+      const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? '' : 's'}` : `${limit.minutes} minutes`;
+      return limit.limit === 'burst'
+        ? `⏳ You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap ✅ Publish confession again. Your draft is kept.`
+        : `⏳ You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap ✅ Publish confession again later.`;
+    },
     notAllowed: `We’re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
     cancelled: `Submission cancelled. Nothing was sent.`,
     name: (name: string) => `Your public display name is *${name}*.\n\nIt is used to identify your posts in the app; your Telegram profile details are not shown publicly.`,
@@ -192,6 +199,13 @@ function tr(lang: Lang) {
     replyCancelled: `ምላሹ ተሰርዟል።`,
     commentNotice: (tag: string, comment: string) => `💬 <b>በምስጢርዎ ${tag} ላይ አዲስ አስተያየት</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *ታትሟል* — ${tag} አሁን በዜናው ውስጥ ይታያል።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።`,
+    postingLimit: (limit: PostingLimit) => {
+      const hours = limit.minutes / 60;
+      const span = Number.isInteger(hours) ? `${hours} ሰዓት` : `${limit.minutes} ደቂቃ`;
+      return limit.limit === 'burst'
+        ? `⏳ በ${span} ውስጥ ${limit.max} ምስጢሮችን አትመዋል። ጥቂት ደቂቃዎች ጠብቀው «✅ ምስጢርን አትም»ን እንደገና ይንኩ። ረቂቅዎ ተቀምጧል።`
+        : `⏳ በ${span} ውስጥ የሚፈቀደውን ${limit.max} ምስጢሮች አትመዋል። ረቂቅዎ ተቀምጧል፤ ቆየት ብለው «✅ ምስጢርን አትም»ን እንደገና ይንኩ።`;
+    },
     notAllowed: `በአሁኑ ጊዜ ከዚህ መለያ ማቅረቢያ መቀበል አንችልም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
     cancelled: `ማቅረቢያው ተሰርዟል። ምንም አልተላከም።`,
     name: (name: string) => `በይፋ የሚታይ ስምዎ *${name}* ነው።\n\nበመተግበሪያው ውስጥ ልጥፎችዎን ለመለየት ይጠቅማል፤ የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`,
@@ -415,6 +429,20 @@ function commentNoticeKeyboard(lang: Lang, confession: { id: string; confessionN
 function confessionTag(number: number | null, lang: Lang): string {
   if (number) return `#${String(number).padStart(4, '0')}`;
   return lang === 'am' ? 'ይህ ምስጢር' : 'this confession';
+}
+
+interface PostingLimit {
+  limit: 'burst' | 'daily';
+  max: number;
+  minutes: number;
+}
+
+/** The posting limit createPublishedConfession refused with, or null for any other error. */
+function postingLimitOf(error: unknown): PostingLimit | null {
+  if (!(error instanceof Error) || error.name !== 'PostingLimitError') return null;
+  const { limit, max, minutes } = error as Error & Partial<Record<keyof PostingLimit, unknown>>;
+  if ((limit !== 'burst' && limit !== 'daily') || typeof max !== 'number' || typeof minutes !== 'number') return null;
+  return { limit, max, minutes };
 }
 
 function escapeHtml(value: string): string {
@@ -688,12 +716,22 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return false;
     }
 
-    const { confession, number } = await createPublishedConfession({
-      content,
-      language: lang,
-      authorId: user.id,
-      categoryId: category?.id ?? null,
-    });
+    let created: Awaited<ReturnType<typeof createPublishedConfession>>;
+    try {
+      created = await createPublishedConfession({
+        content,
+        language: lang,
+        authorId: user.id,
+        categoryId: category?.id ?? null,
+      });
+    } catch (error) {
+      const limit = postingLimitOf(error);
+      if (!limit) throw error;
+      // The review keeps its Publish button and the draft stays, so a later tap can still publish it.
+      await ctx.reply(tr(lang).postingLimit(limit));
+      return false;
+    }
+    const { confession, number } = created;
     ctx.session.submit = undefined;
 
     if (options.onConfessionPublished) {

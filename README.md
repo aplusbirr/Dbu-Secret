@@ -40,13 +40,13 @@ Confessions accept one optional JPG/PNG/WebP image (10 MB) or MP4/WebM video (20
 
 ### Automatic confession publication
 
-New confessions from the Mini App and Telegram bot publish to the app feed automatically after validation; admins do not need to approve each post. Comments and replies are also visible immediately. Students can report a confession or comment, and admins can review reports and remove content that breaks the rules. Automatic posting to a separate Telegram channel is not implemented.
+New confessions from the Telegram bot, and from the Mini App opened inside Telegram, publish to the app feed automatically after validation; admins do not need to approve each post. A confession sent from the Mini App in a regular browser goes to the review queue instead, because a browser identity is a random device ID that costs nothing to change. To stop one account flooding the feed and every subscriber's chat, an account may publish at most 3 confessions in 10 minutes and 10 in 24 hours (`POSTING_LIMITS` in `packages/database`); a refused post keeps its draft so it can be sent later. Authors can delete their own confession while it waits for review or after it is published, and can edit it only while it waits. Deleting a published confession takes it out of the app, but alerts the bot already sent to subscribers stay in their chats. Comments and replies are also visible immediately. Students can report a confession or comment, and admins can review reports and remove content that breaks the rules. Automatic posting to a separate Telegram channel is not implemented.
 
 ### Telegram publication alerts
 
 Users who start the Telegram bot get a direct message when a confession is published. It includes a short excerpt, a button to read the confession in the Mini App, and a **Reply** button that lets them answer with an anonymous comment. The author also receives their own publication confirmation. Telegram only permits the bot to message users who have started it, and users can stop messages by blocking the bot. Set `MINIAPP_URL` on the API service to override the default Mini App link.
 
-Admins can receive report alerts in Telegram. Set `ADMIN_TELEGRAM_IDS` to a comma-separated list of admin Telegram numeric IDs on the API and bot services. Set `ADMIN_URL` to the public staff-console URL if it differs from the default.
+Admins get a Telegram alert for every new confession. A published one links to the post in the Mini App and to the console's History tab, where it can be removed; a browser post waiting for review has Approve and Reject buttons. Admins also get report alerts. Set `ADMIN_TELEGRAM_IDS` to a comma-separated list of admin Telegram numeric IDs on the API and bot services. Set `ADMIN_URL` to the public staff-console URL if it differs from the default.
 
 Staff can send a custom Telegram announcement from the **Broadcast** tab in the admin console. Select all users or an English/Amharic audience, preview the title and message, confirm the send, and watch live progress with delivered/failed counts. Only users who have started the bot are included.
 

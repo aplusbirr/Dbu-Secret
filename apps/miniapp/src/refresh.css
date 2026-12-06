@@ -1,8 +1,8 @@
 /* ============================================================
    Design refresh — loaded after styles.css (see App.tsx).
 
-   One coherent layer for the shell, feed, confession cards,
-   browse results and tab bar. Rules are scoped under `.app` so
+   One coherent layer for the shell, feed, confession cards
+   and tab bar. Rules are scoped under `.app` so
    they win over the older layers in styles.css without !important.
    ============================================================ */
 
@@ -273,8 +273,7 @@ html.dark .app .hero {
   font-weight: 550;
 }
 
-.app .feed-search-field,
-.app .browse-search .search-field {
+.app .feed-search-field {
   border-color: var(--hairline);
   background: var(--surface);
   box-shadow: var(--elev-1);
@@ -368,8 +367,7 @@ html.dark .app .hero {
   padding: 16px 16px 4px;
 }
 
-.app .card-top,
-.app .result-top {
+.app .card-top {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -414,8 +412,7 @@ html.dark .app .hero {
   color: var(--tg-hint);
 }
 
-.app .card-sub .time,
-.app .card-sub .result-time {
+.app .card-sub .time {
   margin: 0;
   font-size: 12px;
   color: var(--tg-hint);
@@ -673,25 +670,6 @@ html.dark .app .card-tags .card-cat {
   border-color: var(--hairline);
   background: var(--surface);
   box-shadow: var(--elev-1);
-}
-
-/* ---------- browse results ---------- */
-
-.app .result-row {
-  border: 1px solid var(--hairline);
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: var(--elev-1);
-}
-
-.app .result-top {
-  margin-bottom: 8px;
-}
-
-.app .result-text {
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--tg-text);
 }
 
 /* ---------- brand lockup ---------- */

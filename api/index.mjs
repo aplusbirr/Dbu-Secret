@@ -27,6 +27,8 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 // packages/database/src/index.ts
 var src_exports = {};
 __export(src_exports, {
+  POSTING_LIMITS: () => POSTING_LIMITS,
+  PostingLimitError: () => PostingLimitError,
   createPublishedConfession: () => createPublishedConfession,
   nextConfessionNumber: () => nextConfessionNumber,
   prisma: () => prisma
@@ -44,9 +46,38 @@ async function nextConfessionNumber(tx) {
   });
   return (latest._max.confessionNumber ?? 0) + 1;
 }
+var POSTING_LIMITS = {
+  burst: { max: 3, minutes: 10 },
+  daily: { max: 10, minutes: 24 * 60 }
+};
+var PostingLimitError = class extends Error {
+  limit;
+  max;
+  minutes;
+  constructor(limit) {
+    const { max, minutes } = POSTING_LIMITS[limit];
+    super(`At most ${max} confessions in ${minutes} minutes.`);
+    this.name = "PostingLimitError";
+    this.limit = limit;
+    this.max = max;
+    this.minutes = minutes;
+  }
+};
+async function checkPostingLimits(tx, authorId) {
+  const now = Date.now();
+  const since = (minutes) => now - minutes * 6e4;
+  const recent = await tx.confession.findMany({
+    where: { authorId, createdAt: { gte: new Date(since(POSTING_LIMITS.daily.minutes)) } },
+    select: { createdAt: true }
+  });
+  const inBurst = recent.filter((post) => post.createdAt.getTime() >= since(POSTING_LIMITS.burst.minutes)).length;
+  if (inBurst >= POSTING_LIMITS.burst.max) throw new PostingLimitError("burst");
+  if (recent.length >= POSTING_LIMITS.daily.max) throw new PostingLimitError("daily");
+}
 async function createPublishedConfession(input) {
   return prisma.$transaction(async (tx) => {
     const number = await nextConfessionNumber(tx);
+    if (input.authorId) await checkPostingLimits(tx, input.authorId);
     const confession = await tx.confession.create({
       data: { ...input, status: "published", confessionNumber: number }
     });
@@ -613,6 +644,18 @@ async function claimUpload(id) {
   return remember(id, { type: mediaKind(mime), mime, size });
 }
 
+// apps/api/src/miniApp.ts
+function miniAppUrl() {
+  return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
+}
+function miniAppPostUrl(number) {
+  const base = miniAppUrl();
+  if (!number) return base;
+  const url = new URL(base);
+  url.searchParams.set("post", String(number));
+  return url.toString();
+}
+
 // apps/api/src/reactionStats.ts
 var REACTION_KINDS2 = ["like", "dislike", "haha", "sad", "cry"];
 function noReactions() {
@@ -794,12 +837,12 @@ var ReusableAttachment = class {
   get uploaded() {
     return this.copy !== null;
   }
-  async send(chatId, caption, keyboard2) {
+  async send(chatId, caption, keyboard3) {
     if (this.copy) {
       const { via, fileId } = this.copy;
       const answer = await callTelegram(
         via.method,
-        { chat_id: chatId, [via.field]: fileId, caption, parse_mode: "HTML", ...keyboard2 ? { reply_markup: keyboard2 } : {} },
+        { chat_id: chatId, [via.field]: fileId, caption, parse_mode: "HTML", ...keyboard3 ? { reply_markup: keyboard3 } : {} },
         15e3,
         this.logTag
       );
@@ -814,7 +857,7 @@ var ReusableAttachment = class {
       form.append(via.field, new Blob([new Uint8Array(this.file.bytes)], { type: this.file.info.mime }), this.fileName);
       form.append("caption", caption);
       form.append("parse_mode", "HTML");
-      if (keyboard2) form.append("reply_markup", JSON.stringify(keyboard2));
+      if (keyboard3) form.append("reply_markup", JSON.stringify(keyboard3));
       if (via.method === "sendVideo") form.append("supports_streaming", "true");
       const answer = await callTelegram(via.method, form, 6e4, this.logTag);
       if (answer.ok) {
@@ -906,7 +949,26 @@ async function updateUsername(userId, alias) {
 }
 
 // apps/api/src/adminAlerts.ts
+var CAPTION_LIMIT = 1024;
+var TEXT_LIMIT = 3500;
+var CONTINUATION_HEADING = 100;
+var WAITING = ["pending", "under_review", "revision_requested"];
 var ZONE = "Africa/Addis_Ababa";
+var SOURCES = {
+  bot: "Bot chat",
+  miniapp: "Mini App in Telegram",
+  web: "Website, not signed in with Telegram"
+};
+var MEDIA_LABELS = {
+  "image/jpeg": "Photo \xB7 JPG",
+  "image/png": "Photo \xB7 PNG",
+  "image/webp": "Photo \xB7 WebP",
+  "image/gif": "GIF animation",
+  "video/mp4": "Video \xB7 MP4",
+  "video/webm": "Video \xB7 WebM",
+  "video/quicktime": "Video \xB7 MOV"
+};
+var ATTACHMENT_FAILED = "\u26A0\uFE0F <i>The attachment could not be shown in Telegram. Open it from the console with the button below.</i>";
 var dateTime = new Intl.DateTimeFormat("en-GB", {
   timeZone: ZONE,
   weekday: "short",
@@ -918,22 +980,261 @@ var dateTime = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23"
 });
 var dateOnly = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, day: "numeric", month: "short", year: "numeric" });
-
-// apps/api/src/miniApp.ts
-function miniAppUrl() {
-  return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
+function reference(confessionId) {
+  return confessionId.slice(0, 6).toUpperCase();
 }
-function miniAppPostUrl(number) {
-  const base = miniAppUrl();
-  if (!number) return base;
+function sizeLabel(bytes) {
+  if (!bytes || bytes <= 0) return null;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+function mediaLabel(media) {
+  const kind = MEDIA_LABELS[media.mime] ?? (media.type === "image" ? "Photo" : "Video");
+  return [kind, sizeLabel(media.size)].filter(Boolean).join(" \xB7 ");
+}
+function reportsLabel(count) {
+  if (count === 0) return "no open reports";
+  return count === 1 ? "1 open report" : `${count} open reports`;
+}
+function authorLines(author) {
+  if (!author) return ["\u{1F464} <b>Author:</b> unknown, the account no longer exists"];
+  const lines = ["\u{1F464} <b>Author</b> <i>(admins only)</i>", `<b>Shown to students as:</b> ${escapeHtml(author.shownAs ?? "not set yet")}`];
+  if (author.telegramId > 0n) {
+    const handle = author.username ? `@${escapeHtml(author.username)}` : "no @username";
+    lines.push(`<b>Telegram:</b> ${[handle, author.name ? escapeHtml(author.name) : null].filter(Boolean).join(" \xB7 ")}`);
+    lines.push(`<b>Telegram ID:</b> <code>${author.telegramId}</code>`);
+  } else {
+    lines.push("<b>Telegram:</b> none, this is a web visitor");
+  }
+  const posts = author.posts;
+  lines.push(
+    `<b>Joined:</b> ${dateOnly.format(author.joinedAt)} \xB7 ${author.banned ? "\u26D4 Banned" : "Active"}`,
+    `<b>History:</b> ${posts.total} sent \xB7 ${posts.published} published \xB7 ${posts.rejected} rejected \xB7 ${posts.removed} removed \xB7 ${posts.waiting} waiting`,
+    `<b>Reactions received:</b> ${author.reactions}`
+  );
+  return lines;
+}
+function details(input) {
+  const live = input.status === "published";
+  const category = input.category ? `${escapeHtml(input.category.nameEn)} \xB7 ${escapeHtml(input.category.nameAm)}` : "None (shown as Other)";
+  const heading = live ? ["\u{1F4E2} <b>New confession published</b>", input.number ? `#${String(input.number).padStart(4, "0")}` : null].filter(Boolean).join(" \xB7 ") : "\u{1F4E5} <b>New confession waiting for review</b>";
+  return [
+    heading,
+    `<b>Ref</b> <code>${reference(input.confessionId)}</code> \xB7 ${dateTime.format(input.createdAt)} (Addis Ababa)`,
+    "",
+    `\u{1F3F7} <b>Category:</b> ${category}`,
+    `\u{1F310} <b>Language:</b> ${input.language === "am" ? "Amharic" : "English"}`,
+    `\u{1F4F1} <b>Sent from:</b> ${SOURCES[input.source]}`,
+    `\u{1F4CE} <b>Attachment:</b> ${input.media ? mediaLabel(input.media) : input.mediaUnreadable ? "Could not be loaded" : "None"}`,
+    live ? `\u{1F6A9} <b>Reports:</b> ${reportsLabel(input.openReports)}` : `\u23F3 <b>Queue:</b> ${input.waiting} waiting \xB7 ${reportsLabel(input.openReports)}`,
+    "",
+    ...authorLines(input.author)
+  ].join("\n");
+}
+function splitText(text, firstLimit, restLimit) {
+  const parts = [];
+  let rest = text;
+  let limit = Math.max(200, firstLimit);
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
+    const lineBreak = window.lastIndexOf("\n");
+    const space = window.lastIndexOf(" ");
+    let cut = lineBreak >= limit * 0.6 ? lineBreak + 1 : space >= limit * 0.6 ? space + 1 : limit;
+    const previous = rest.charCodeAt(cut - 1);
+    if (previous >= 55296 && previous <= 56319) cut -= 1;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+    limit = restLimit;
+  }
+  parts.push(rest);
+  return parts;
+}
+function consoleLink(base, params) {
   const url = new URL(base);
-  url.searchParams.set("post", String(number));
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return url.toString();
+}
+function writerLabel(author) {
+  if (author.telegramId > 0n) return author.username ? `@${author.username}` : author.name ?? `Telegram user ${author.telegramId}`;
+  return author.shownAs ?? "Web visitor";
+}
+function keyboard(input) {
+  const link = (params) => consoleLink(input.consoleUrl, params);
+  const author = input.author;
+  const authorRow = author ? [
+    // The Users page finds a Telegram account by its ID; web visitors can't be searched for.
+    ...author.telegramId > 0n ? [{ text: "\u{1F464} Author\u2019s account", url: link({ section: "users", search: String(author.telegramId) }) }] : [],
+    { text: "\u{1F4AC} Their replies", url: link({ section: "replies", user: author.userId, name: writerLabel(author) }) }
+  ] : [];
+  const reports = { text: input.openReports > 0 ? `\u{1F6A9} Reports \xB7 ${input.openReports}` : "\u{1F6A9} Reports", url: link({ section: "reports" }) };
+  if (input.status === "published") {
+    return [
+      [{ text: "\u{1F440} View in the app", url: miniAppPostUrl(input.number) }],
+      [{ text: "\u{1F5C2} Remove or manage in History", url: link({ section: "history" }) }],
+      ...authorRow.length > 0 ? [authorRow] : [],
+      [reports, { text: "\u{1F4CA} Overview", url: link({ section: "overview" }) }]
+    ];
+  }
+  return [
+    [{ text: "\u{1F6E1}\uFE0F Review this confession", url: link({ review: input.confessionId }) }],
+    [
+      { text: "\u2705 Approve", url: link({ review: input.confessionId, reviewAction: "publish" }) },
+      { text: "\u274C Reject", url: link({ review: input.confessionId, reviewAction: "reject" }) }
+    ],
+    ...authorRow.length > 0 ? [authorRow] : [],
+    [{ text: `\u{1F4CB} Queue \xB7 ${input.waiting}`, url: link({ section: "queue" }) }, reports],
+    [
+      { text: "\u{1F4CA} Overview", url: link({ section: "overview" }) },
+      { text: "\u{1F5C2} History", url: link({ section: "history" }) }
+    ]
+  ];
+}
+function adminAlertMessages(input) {
+  const ref = reference(input.confessionId);
+  const head = details(input);
+  const content = input.content;
+  const heading = content ? `\u{1F4DD} <b>Full text</b> \xB7 ${Array.from(content).length.toLocaleString("en-US")} characters` : "\u{1F4DD} <b>Text:</b> No text, attachment only";
+  const whole = content ? `${head}
+
+${heading}
+<blockquote>${escapeHtml(content)}</blockquote>` : `${head}
+
+${heading}`;
+  let texts;
+  if (!content) {
+    texts = [whole];
+  } else {
+    const opening = `${head}
+
+${heading}
+`;
+    const parts = splitText(content, TEXT_LIMIT - visibleLength(opening), TEXT_LIMIT - CONTINUATION_HEADING);
+    texts = parts.map(
+      (part, index) => index === 0 ? `${opening}<blockquote>${escapeHtml(part)}</blockquote>` : `\u{1F4DD} <b>Full text, continued (${index + 1}/${parts.length})</b> \xB7 Ref <code>${ref}</code>
+<blockquote>${escapeHtml(part)}</blockquote>`
+    );
+  }
+  const caption = input.media && visibleLength(whole) <= CAPTION_LIMIT ? whole : null;
+  const mediaCaption = input.media && !caption ? `\u{1F4CE} <b>${mediaLabel(input.media)}</b> \xB7 Ref <code>${ref}</code>
+The details and buttons follow below.` : null;
+  return { caption, mediaCaption, texts, keyboard: keyboard(input) };
+}
+async function alertOne(chatId, messages, file, unreadable) {
+  let attachmentFailed = unreadable;
+  if (file) {
+    const inCaption = messages.caption !== null;
+    const result = await file.send(
+      chatId,
+      messages.caption ?? messages.mediaCaption ?? "",
+      inCaption ? { inline_keyboard: messages.keyboard } : null
+    );
+    const delivered = result === "sent";
+    if (delivered && inCaption) return;
+    attachmentFailed = !delivered;
+  }
+  const [first = "", ...rest] = messages.texts;
+  const texts = attachmentFailed ? [`${ATTACHMENT_FAILED}
+
+${first}`, ...rest] : messages.texts;
+  for (const [index, text] of texts.entries()) {
+    const last = index === texts.length - 1;
+    await callTelegram(
+      "sendMessage",
+      {
+        chat_id: chatId,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        ...last ? { reply_markup: { inline_keyboard: messages.keyboard } } : {}
+      },
+      1e4,
+      "alerts"
+    );
+  }
+}
+function noPosts() {
+  return { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 };
+}
+async function alertAdminsNewConfession(input) {
+  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  try {
+    const confession = await prisma.confession.findUnique({
+      where: { id: input.confessionId },
+      select: {
+        id: true,
+        content: true,
+        language: true,
+        createdAt: true,
+        status: true,
+        confessionNumber: true,
+        category: { select: { nameEn: true, nameAm: true } },
+        author: {
+          select: {
+            id: true,
+            alias: true,
+            telegramId: true,
+            telegramUsername: true,
+            telegramFirstName: true,
+            telegramLastName: true,
+            isBanned: true,
+            createdAt: true
+          }
+        }
+      }
+    });
+    if (!confession) return;
+    const author = confession.author;
+    let unreadable = false;
+    const [waiting, openReports, tallies, reactions, file, shownAs] = await Promise.all([
+      prisma.confession.count({ where: { status: { in: WAITING } } }),
+      prisma.report.count({ where: { status: "open" } }),
+      author ? postTallies([author.id]) : Promise.resolve(/* @__PURE__ */ new Map()),
+      author ? reactionsReceived([author.id]) : Promise.resolve(/* @__PURE__ */ new Map()),
+      readMedia(confession.id).catch((error) => {
+        unreadable = true;
+        console.warn(`[alerts] Could not read the attachment of ${confession.id}: ${error.message}`);
+        return null;
+      }),
+      author ? author.alias ? Promise.resolve(author.alias) : ensureUsername(author.id).catch(() => null) : Promise.resolve(null)
+    ]);
+    const messages = adminAlertMessages({
+      confessionId: confession.id,
+      createdAt: confession.createdAt,
+      content: confession.content,
+      language: confession.language,
+      category: confession.category,
+      source: input.source,
+      status: confession.status,
+      number: confession.confessionNumber,
+      media: file?.info ?? null,
+      mediaUnreadable: unreadable,
+      waiting,
+      openReports,
+      author: author ? {
+        userId: author.id,
+        shownAs,
+        telegramId: author.telegramId,
+        username: author.telegramUsername,
+        name: [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(" ") || null,
+        joinedAt: author.createdAt,
+        banned: author.isBanned,
+        posts: tallies.get(author.id) ?? noPosts(),
+        reactions: reactions.get(author.id)?.total ?? 0
+      } : null,
+      consoleUrl: env.ADMIN_URL
+    });
+    const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, "alerts") : null;
+    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+      await alertOne(chatId, messages, attachment, unreadable);
+    }
+  } catch (error) {
+    console.warn(`[alerts] Could not alert admins about confession ${input.confessionId}: ${error.message}`);
+  }
 }
 
 // apps/api/src/publishedBroadcast.ts
-var CAPTION_LIMIT = 1024;
-var TEXT_LIMIT = 4096;
+var CAPTION_LIMIT2 = 1024;
+var TEXT_LIMIT2 = 4096;
 var FOLD_AFTER_CHARS = 400;
 var FOLD_AFTER_LINES = 6;
 var BATCH_SIZE = 20;
@@ -984,7 +1285,7 @@ function publishedCard(input) {
 ${copy.rest}`;
   return assemble(`${quote(shorten(content, room - visibleLength(rest)))}${rest}`);
 }
-function keyboard(lang2, input) {
+function keyboard2(lang2, input) {
   const copy = COPY[lang2];
   return {
     inline_keyboard: [
@@ -1018,10 +1319,10 @@ async function broadcastPublishedConfession(input) {
     const prepare = (lang2) => {
       const card = { lang: lang2, number: input.number, content: input.content, category: lang2 === "am" ? input.categoryAm : input.categoryEn };
       return {
-        caption: publishedCard({ ...card, limit: CAPTION_LIMIT, attachmentNote: false }),
-        text: publishedCard({ ...card, limit: TEXT_LIMIT, attachmentNote: false }),
-        textWithNote: publishedCard({ ...card, limit: TEXT_LIMIT, attachmentNote: true }),
-        keyboard: keyboard(lang2, input)
+        caption: publishedCard({ ...card, limit: CAPTION_LIMIT2, attachmentNote: false }),
+        text: publishedCard({ ...card, limit: TEXT_LIMIT2, attachmentNote: false }),
+        textWithNote: publishedCard({ ...card, limit: TEXT_LIMIT2, attachmentNote: true }),
+        keyboard: keyboard2(lang2, input)
       };
     };
     const cards = { en: prepare("en"), am: prepare("am") };
@@ -1241,6 +1542,9 @@ A reviewer has requested a change to ${tag(input.number)}.${note}
 Please update your text to follow the community guidelines, then submit it again using /submit.`;
   return deliver(input.telegramId, text);
 }
+async function notifyAdminsNewSubmission(input) {
+  await alertAdminsNewConfession(input);
+}
 async function notifyAdminsNewReport(input) {
   if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
   const note = input.details ? `
@@ -1331,6 +1635,19 @@ async function commentCounts(confessionIds) {
 }
 function errorShape(code, message) {
   return { error: { code, message, requestId: "n/a" } };
+}
+function postingLimitOf(error) {
+  if (!(error instanceof Error) || error.name !== "PostingLimitError") return null;
+  const { limit, max, minutes } = error;
+  if (limit !== "burst" && limit !== "daily" || typeof max !== "number" || typeof minutes !== "number") return null;
+  return { limit, max, minutes };
+}
+function postingLimitShape({ limit, max, minutes }) {
+  const hours = minutes / 60;
+  const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? "" : "s"}` : `${minutes} minutes`;
+  const message = limit === "burst" ? `You've posted ${max} confessions in the last ${span}. Wait a few minutes, then try again. Your draft is still here.` : `You've posted ${max} confessions in the last ${span}, the most allowed. Try again later. Your draft is still here.`;
+  const shape = errorShape(limit === "burst" ? "too_many_posts" : "daily_post_limit", message);
+  return { error: { ...shape.error, max, minutes } };
 }
 var UPLOAD_WINDOW_MS = 10 * 60 * 1e3;
 var UPLOADS_PER_WINDOW = 8;
@@ -1524,25 +1841,38 @@ var confessionRoutes = async (app) => {
     const category = parsed.data.categorySlug ? await prisma.category.findUnique({ where: { slug: parsed.data.categorySlug } }) : null;
     const id = upload?.id ?? randomUUID2();
     if (media) await saveMedia(id, media);
+    const fields = {
+      id,
+      content: parsed.data.content,
+      language: parsed.data.language ?? identity.language,
+      authorId: user.id,
+      categoryId: category?.id ?? null
+    };
     try {
-      const { confession, number } = await createPublishedConfession({
-        id,
-        content: parsed.data.content,
-        language: parsed.data.language ?? identity.language,
-        authorId: user.id,
-        categoryId: category?.id ?? null
-      });
-      if (identity.isTelegram) {
-        inBackground(notifyPublished({ telegramId: user.telegramId, language: user.language, number }));
+      if (!identity.isTelegram) {
+        const confession2 = await prisma.confession.create({
+          data: { ...fields, status: "pending" },
+          select: { id: true, status: true, createdAt: true }
+        });
+        inBackground(notifyAdminsNewSubmission({ confessionId: confession2.id, source: "web" }));
+        return reply.status(201).send({
+          id: confession2.id,
+          status: confession2.status,
+          confessionNumber: null,
+          createdAt: confession2.createdAt
+        });
       }
+      const { confession, number } = await createPublishedConfession(fields);
+      inBackground(notifyPublished({ telegramId: user.telegramId, language: user.language, number }));
       inBackground(notifyNewConfessionToUsers({
         confessionId: confession.id,
         number,
         content: confession.content,
         categoryEn: category?.nameEn ?? null,
         categoryAm: category?.nameAm ?? null,
-        authorTelegramId: identity.isTelegram ? user.telegramId : null
+        authorTelegramId: user.telegramId
       }));
+      inBackground(notifyAdminsNewSubmission({ confessionId: confession.id, source: "miniapp" }));
       return reply.status(201).send({
         id: confession.id,
         status: confession.status,
@@ -1551,6 +1881,8 @@ var confessionRoutes = async (app) => {
       });
     } catch (error) {
       if (media) await removeMedia(id);
+      const limit = postingLimitOf(error);
+      if (limit) return reply.status(429).send(postingLimitShape(limit));
       throw error;
     }
   });
@@ -1577,7 +1909,10 @@ var confessionRoutes = async (app) => {
       return reply.status(404).send(errorShape("not_found", "That confession is not available."));
     }
     if (confession.status !== "pending") {
-      return reply.status(409).send(errorShape("not_editable", "Only confessions still awaiting review can be edited."));
+      return reply.status(409).send(errorShape(
+        "not_editable",
+        confession.status === "published" ? "A published confession can\u2019t be edited. You can delete it and post it again." : "Only confessions still awaiting review can be edited."
+      ));
     }
     if (parsed.data.content.length < 10 && !await mediaInfo(id)) {
       return reply.status(400).send(errorShape("validation_error", "A text-only confession must be at least 10 characters."));
@@ -1613,16 +1948,16 @@ var confessionRoutes = async (app) => {
     if (!confession || confession.authorId !== user.id) {
       return reply.status(404).send(errorShape("not_found", "That confession is not available."));
     }
-    if (confession.status !== "pending" && confession.status !== "removed") {
-      return reply.status(409).send(errorShape("not_deletable", "Only confessions still awaiting review can be deleted."));
+    if (confession.status !== "pending" && confession.status !== "published" && confession.status !== "removed") {
+      return reply.status(409).send(errorShape("not_deletable", "This confession can no longer be deleted."));
     }
-    if (confession.status === "pending") {
+    if (confession.status !== "removed") {
       const changed = await prisma.confession.updateMany({
-        where: { id, authorId: user.id, status: "pending" },
+        where: { id, authorId: user.id, status: { in: ["pending", "published"] } },
         data: { status: "removed" }
       });
       if (changed.count !== 1) {
-        return reply.status(409).send(errorShape("not_deletable", "This confession is no longer awaiting review."));
+        return reply.status(409).send(errorShape("not_deletable", "This confession can no longer be deleted."));
       }
     }
     await removeMedia(id);
@@ -1830,7 +2165,7 @@ var confessionRoutes = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
-    const details = [
+    const details2 = [
       `Comment ID: ${comment.id}`,
       `Comment: ${comment.content}`,
       parsed.data.details ? `Reporter note: ${parsed.data.details}` : ""
@@ -1840,14 +2175,14 @@ var confessionRoutes = async (app) => {
         confessionId: id,
         reporterId: user.id,
         reason: parsed.data.reason,
-        details
+        details: details2
       },
       select: { id: true, status: true, createdAt: true }
     });
     inBackground(notifyAdminsNewReport({
       number: confession.confessionNumber,
       reason: parsed.data.reason,
-      details
+      details: details2
     }));
     return reply.status(201).send(report);
   });
@@ -2590,6 +2925,11 @@ Send /cancel to stop.`,
     published: (tag2) => `\u2705 *Published* \u2014 ${tag2} is now live in the feed.
 
 Your Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
+    postingLimit: (limit) => {
+      const hours = limit.minutes / 60;
+      const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? "" : "s"}` : `${limit.minutes} minutes`;
+      return limit.limit === "burst" ? `\u23F3 You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap \u2705 Publish confession again. Your draft is kept.` : `\u23F3 You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap \u2705 Publish confession again later.`;
+    },
     notAllowed: `We\u2019re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
     cancelled: `Submission cancelled. Nothing was sent.`,
     name: (name) => `Your public display name is *${name}*.
@@ -2701,6 +3041,11 @@ It is used to identify your posts in the app; your Telegram profile details are 
     published: (tag2) => `\u2705 *\u1273\u1275\u121F\u120D* \u2014 ${tag2} \u12A0\u1201\u1295 \u1260\u12DC\u1293\u12CD \u12CD\u1235\u1325 \u12ED\u1273\u12EB\u120D\u1362
 
 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362 \u1205\u130E\u1279\u1295 \u12E8\u121A\u1325\u1231 \u120D\u1325\u134E\u127D\u1295 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u12A8\u122A\u1356\u122D\u1275 \u1260\u128B\u120B \u120A\u12EB\u1235\u12C8\u130D\u12F1 \u12ED\u127D\u120B\u1209\u1362`,
+    postingLimit: (limit) => {
+      const hours = limit.minutes / 60;
+      const span = Number.isInteger(hours) ? `${hours} \u1230\u12D3\u1275` : `${limit.minutes} \u12F0\u1242\u1243`;
+      return limit.limit === "burst" ? `\u23F3 \u1260${span} \u12CD\u1235\u1325 ${limit.max} \u121D\u1235\u1322\u122E\u127D\u1295 \u12A0\u1275\u1218\u12CB\u120D\u1362 \u1325\u1242\u1275 \u12F0\u1242\u1243\u12CE\u127D \u1320\u1265\u1240\u12CD \xAB\u2705 \u121D\u1235\u1322\u122D\u1295 \u12A0\u1275\u121D\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1362` : `\u23F3 \u1260${span} \u12CD\u1235\u1325 \u12E8\u121A\u1348\u1240\u12F0\u12CD\u1295 ${limit.max} \u121D\u1235\u1322\u122E\u127D \u12A0\u1275\u1218\u12CB\u120D\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1364 \u1246\u12E8\u1275 \u1265\u1208\u12CD \xAB\u2705 \u121D\u1235\u1322\u122D\u1295 \u12A0\u1275\u121D\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362`;
+    },
     notAllowed: `\u1260\u12A0\u1201\u1291 \u130A\u12DC \u12A8\u12DA\u1205 \u1218\u1208\u12EB \u121B\u1245\u1228\u1262\u12EB \u1218\u1240\u1260\u120D \u12A0\u1295\u127D\u120D\u121D\u1362 \u12ED\u1205 \u1235\u1205\u1270\u1275 \u12A5\u1295\u12F0\u1206\u1290 \u12AB\u1218\u1291 \u12A5\u1263\u12AD\u12CE \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u1290\u130B\u130D\u1229\u1362`,
     cancelled: `\u121B\u1245\u1228\u1262\u12EB\u12CD \u1270\u1230\u122D\u12DF\u120D\u1362 \u121D\u1295\u121D \u12A0\u120D\u1270\u120B\u12A8\u121D\u1362`,
     name: (name) => `\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE *${name}* \u1290\u12CD\u1362
@@ -2806,7 +3151,7 @@ async function staffConsole(openedFromMenu) {
     "",
     "Choose a section to open it. Sign in first if the console asks."
   ].join("\n");
-  const keyboard2 = Markup.inlineKeyboard([
+  const keyboard3 = Markup.inlineKeyboard([
     [open2("\u{1F4CA} Overview", "overview"), open2(`\u{1F4CB} Review queue \xB7 ${waiting}`, "queue")],
     [open2(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "reports"), open2("\u{1F5C2} History", "history")],
     [open2("\u{1F4AC} Replies", "replies"), open2("\u{1F465} Users", "users")],
@@ -2814,7 +3159,7 @@ async function staffConsole(openedFromMenu) {
     [open2("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff")],
     ...openedFromMenu ? [[Markup.button.callback(tr("en").buttons.back, "menu")]] : []
   ]);
-  return { text, keyboard: keyboard2 };
+  return { text, keyboard: keyboard3 };
 }
 function miniAppActionUrl(params) {
   const url = new URL(miniAppUrl2());
@@ -2902,6 +3247,12 @@ function confessionTag(number, lang2) {
   if (number) return `#${String(number).padStart(4, "0")}`;
   return lang2 === "am" ? "\u12ED\u1205 \u121D\u1235\u1322\u122D" : "this confession";
 }
+function postingLimitOf2(error) {
+  if (!(error instanceof Error) || error.name !== "PostingLimitError") return null;
+  const { limit, max, minutes } = error;
+  if (limit !== "burst" && limit !== "daily" || typeof max !== "number" || typeof minutes !== "number") return null;
+  return { limit, max, minutes };
+}
 function escapeHtml3(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -2975,8 +3326,8 @@ async function ack(ctx, text, alert = false) {
   } catch {
   }
 }
-async function show(ctx, text, keyboard2, markdown = false) {
-  const extra = { ...markdown ? { parse_mode: "Markdown" } : {}, ...keyboard2 };
+async function show(ctx, text, keyboard3, markdown = false) {
+  const extra = { ...markdown ? { parse_mode: "Markdown" } : {}, ...keyboard3 };
   try {
     await ctx.editMessageText(text, extra);
   } catch (error) {
@@ -3106,12 +3457,21 @@ function createBot(token, options = {}) {
       await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
       return false;
     }
-    const { confession, number } = await createPublishedConfession({
-      content,
-      language: lang2,
-      authorId: user.id,
-      categoryId: category?.id ?? null
-    });
+    let created;
+    try {
+      created = await createPublishedConfession({
+        content,
+        language: lang2,
+        authorId: user.id,
+        categoryId: category?.id ?? null
+      });
+    } catch (error) {
+      const limit = postingLimitOf2(error);
+      if (!limit) throw error;
+      await ctx.reply(tr(lang2).postingLimit(limit));
+      return false;
+    }
+    const { confession, number } = created;
     ctx.session.submit = void 0;
     if (options.onConfessionPublished) {
       try {
@@ -3500,9 +3860,11 @@ function getBot() {
     botInstance = createBot(env.TELEGRAM_BOT_TOKEN, {
       // Each update may reach a different server, so drafts, replies and Submit taps are kept in the database.
       storage: databaseStorage(),
-      // The confession is already published; notify subscribers without delaying Telegram's response.
+      // The confession is already published. Subscribers hear about it, and admins get the full alert
+      // (attachment, every detail, console buttons), without delaying Telegram's response.
       onConfessionPublished: (confession) => {
         inBackground(notifyNewConfessionToUsers(confession));
+        inBackground(notifyAdminsNewSubmission({ confessionId: confession.confessionId, source: "bot" }));
       }
     });
     inBackground(syncBotMenu(botInstance.telegram));

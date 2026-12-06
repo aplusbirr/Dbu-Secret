@@ -89,6 +89,8 @@ describe('confession owner lifecycle', () => {
     });
 
     expect(response.statusCode).toBe(409);
+    // Live posts can't change under the reactions and replies they already have; deleting is the way out.
+    expect(response.json().error.message).toContain('delete it');
     expect(prismaMock.confession.updateMany).not.toHaveBeenCalled();
   });
 
@@ -128,9 +130,55 @@ describe('confession owner lifecycle', () => {
 
     expect(response.statusCode).toBe(204);
     expect(prismaMock.confession.updateMany).toHaveBeenCalledWith({
-      where: { id: CONFESSION_ID, authorId: 'author-1', status: 'pending' },
+      where: { id: CONFESSION_ID, authorId: 'author-1', status: { in: ['pending', 'published'] } },
       data: { status: 'removed' },
     });
     expect(mediaMock.removeMedia).toHaveBeenCalledWith(CONFESSION_ID);
+  });
+
+  it('lets the author take down their own published confession', async () => {
+    // Posts go live without review now, so deleting is the only way to take one back.
+    prismaMock.confession.findUnique.mockResolvedValue({ authorId: 'author-1', status: 'published' });
+    prismaMock.confession.updateMany.mockResolvedValue({ count: 1 });
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/confessions/${CONFESSION_ID}`,
+      headers: HEADERS,
+    });
+
+    expect(response.statusCode).toBe(204);
+    expect(prismaMock.confession.updateMany).toHaveBeenCalledWith({
+      where: { id: CONFESSION_ID, authorId: 'author-1', status: { in: ['pending', 'published'] } },
+      data: { status: 'removed' },
+    });
+    expect(mediaMock.removeMedia).toHaveBeenCalledWith(CONFESSION_ID);
+  });
+
+  it("never takes down someone else's published confession", async () => {
+    prismaMock.confession.findUnique.mockResolvedValue({ authorId: 'someone-else', status: 'published' });
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/confessions/${CONFESSION_ID}`,
+      headers: HEADERS,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(prismaMock.confession.updateMany).not.toHaveBeenCalled();
+    expect(mediaMock.removeMedia).not.toHaveBeenCalled();
+  });
+
+  it('keeps a rejected confession out of the author-delete path', async () => {
+    prismaMock.confession.findUnique.mockResolvedValue({ authorId: 'author-1', status: 'rejected' });
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/confessions/${CONFESSION_ID}`,
+      headers: HEADERS,
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(prismaMock.confession.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -354,6 +354,30 @@ describe('bot buttons', () => {
     error.mockRestore();
   });
 
+  it('explains a posting limit and keeps the draft, so Publish works once the wait is over', async () => {
+    prismaMock.createPublishedConfession.mockRejectedValueOnce(
+      Object.assign(new Error('Posting limit reached.'), { name: 'PostingLimitError', limit: 'burst', max: 3, minutes: 10 }),
+    );
+    const bot = newBot();
+
+    await bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+    expect(last('sendMessage').payload.text).toContain('3 confessions in the last 10 minutes');
+
+    await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(2);
+    expect(last('editMessageText').payload.text).toContain('#0042 is now live in the feed');
+  });
+
+  it('names the daily posting limit in the chat', async () => {
+    prismaMock.createPublishedConfession.mockRejectedValueOnce(
+      Object.assign(new Error('Posting limit reached.'), { name: 'PostingLimitError', limit: 'daily', max: 10, minutes: 24 * 60 }),
+    );
+
+    await newBot().handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(last('sendMessage').payload.text).toContain('10 confessions in the last 24 hours');
+  });
+
   it('opens Privacy in place with a way back to the menu', async () => {
     const bot = newBot();
     await bot.handleUpdate(callbackUpdate(1, 5, 'privacy') as never);

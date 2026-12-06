@@ -34,6 +34,8 @@ function input(overrides: Partial<AlertInput> = {}): AlertInput {
     language: 'en',
     category: { nameEn: 'Crush', nameAm: 'የልብ ስሜት' },
     source: 'miniapp',
+    status: 'pending',
+    number: null,
     media: null,
     waiting: 5,
     openReports: 2,
@@ -117,6 +119,30 @@ describe('admin alert messages', () => {
       [
         { text: '📊 Overview', url: link({ section: 'overview' }) },
         { text: '🗂 History', url: link({ section: 'history' }) },
+      ],
+    ]);
+  });
+
+  it('announces a confession that went live, with a link to it and History to take it down', () => {
+    vi.stubEnv('MINIAPP_URL', 'https://app.example.test/');
+    const { texts, keyboard } = adminAlertMessages(input({ status: 'published', number: 26 }));
+    vi.unstubAllEnvs();
+    const card = texts[0]!;
+
+    expect(card).toContain('📢 <b>New confession published</b> · #0026');
+    expect(card).not.toContain('waiting for review');
+    expect(card).toContain('<b>Reports:</b> 2 open reports');
+    expect(card).not.toContain('5 waiting');
+    expect(keyboard).toEqual([
+      [{ text: '👀 View in the app', url: 'https://app.example.test/?post=26' }],
+      [{ text: '🗂 Remove or manage in History', url: link({ section: 'history' }) }],
+      [
+        { text: '👤 Author’s account', url: link({ section: 'users', search: '123456789' }) },
+        { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-1', name: '@abebe' }) },
+      ],
+      [
+        { text: '🚩 Reports · 2', url: link({ section: 'reports' }) },
+        { text: '📊 Overview', url: link({ section: 'overview' }) },
       ],
     ]);
   });
@@ -277,6 +303,21 @@ describe('alerting admins', () => {
     expect(text).toContain('<b>Reactions received:</b> 9');
     expect(field(calls[0]!, 'parse_mode')).toBe('HTML');
     expect(field(calls[0]!, 'reply_markup')).toEqual(expect.objectContaining({ inline_keyboard: expect.any(Array) }));
+  });
+
+  it('announces a published confession by its number', async () => {
+    const row = await prismaMock.confession.findUnique();
+    prismaMock.confession.findUnique.mockResolvedValueOnce({ ...row, status: 'published', confessionNumber: 26 });
+
+    await alertAdminsNewConfession({ confessionId: ID, source: 'bot' });
+
+    expect(prismaMock.confession.findUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({ select: expect.objectContaining({ status: true, confessionNumber: true }) }),
+    );
+    const text = String(field(calls[0]!, 'text'));
+    expect(text).toContain('New confession published</b> · #0026');
+    const buttons = (field(calls[0]!, 'reply_markup') as { inline_keyboard: Array<Array<{ text: string }>> }).inline_keyboard;
+    expect(buttons[0]?.[0]?.text).toBe('👀 View in the app');
   });
 
   it('uploads the photo once, then reuses Telegram’s copy for the next admin', async () => {
