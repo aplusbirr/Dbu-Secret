@@ -1,5 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { nextConfessionNumber, prisma } from '@dbu/database';
+import { mediaForStaff } from '../media.js';
 import { describeQueue } from '../queueDetails.js';
 import { broadcastToUsers, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
 import { inBackground } from '../background.js';
@@ -40,13 +41,17 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/history', async () => {
-    return prisma.confession.findMany({
+    const items = await prisma.confession.findMany({
       where: { status: { in: ['published', 'rejected', 'removed'] } },
       orderBy: { updatedAt: 'desc' },
       take: 40,
       // Admins open a confession's replies from History; the count says whether there are any.
       include: { category: true, _count: { select: { comments: { where: { status: 'published' } } } } },
     });
+    return Promise.all(items.map(async (item) => ({
+      ...item,
+      media: await mediaForStaff(item.id),
+    })));
   });
 
   app.get('/broadcast/audience', async (req, reply) => {

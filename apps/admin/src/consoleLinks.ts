@@ -2,7 +2,7 @@
  * Links into the console from the bot. A new-confession alert and the bot's staff console open a page
  * with `?section=<page>`, and the alert's author buttons add `search` (Users) or `user` and `name` (Replies).
  */
-export const CONSOLE_SECTIONS = ['overview', 'queue', 'reports', 'history', 'replies', 'users', 'staff', 'broadcast', 'buttons', 'autopost'] as const;
+export const CONSOLE_SECTIONS = ['overview', 'queue', 'reports', 'history', 'replies', 'users', 'staff', 'broadcast', 'buttons', 'autopost', 'cleanup'] as const;
 
 export type ConsoleSection = (typeof CONSOLE_SECTIONS)[number];
 
@@ -47,7 +47,7 @@ export function canOpenSection(role: string | undefined, section: ConsoleSection
   const manageStaff = role === 'super_admin';
   const manageUsers = role === 'admin' || manageStaff;
   if (section === 'staff') return manageStaff;
-  if (section === 'users' || section === 'replies' || section === 'broadcast' || section === 'buttons' || section === 'autopost') {
+  if (section === 'users' || section === 'replies' || section === 'broadcast' || section === 'buttons' || section === 'autopost' || section === 'cleanup') {
     return manageUsers;
   }
   return true;

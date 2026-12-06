@@ -5,18 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   admin: { findUnique: vi.fn() },
   user: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-  confession: { findUnique: vi.fn(), groupBy: vi.fn(), update: vi.fn() },
+  confession: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+  category: { findMany: vi.fn() },
   comment: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
   report: { updateMany: vi.fn() },
-  moderationAction: { create: vi.fn() },
-  auditLog: { create: vi.fn() },
+  moderationAction: { create: vi.fn(), createMany: vi.fn() },
+  auditLog: { create: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
   $queryRaw: vi.fn(),
 }));
 
 const { BOT_TOKEN } = vi.hoisted(() => ({ BOT_TOKEN: '4242:secret-bot-token' }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  Prisma: { join: (values: unknown[]) => values, TransactionIsolationLevel: { Serializable: 'Serializable' } },
+}));
 vi.mock('../apps/api/src/env.js', () => ({ env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: BOT_TOKEN } }));
 vi.mock('../apps/api/src/media.js', () => ({ mediaForStaff: vi.fn(async () => null) }));
 
@@ -100,6 +104,164 @@ describe('GET /staff/users', () => {
         posts: { total: 3, published: 0, rejected: 2, removed: 0, waiting: 1 },
       }),
     ]);
+  });
+
+  describe('admin confession cleanup', () => {
+    it('previews matching confessions with UTC date boundaries and rejects moderators', async () => {
+      const moderatorHeaders = signedInAs('moderator');
+      const denied = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/confessions/cleanup/preview?from=2026-03-04&to=2026-03-05',
+        headers: moderatorHeaders,
+      });
+      expect(denied.statusCode).toBe(403);
+
+      const headers = signedInAs('admin');
+      prismaMock.confession.count.mockResolvedValue(0);
+      prismaMock.confession.findMany.mockResolvedValue([]);
+      prismaMock.category.findMany.mockResolvedValue([]);
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/confessions/cleanup/preview?from=2026-03-04&to=2026-03-05&status=all&source=web&category=none',
+        headers,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(prismaMock.confession.count).toHaveBeenCalledWith({
+        where: {
+          status: { not: 'removed' },
+          createdAt: { gte: new Date('2026-03-04T00:00:00.000Z'), lt: new Date('2026-03-06T00:00:00.000Z') },
+          categoryId: null,
+          author: { is: { telegramId: { lt: 0n } } },
+        },
+      });
+      expect(response.json()).toMatchObject({ count: 0, items: [], categories: [] });
+    });
+
+    it('searches by exact confession number or all keyword terms', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.confession.count.mockResolvedValue(0);
+      prismaMock.confession.findMany.mockResolvedValue([]);
+      prismaMock.category.findMany.mockResolvedValue([]);
+
+      const byNumber = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/confessions/cleanup/preview?search=%230006',
+        headers,
+      });
+      expect(byNumber.statusCode).toBe(200);
+      expect(prismaMock.confession.count.mock.calls[0]?.[0].where).toEqual({
+        status: 'published',
+        confessionNumber: 6,
+      });
+
+      const byKeywords = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/confessions/cleanup/preview?search=first+year',
+        headers,
+      });
+      expect(byKeywords.statusCode).toBe(200);
+      expect(prismaMock.confession.count.mock.calls[1]?.[0].where).toEqual({
+        status: 'published',
+        AND: [
+          { content: { contains: 'first', mode: 'insensitive' } },
+          { content: { contains: 'year', mode: 'insensitive' } },
+        ],
+      });
+    });
+
+    it('rejects invalid or oversized cleanup searches', async () => {
+      const headers = signedInAs('admin');
+      const invalid = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/confessions/cleanup/preview?search=999999999999999999999999',
+        headers,
+      });
+      const oversized = await app.inject({
+        method: 'GET',
+        url: `/api/v1/staff/confessions/cleanup/preview?search=${'a'.repeat(101)}`,
+        headers,
+      });
+
+      expect(invalid.statusCode).toBe(400);
+      expect(oversized.statusCode).toBe(400);
+      expect(prismaMock.confession.count).not.toHaveBeenCalled();
+    });
+
+    it('requires exact confirmation before starting the transaction', async () => {
+      const headers = signedInAs('admin');
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/staff/confessions/cleanup/remove',
+        headers,
+        payload: {
+          filters: { status: 'published', source: 'all' },
+          expectedCount: 2,
+          confirmation: 'REMOVE 1',
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a stale preview count without removing any records', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.confession.findMany.mockResolvedValue([{ id: 'confession-1' }]);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/staff/confessions/cleanup/remove',
+        headers,
+        payload: {
+          filters: { status: 'published', source: 'all', search: '#0006' },
+          expectedCount: 2,
+          confirmation: 'REMOVE 2',
+        },
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(prismaMock.confession.findMany).toHaveBeenCalledWith({
+        where: { status: 'published', confessionNumber: 6 },
+        select: { id: true },
+      });
+      expect(prismaMock.confession.updateMany).not.toHaveBeenCalled();
+      expect(response.json().error.code).toBe('preview_stale');
+    });
+
+    it('soft-removes exactly the previewed records and resolves reports with audit entries', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.confession.findMany.mockResolvedValue([{ id: 'confession-1' }, { id: 'confession-2' }]);
+      prismaMock.confession.updateMany.mockResolvedValue({ count: 2 });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/staff/confessions/cleanup/remove',
+        headers,
+        payload: {
+          filters: { status: 'published', source: 'all' },
+          expectedCount: 2,
+          confirmation: 'REMOVE 2',
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ ok: true, removed: 2 });
+      expect(prismaMock.confession.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['confession-1', 'confession-2'] }, status: { not: 'removed' } },
+        data: { status: 'removed' },
+      });
+      expect(prismaMock.report.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { confessionId: { in: ['confession-1', 'confession-2'] }, status: { in: ['open', 'reviewing'] } },
+      }));
+      expect(prismaMock.moderationAction.createMany).toHaveBeenCalledWith({
+        data: ['confession-1', 'confession-2'].map((confessionId) => ({
+          confessionId,
+          adminId: 'admin-1',
+          action: 'remove',
+          note: 'Bulk removed from admin cleanup.',
+        })),
+      });
+      expect(prismaMock.auditLog.createMany).toHaveBeenCalled();
+    });
   });
 
   it('marks Telegram accounts and keeps the status filter in every count', async () => {

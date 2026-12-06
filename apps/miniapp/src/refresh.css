@@ -201,8 +201,17 @@ html.dark .app .hero {
   color: rgba(238, 246, 241, 0.66);
 }
 
-/* Phones: a compact banner, so the first confession is on screen. */
-@media (max-width: 559px) {
+/* Narrow screens: keep the launch action and hero copy from squeezing each other. */
+@media (max-width: 639px) {
+  .app .telegram-launch-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app .telegram-launch-banner a {
+    width: 100%;
+  }
+
   .app .hero {
     padding: 18px 18px 18px;
   }
@@ -229,19 +238,21 @@ html.dark .app .hero {
   }
 
   .app .hero-actions {
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
     margin-bottom: 0;
   }
 
   .app .hero-cta {
+    align-self: flex-start;
     min-height: 42px;
     padding: 0 16px;
     font-size: 14px;
   }
 
   .app .hero-assure {
+    max-width: 40ch;
     font-size: 11.5px;
     line-height: 1.4;
   }

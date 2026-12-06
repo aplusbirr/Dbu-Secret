@@ -31,6 +31,124 @@ function errorShape(code: string, message: string) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPLY_STATUSES = ['published', 'removed', 'all'] as const;
 type ReplyStatus = (typeof REPLY_STATUSES)[number];
+const CLEANUP_STATUSES = ['all', 'pending', 'under_review', 'revision_requested', 'approved', 'rejected', 'published'] as const;
+const CLEANUP_SOURCES = ['all', 'telegram', 'web'] as const;
+type CleanupStatus = (typeof CLEANUP_STATUSES)[number];
+type CleanupSource = (typeof CLEANUP_SOURCES)[number];
+
+interface CleanupFilters {
+  status: CleanupStatus;
+  source: CleanupSource;
+  category: string | null;
+  searchNumber: number | null;
+  searchTerms: string[];
+  from: Date | null;
+  to: Date | null;
+}
+
+function parseDay(value: unknown): Date | null | undefined {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? undefined : date;
+}
+
+function parseCleanupFilters(input: unknown): CleanupFilters | string {
+  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const status = value.status === undefined ? 'published' : value.status;
+  const source = value.source === undefined ? 'all' : value.source;
+  if (typeof status !== 'string' || !(CLEANUP_STATUSES as readonly string[]).includes(status)) {
+    return 'Choose all active confessions or one valid status.';
+  }
+  if (typeof source !== 'string' || !(CLEANUP_SOURCES as readonly string[]).includes(source)) {
+    return 'Choose all sources, Telegram, or browser.';
+  }
+
+  const searchValue = value.search === undefined || value.search === null ? '' : value.search;
+  if (typeof searchValue !== 'string') return 'Search must be text.';
+  const search = searchValue.trim();
+  if (search.length > 100) return 'Search must be 100 characters or fewer.';
+  const numberMatch = /^#?(\d+)$/.exec(search);
+  const searchNumber = numberMatch ? Number(numberMatch[1]) : null;
+  if (numberMatch && (searchNumber === null || !Number.isSafeInteger(searchNumber) || searchNumber < 1)) {
+    return 'Enter a valid confession number.';
+  }
+  const searchTerms = searchNumber === null && search ? search.split(/\s+/) : [];
+  if (searchTerms.length > 8) return 'Search can contain at most 8 words.';
+
+  const month = value.month === undefined || value.month === '' ? null : value.month;
+  const fromValue = value.from === undefined || value.from === '' ? null : value.from;
+  const toValue = value.to === undefined || value.to === '' ? null : value.to;
+  if (month !== null && (fromValue !== null || toValue !== null)) {
+    return 'Choose a month or a date range, not both.';
+  }
+
+  let from: Date | null = null;
+  let to: Date | null = null;
+  if (month !== null) {
+    if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return 'Choose a valid month.';
+    }
+    from = new Date(`${month}-01T00:00:00.000Z`);
+    to = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
+  } else {
+    const parsedFrom = parseDay(fromValue);
+    const parsedTo = parseDay(toValue);
+    if (parsedFrom === undefined || parsedTo === undefined) return 'Dates must be valid calendar dates.';
+    from = parsedFrom;
+    to = parsedTo ? new Date(parsedTo.getTime() + 24 * 60 * 60 * 1000) : null;
+    if (from && parsedTo && from > parsedTo) return 'The start date must be on or before the end date.';
+  }
+
+  const categoryValue = value.category === undefined || value.category === 'all' || value.category === '' ? null : value.category;
+  if (categoryValue !== null && categoryValue !== 'none' &&
+    (typeof categoryValue !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(categoryValue))) {
+    return 'Choose a valid category.';
+  }
+
+  return {
+    status: status as CleanupStatus,
+    source: source as CleanupSource,
+    category: categoryValue as string | null,
+    searchNumber,
+    searchTerms,
+    from,
+    to,
+  };
+}
+
+function cleanupWhere(filters: CleanupFilters): Prisma.ConfessionWhereInput {
+  return {
+    status: filters.status === 'all' ? { not: 'removed' } : filters.status,
+    ...(filters.from || filters.to
+      ? {
+          createdAt: {
+            ...(filters.from ? { gte: filters.from } : {}),
+            ...(filters.to ? { lt: filters.to } : {}),
+          },
+        }
+      : {}),
+    ...(filters.category === 'none'
+      ? { categoryId: null }
+      : filters.category
+        ? { category: { is: { slug: filters.category } } }
+        : {}),
+    ...(filters.searchNumber !== null
+      ? { confessionNumber: filters.searchNumber }
+      : filters.searchTerms.length
+        ? {
+            AND: filters.searchTerms.map((term) => ({
+              content: { contains: term, mode: 'insensitive' as const },
+            })),
+          }
+        : {}),
+    ...(filters.source === 'telegram'
+      ? { author: { is: { telegramId: { gt: 0n } } } }
+      : filters.source === 'web'
+        ? { author: { is: { telegramId: { lt: 0n } } } }
+        : {}),
+  };
+}
 
 const commenterSelect = {
   id: true,
@@ -86,6 +204,98 @@ function replyContext(replyTo: ReplyToRow | null | undefined) {
 export const staffRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', async (req, reply) => {
     if (!(await activeAdmin(req, reply))) return reply;
+  });
+
+  app.get('/confessions/cleanup/preview', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const parsed = parseCleanupFilters(req.query);
+    if (typeof parsed === 'string') return reply.status(400).send(errorShape('validation_error', parsed));
+    const where = cleanupWhere(parsed);
+    const [count, items, categories] = await Promise.all([
+      prisma.confession.count({ where }),
+      prisma.confession.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          confessionNumber: true,
+          status: true,
+          content: true,
+          createdAt: true,
+          category: { select: { nameEn: true, nameAm: true } },
+        },
+      }),
+      prisma.category.findMany({
+        orderBy: { sortOrder: 'asc' },
+        select: { slug: true, nameEn: true, nameAm: true },
+      }),
+    ]);
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: 'preview_confession_cleanup', entity: 'confession', entityId: null },
+    });
+    return { count, items, categories };
+  });
+
+  app.post('/confessions/cleanup/remove', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const parsed = parseCleanupFilters(body.filters);
+    if (typeof parsed === 'string') return reply.status(400).send(errorShape('validation_error', parsed));
+    const expectedCount = body.expectedCount;
+    if (!Number.isSafeInteger(expectedCount) || (expectedCount as number) < 1) {
+      return reply.status(400).send(errorShape('validation_error', 'Preview the matching confessions before removing them.'));
+    }
+    if (body.confirmation !== `REMOVE ${expectedCount}`) {
+      return reply.status(400).send(errorShape('confirmation_required', `Type REMOVE ${expectedCount} to confirm this action.`));
+    }
+
+    try {
+      const removed = await prisma.$transaction(async (tx) => {
+        const matching = await tx.confession.findMany({
+          where: cleanupWhere(parsed),
+          select: { id: true },
+        });
+        if (matching.length !== expectedCount) throw new Error('cleanup_preview_changed');
+        const ids = matching.map((item) => item.id);
+        const result = await tx.confession.updateMany({
+          where: { id: { in: ids }, status: { not: 'removed' } },
+          data: { status: 'removed' },
+        });
+        if (result.count !== expectedCount) throw new Error('cleanup_preview_changed');
+
+        const resolvedAt = new Date();
+        await tx.report.updateMany({
+          where: { confessionId: { in: ids }, status: { in: ['open', 'reviewing'] } },
+          data: { status: 'resolved', resolvedAt },
+        });
+        await tx.moderationAction.createMany({
+          data: ids.map((confessionId) => ({
+            confessionId,
+            adminId: actor.id,
+            action: 'remove',
+            note: 'Bulk removed from admin cleanup.',
+          })),
+        });
+        await tx.auditLog.createMany({
+          data: ids.map((entityId) => ({
+            adminId: actor.id,
+            action: 'bulk_remove_confession',
+            entity: 'confession',
+            entityId,
+          })),
+        });
+        return result.count;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { ok: true, removed };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'cleanup_preview_changed') {
+        return reply.status(409).send(errorShape('preview_stale', 'The matching confessions changed. Preview the filters again before removing.'));
+      }
+      throw error;
+    }
   });
 
   app.get('/confessions/:id/comments', async (req, reply) => {

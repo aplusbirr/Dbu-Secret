@@ -19,6 +19,7 @@ import {
 import { API, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
 import { AUTO_POST_COPY, AutoPostSection, autoPostLine } from './AutoPost';
+import { CleanupSection } from './Cleanup';
 import {
   BlanksWarning,
   BotMenuPreview,
@@ -39,7 +40,7 @@ type NavGroupId = 'moderation' | 'people' | 'outreach';
 
 /** How the console's pages are grouped in the sidebar. */
 const NAV_GROUPS: { id: NavGroupId; sections: Section[] }[] = [
-  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies', 'autopost'] },
+  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies', 'autopost', 'cleanup'] },
   { id: 'people', sections: ['users', 'staff'] },
   { id: 'outreach', sections: ['broadcast', 'buttons'] },
 ];
@@ -240,6 +241,7 @@ interface HistoryItem {
   rejectionReason?: string | null;
   updatedAt: string;
   category?: CategoryRef | null;
+  media?: QueueMedia | null;
   /** Replies people can still see. */
   _count?: { comments: number };
 }
@@ -2185,7 +2187,7 @@ export default function App() {
         password: 'የይለፍ ቃል',
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
-        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች', autopost: 'ራስ-ሰር ማተም' },
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች', autopost: 'ራስ-ሰር ማተም', cleanup: 'በብዛት ማስወገድ' },
         sectionSubs: {
           overview: 'አሁን የእርስዎን ትኩረት የሚሹ ጉዳዮች',
           queue: 'ከመታተማቸው በፊት ኑዛዜዎችን ይገምግሙ',
@@ -2197,6 +2199,7 @@ export default function App() {
           broadcast: 'በቦቱ በኩል ለተማሪዎች መልእክት ይላኩ',
           buttons: 'የቦቱን ምናሌ ቁልፎች ያስተካክሉ',
           autopost: 'ኑዛዜዎች ከመታየታቸው በፊት ማጽደቅ ያስፈልጋቸው እንደሆነ ይምረጡ',
+          cleanup: 'በቀን፣ ወር፣ ርዕስ ወይም ሁኔታ ኑዛዜዎችን ያስወግዱ',
         },
         navGroups: { moderation: 'ቁጥጥር', people: 'ሰዎች', outreach: 'ግንኙነት' },
         consoleName: 'የአስተዳዳሪ ማዕከል',
@@ -2406,7 +2409,7 @@ export default function App() {
         password: 'Password',
         signIn: 'Sign in',
         signingIn: 'Signing in…',
-        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons', autopost: 'Auto-post' },
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons', autopost: 'Auto-post', cleanup: 'Bulk cleanup' },
         sectionSubs: {
           overview: 'What needs you right now',
           queue: 'Review confessions before they go live',
@@ -2418,6 +2421,7 @@ export default function App() {
           broadcast: 'Message students through the bot',
           buttons: 'Edit the bot menu buttons',
           autopost: 'Choose whether confessions need approval before they appear',
+          cleanup: 'Remove confessions by date, month, topic or status',
         },
         navGroups: { moderation: 'Moderation', people: 'People', outreach: 'Outreach' },
         consoleName: 'Admin console',
@@ -4003,6 +4007,10 @@ export default function App() {
           </section>
         )}
 
+        {section === 'cleanup' && canManageUsers && token && (
+          <CleanupSection token={token} lang={lang} onUnauthorized={signOut} />
+        )}
+
         {section === 'replies' && canManageUsers && token && (
           <section className="admin-card">
             <div className="admin-card-head">
@@ -4050,7 +4058,8 @@ export default function App() {
                     </span>
                     <span className="report-time">{relTime(item.updatedAt, am)}</span>
                   </div>
-                  <p className="report-text">{item.content}</p>
+                  {item.content.trim() && <p className="report-text">{item.content}</p>}
+                  {item.media && token && <Attachment id={item.id} media={item.media} token={token} lang={lang} />}
                   {(item.rejectionReason || item.moderatorNote) && (
                     <div className="report-meta">
                       {copy.noteShort}

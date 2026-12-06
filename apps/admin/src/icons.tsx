@@ -95,7 +95,8 @@ export type SectionIconName =
   | 'staff'
   | 'broadcast'
   | 'buttons'
-  | 'autopost';
+  | 'autopost'
+  | 'cleanup';
 
 /* One icon per console section, used in the sidebar and the phone tab bar. */
 export function SectionIcon({ name, size = 18 }: { name: SectionIconName; size?: number }) {
@@ -177,6 +178,15 @@ export function SectionIcon({ name, size = 18 }: { name: SectionIconName; size?:
         <Icon size={size}>
           <rect x="2" y="7" width="20" height="10" rx="5" />
           <circle cx="16" cy="12" r="2.5" />
+        </Icon>
+      );
+    case 'cleanup':
+      return (
+        <Icon size={size}>
+          <path d="M4 7h16" />
+          <path d="M10 11v6M14 11v6" />
+          <path d="m6 7 1 14h10l1-14" />
+          <path d="M9 7V4h6v3" />
         </Icon>
       );
   }
