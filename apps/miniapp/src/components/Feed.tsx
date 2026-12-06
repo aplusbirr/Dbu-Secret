@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadFeed, readCachedFeed } from '../api';
+import { loadFeed, loadPostByNumber, readCachedFeed } from '../api';
 import { categories, type Confession } from '../data';
+import { linkFocus, withLinkedPost, type LinkLookup } from '../linkedPost';
 import { ConfessionCard } from './ConfessionCard';
 import { IconBookmark, IconChevron, IconClose, IconLock, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
 import { FeedSkeleton } from './Skeletons';
@@ -52,6 +53,11 @@ export function Feed({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
+  /* A linked post looked up by number, shown first while the loaded pages don't hold it. */
+  const [linkLookup, setLinkLookup] = useState<LinkLookup | null>(null);
+  const focusNumberRef = useRef(focusNumber);
+  focusNumberRef.current = focusNumber;
+  const shown = useMemo(() => withLinkedPost(items, linkLookup?.post ?? null), [items, linkLookup]);
   const [searchQuery, setSearchQuery] = useState('');
   const [serverSearch, setServerSearch] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +78,8 @@ export function Feed({
     const generation = ++feedGenerationRef.current;
     const force = lastRefreshRef.current.nonce !== nonce || lastRefreshRef.current.refreshKey !== refreshKey;
     lastRefreshRef.current = { nonce, refreshKey };
+    // A refresh lets go of a linked post once its link has been handled.
+    if (force && focusNumberRef.current === null) setLinkLookup(null);
     setPage(1);
     setLoadingMore(false);
     // A feed saved from the last visit shows straight away while the fresh one loads.
@@ -124,7 +132,7 @@ export function Feed({
   const trimmedQuery = searchQuery.trim();
 
   const filtered = useMemo(() => {
-    const byCat = active ? items.filter((c) => slugFor(c.category) === active) : items;
+    const byCat = active ? shown.filter((c) => slugFor(c.category) === active) : shown;
     const bySaved = sort === 'saved' ? byCat.filter((c) => savedIds.includes(c.id)) : byCat;
     if (!trimmedQuery) return bySaved;
     const terms = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -133,7 +141,7 @@ export function Feed({
       const haystack = `${c.content} ${c.category} ${c.categoryAm} ${c.number} ${padded}`.toLowerCase();
       return terms.every((term) => haystack.includes(term));
     });
-  }, [items, active, sort, savedIds, trimmedQuery]);
+  }, [shown, active, sort, savedIds, trimmedQuery]);
 
   const ordered = useMemo(() => {
     if (sort === 'loved') {
@@ -169,13 +177,28 @@ export function Feed({
     return () => target.removeEventListener('scroll', read);
   }, [loading]);
 
+  // A linked post is looked up by number too, so a post past the loaded pages still opens.
+  useEffect(() => {
+    if (focusNumber === null) return;
+    let alive = true;
+    void loadPostByNumber(focusNumber).then((post) => {
+      if (alive) setLinkLookup({ number: focusNumber, post });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [focusNumber]);
+
   useEffect(() => {
     if (loading || focusNumber === null) return;
-    const match = items.find((c) => c.number === focusNumber);
-    if (!match) {
+    const focus = linkFocus(shown, focusNumber, linkLookup);
+    if (focus.kind === 'wait') return;
+    if (focus.kind === 'missing') {
+      onToast(lang === 'am' ? 'ይህ ኑዛዜ ከአሁን በኋላ አይገኝም።' : 'That confession is no longer available.');
       onFocusHandled?.();
       return;
     }
+    const match = focus.post;
     if (active !== null) setActive(null);
     if (sort === 'saved') setSort('new');
     if (searchQuery) setSearchQuery('');
@@ -194,7 +217,7 @@ export function Feed({
       window.clearTimeout(scrollTimer);
       window.clearTimeout(clearTimer);
     };
-  }, [loading, focusNumber, focusCommentId, items, active, sort, searchQuery, onFocusHandled]);
+  }, [loading, focusNumber, focusCommentId, shown, linkLookup, active, sort, searchQuery, onFocusHandled, onToast, lang]);
 
   useEffect(() => {
     const onSlash = (event: KeyboardEvent) => {

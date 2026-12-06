@@ -1,7 +1,14 @@
 import type { OwnConfession } from './storage';
 
-/** The server's word on one confession this account sent (GET /confessions/mine). */
-export type ServerStatus = { id: string; status: string; confessionNumber: number | null };
+/** The server's word on one confession this account sent (GET /confessions/mine), with its visible comment count. */
+export type ServerStatus = { id: string; status: string; confessionNumber: number | null; comments?: number };
+
+/** Each confession's comment count, as the server gave it. */
+export function commentCountsFrom(server: ServerStatus[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const row of server) if (row.comments !== undefined) counts[row.id] = row.comments;
+  return counts;
+}
 
 export type OwnStatusChange = { id: string; patch: { status: OwnConfession['status']; number: number } };
 

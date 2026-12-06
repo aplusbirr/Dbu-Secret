@@ -5,6 +5,7 @@ import { describeQueue } from '../queueDetails.js';
 import { broadcastToUsers, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
+import { VISIBLE_COMMENT } from '../commentVisibility.js';
 
 type Decision = 'publish' | 'reject' | 'revise';
 
@@ -45,8 +46,8 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
       where: { status: { in: ['published', 'rejected', 'removed'] } },
       orderBy: { updatedAt: 'desc' },
       take: 40,
-      // Admins open a confession's replies from History; the count says whether there are any.
-      include: { category: true, _count: { select: { comments: { where: { status: 'published' } } } } },
+      // Admins open a confession's replies from History; the count says how many students can see.
+      include: { category: true, _count: { select: { comments: { where: VISIBLE_COMMENT } } } },
     });
     return Promise.all(items.map(async (item) => ({
       ...item,

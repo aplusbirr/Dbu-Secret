@@ -39,9 +39,11 @@ import {
   rankThreads,
   revealThread,
   threadOf,
+  usesDeviceComments,
   type ThreadSort,
 } from '../commentThread';
-import { startCommentPoll } from '../commentPoll';
+import { onScreen, startCommentPoll } from '../commentPoll';
+import { commentRefusals } from '../commentRefusals';
 import { holdReadingPosition } from '../readingPosition';
 import {
   IconCamera,
@@ -58,7 +60,7 @@ import {
 } from './Icons';
 import { CommentRow } from './CommentRow';
 import { UserAvatar } from './UserAvatar';
-import { haptic, tgUser, useTelegramBack } from '../telegram';
+import { haptic, tgUser, useTelegramBack, webApp } from '../telegram';
 import '../comments.css';
 
 async function compressPhoto(file: File): Promise<string> {
@@ -110,7 +112,7 @@ const STARTERS = {
  * likes, photos and voice notes on this device; the live app keeps everything on the server.
  */
 export function CommentsSheet({ confession, lang, onClose, onCount, focusCommentId = null }: Props) {
-  const demo = confession.id.startsWith('demo-');
+  const demo = usesDeviceComments(confession.id);
   const source: 'live' | 'local' = demo ? 'local' : 'live';
 
   const [items, setItems] = useState<CommentItem[]>([]);
@@ -227,7 +229,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         viewMore: (n: number) => `ተጨማሪ ${n} ምላሾችን ይመልከቱ`,
         hideReplies: 'ምላሾችን ደብቅ',
         moreComments: 'ተጨማሪ አስተያየቶችን ይመልከቱ',
-        tooFast: 'በጣም በፍጥነት አስተያየት እየሰጡ ነው። ትንሽ ቆይተው እንደገና ይላኩ።',
+        tryAgain: 'አልተሳካም። እንደገና ይሞክሩ።',
         more: 'ተጨማሪ አማራጮች',
         commentAs: 'የሚለጥፉበት ስም',
         edit: 'አርትዕ',
@@ -284,7 +286,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         viewMore: (n: number) => `View ${n} more ${n === 1 ? 'reply' : 'replies'}`,
         hideReplies: 'Hide replies',
         moreComments: 'View more comments',
-        tooFast: "You're commenting very fast. Wait a moment, then send it again.",
+        tryAgain: "That didn't work. Try again.",
         more: 'More options',
         commentAs: 'Comment as',
         edit: 'Edit',
@@ -297,6 +299,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         startersLabel: 'Quick starters',
         justNow: 'just now',
       };
+  // Refusals in the reader's language, by the code the server sends.
+  const refusals = commentRefusals(lang);
 
   const personas = useMemo(
     () => resolveThreadPersonas(confession.id, items, youName, youLook),
@@ -424,16 +428,18 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       load: (since) => loadComments(confession.id, since),
       onItems: receive,
       everyMs: 5000,
-      visible: () => document.visibilityState === 'visible',
+      visible: () => onScreen(document, webApp),
     });
-    // Back on screen: check at once instead of waiting for the next tick.
+    // Back on screen (the page shows again, or Telegram brings the app back): check at once, not at the next tick.
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') poll.poke();
+      if (onScreen(document, webApp)) poll.poke();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    webApp?.onEvent?.('activated', onVisibility);
     return () => {
       poll.stop();
       document.removeEventListener('visibilitychange', onVisibility);
+      webApp?.offEvent?.('activated', onVisibility);
     };
   }, [confession.id, demo, loading]);
 
@@ -522,7 +528,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       patchItem(item.id, await setCommentLike(confession.id, item.id, liked));
     } catch (cause) {
       patchItem(item.id, before);
-      setNote(failureNote(cause, t.failed));
+      setNote(failureNote(cause, t.tryAgain, refusals));
       haptic('error');
     } finally {
       likesInFlight.current.delete(item.id);
@@ -550,7 +556,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       setEditDraft('');
       haptic('success');
     } catch (cause) {
-      setNote(cause instanceof Error ? cause.message : t.failed);
+      setNote(failureNote(cause, t.tryAgain, refusals));
       haptic('error');
     } finally {
       setCommentMutationId(null);
@@ -572,7 +578,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       if (replyTo && (replyTo.id === item.id || replyTo.parentId === item.id)) setReplyTo(null);
       haptic('tap');
     } catch (cause) {
-      setNote(cause instanceof Error ? cause.message : t.failed);
+      setNote(failureNote(cause, t.tryAgain, refusals));
       haptic('error');
     } finally {
       setCommentMutationId(null);
@@ -603,7 +609,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       setNote(t.reportSent);
       haptic('success');
     } catch (cause) {
-      setNote(cause instanceof Error ? cause.message : t.failed);
+      setNote(failureNote(cause, t.tryAgain, refusals));
       haptic('error');
     } finally {
       setReporting(false);
@@ -737,7 +743,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     } catch (cause) {
       // Nothing was posted: the draft and the reply stay, so sending again is one tap. The server's reason
       // (a removed comment, a ban) is shown, so nobody retries something that cannot work.
-      setNote(failureNote(cause, t.failed, { comment_rate_limited: t.tooFast }));
+      setNote(failureNote(cause, t.failed, refusals));
       haptic('error');
     } finally {
       setSending(false);

@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMMENT_MAX_LENGTH } from '@dbu/types';
-import { COMMENT_MAX, failureNote, loadComments, postComment, setCommentLike } from '../apps/miniapp/src/api';
+import {
+  COMMENT_MAX,
+  deleteRemoteComment,
+  editComment,
+  failureNote,
+  loadComments,
+  postComment,
+  reportComment,
+  setCommentLike,
+} from '../apps/miniapp/src/api';
 
 function respond(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
@@ -211,5 +220,25 @@ describe('the comment client', () => {
     const cause = await postComment('conf-1', { content: 'Hi' }).catch((error: unknown) => error);
     expect(failureNote(cause, 'Failed', { comment_rate_limited: 'በጣም በፍጥነት' })).toBe('በጣም በፍጥነት');
     expect(failureNote(cause, 'Failed')).toBe("You're commenting very fast. Wait a moment, then send it again.");
+  });
+
+  it('keeps the reason and its code when editing, deleting or reporting a comment is refused', async () => {
+    respond({ error: { code: 'not_found', message: 'That comment is not available any more.' } }, 404);
+    const edit = await editComment('conf-1', 'c-1', 'Better.').catch((error: unknown) => error);
+    expect(failureNote(edit, 'Failed', { not_found: 'የለም' })).toBe('የለም');
+
+    respond({ error: { code: 'unauthorized', message: 'Reload the app and try deleting your comment.' } }, 401);
+    const removal = await deleteRemoteComment('conf-1', 'c-1').catch((error: unknown) => error);
+    expect(failureNote(removal, 'Failed')).toBe('Reload the app and try deleting your comment.');
+    expect(failureNote(removal, 'Failed', { unauthorized: 'ይክፈቱ' })).toBe('ይክፈቱ');
+
+    respond({ error: { code: 'validation_error', message: 'Invalid report.' } }, 400);
+    const report = await reportComment({ confessionId: 'conf-1', commentId: 'c-1', reason: 'spam' }).catch((error: unknown) => error);
+    expect(failureNote(report, 'Failed', { validation_error: 'አልተቀበለም' })).toBe('አልተቀበለም');
+
+    // A crash with no reason shows the app's own words.
+    respond(null, 500);
+    const crashed = await editComment('conf-1', 'c-1', 'Better.').catch((error: unknown) => error);
+    expect(failureNote(crashed, 'Failed')).toBe('Failed');
   });
 });

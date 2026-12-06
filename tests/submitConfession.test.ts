@@ -86,6 +86,25 @@ describe("my confessions' statuses", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/confessions\/mine$/);
   });
 
+  it('brings the comment count of each confession when the server gives one', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        items: [
+          { id: 'c-1', status: 'published', confessionNumber: 12, comments: 8 },
+          { id: 'c-2', status: 'pending', confessionNumber: null, comments: 'many' },
+        ],
+      }),
+    }));
+
+    const rows = await fetchMyConfessionStatuses();
+
+    expect(rows[0]).toEqual({ id: 'c-1', status: 'published', confessionNumber: 12, comments: 8 });
+    expect(rows[1]).toEqual({ id: 'c-2', status: 'pending', confessionNumber: null });
+    expect(rows[1]).not.toHaveProperty('comments');
+  });
+
   it('lists nothing when the server cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     await expect(fetchMyConfessionStatuses()).resolves.toEqual([]);

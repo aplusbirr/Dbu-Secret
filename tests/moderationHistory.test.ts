@@ -54,7 +54,8 @@ describe('GET /moderation/history', () => {
     expect(res.statusCode).toBe(200);
     expect(prismaMock.confession.findMany.mock.calls[0]?.[0].include).toEqual({
       category: true,
-      _count: { select: { comments: { where: { status: 'published' } } } },
+      // A reply under a removed comment is hidden from students, so it doesn't count either.
+      _count: { select: { comments: { where: { status: 'published', OR: [{ parentId: null }, { parent: { status: 'published' } }] } } } },
     });
     expect(res.json()[0]._count).toEqual({ comments: 3 });
     expect(mediaForStaff).toHaveBeenCalledWith('conf-1');

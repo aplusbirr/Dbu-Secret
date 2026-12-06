@@ -11,6 +11,7 @@ import {
   rankThreads,
   revealThread,
   threadOf,
+  usesDeviceComments,
 } from '../apps/miniapp/src/commentThread';
 
 function comment(id: string, extra: Partial<CommentItem> = {}): CommentItem {
@@ -151,5 +152,13 @@ describe('live arrivals', () => {
     expect(revealThread(20, forty, 't34')).toBe(35);
     expect(revealThread(20, forty, 't3')).toBe(20);
     expect(revealThread(20, forty, 'gone')).toBe(20);
+  });
+});
+
+describe('comments kept on this device', () => {
+  it('belong only to demo posts; a real post reads its comments from the server', () => {
+    expect(usesDeviceComments('demo-3')).toBe(true);
+    expect(usesDeviceComments('8ac52759-42c4-4f30-9941-21e803094346')).toBe(false);
+    expect(usesDeviceComments('local-1733500000000')).toBe(false);
   });
 });

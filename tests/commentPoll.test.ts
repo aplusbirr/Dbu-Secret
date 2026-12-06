@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startCommentPoll } from '../apps/miniapp/src/commentPoll';
+import { onScreen, startCommentPoll } from '../apps/miniapp/src/commentPoll';
 
 /** A live check's answer: where the next check starts, and the comments it found. */
 function answer(pollFrom: string | null, ids: string[] = []) {
@@ -76,5 +76,19 @@ describe('live comment checks', () => {
     poll.poke();
     expect(onItems).not.toHaveBeenCalled();
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('whether the app is on screen for live checks', () => {
+  it('is while the page is visible and Telegram has not minimized the app', () => {
+    expect(onScreen({ visibilityState: 'visible' }, { isActive: true })).toBe(true);
+    expect(onScreen({ visibilityState: 'visible' }, { isActive: false })).toBe(false);
+    expect(onScreen({ visibilityState: 'hidden' }, { isActive: true })).toBe(false);
+  });
+
+  it('goes by the page alone where Telegram does not say (an older app, or a browser)', () => {
+    expect(onScreen({ visibilityState: 'visible' }, {})).toBe(true);
+    expect(onScreen({ visibilityState: 'visible' }, undefined)).toBe(true);
+    expect(onScreen({ visibilityState: 'hidden' }, undefined)).toBe(false);
   });
 });

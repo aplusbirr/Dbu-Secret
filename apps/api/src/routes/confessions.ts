@@ -31,6 +31,7 @@ import { inBackground } from '../background.js';
 import { notifyCommentActivity } from '../commentNotices.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
+import { VISIBLE_COMMENT } from '../commentVisibility.js';
 
 function isAdmin(req: FastifyRequest): Promise<boolean> {
   return activeAdmin(req).then(Boolean);
@@ -97,12 +98,6 @@ async function commentCounts(confessionIds: string[]): Promise<Map<string, numbe
   for (const group of groups) counts.set(group.confessionId, group.count);
   return counts;
 }
-
-/** Students see a comment only while it, and its thread's top-level comment, are published. */
-const VISIBLE_COMMENT = {
-  status: 'published',
-  OR: [{ parentId: null }, { parent: { status: 'published' } }],
-};
 
 /** Comments per page of a confession's comment list. */
 const COMMENT_PAGE = 200;
@@ -309,7 +304,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       take: 100,
       select: { id: true, status: true, confessionNumber: true },
     });
-    return { items };
+    // How many visible comments each one has, so My confessions shows the real number.
+    const comments = await commentCounts(items.map((item) => item.id));
+    return { items: items.map((item) => ({ ...item, comments: comments.get(item.id) ?? 0 })) };
   });
 
   app.get('/:id/media', async (req, reply) => {

@@ -1713,6 +1713,12 @@ async function notifyCommentActivity(commentId) {
   });
 }
 
+// apps/api/src/commentVisibility.ts
+var VISIBLE_COMMENT = {
+  status: "published",
+  OR: [{ parentId: null }, { parent: { status: "published" } }]
+};
+
 // apps/api/src/routes/confessions.ts
 function isAdmin(req) {
   return activeAdmin(req).then(Boolean);
@@ -1764,10 +1770,6 @@ async function commentCounts(confessionIds) {
   for (const group of groups) counts.set(group.confessionId, group.count);
   return counts;
 }
-var VISIBLE_COMMENT = {
-  status: "published",
-  OR: [{ parentId: null }, { parent: { status: "published" } }]
-};
 var COMMENT_PAGE = 200;
 var POLL_OVERLAP_MS = 3e4;
 function errorShape(code, message) {
@@ -1913,7 +1915,8 @@ var confessionRoutes = async (app) => {
       take: 100,
       select: { id: true, status: true, confessionNumber: true }
     });
-    return { items };
+    const comments = await commentCounts(items.map((item) => item.id));
+    return { items: items.map((item) => ({ ...item, comments: comments.get(item.id) ?? 0 })) };
   });
   app.get("/:id/media", async (req, reply) => {
     const { id } = req.params;
@@ -2543,8 +2546,8 @@ var moderationRoutes = async (app) => {
       where: { status: { in: ["published", "rejected", "removed"] } },
       orderBy: { updatedAt: "desc" },
       take: 40,
-      // Admins open a confession's replies from History; the count says whether there are any.
-      include: { category: true, _count: { select: { comments: { where: { status: "published" } } } } }
+      // Admins open a confession's replies from History; the count says how many students can see.
+      include: { category: true, _count: { select: { comments: { where: VISIBLE_COMMENT } } } }
     });
     return Promise.all(items.map(async (item) => ({
       ...item,
@@ -4652,7 +4655,8 @@ var staffRoutes = async (app) => {
       return reply.status(400).send(errorShape4("validation_error", "That user id is not valid."));
     }
     const where = {
-      ...status === "all" ? {} : { status },
+      // "Visible" means what students can see: a reply under a removed comment is hidden with it.
+      ...status === "all" ? {} : status === "published" ? VISIBLE_COMMENT : { status },
       ...userId ? { authorId: userId } : {}
     };
     const [total, comments] = await Promise.all([

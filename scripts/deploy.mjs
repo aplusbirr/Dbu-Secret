@@ -23,16 +23,22 @@ const placeholderDb = 'postgresql://placeholder:placeholder@localhost:5432/place
 
 // npm, npx and vercel are .cmd files on Windows and need a shell there. Their
 // arguments below are fixed words; folders are always passed through `cwd`.
+// A shell takes one command line: handing it a list of arguments is deprecated
+// (DEP0190), so the words are joined, and any word a shell could misread is refused.
 function run(command, args, { cwd = root, env = {}, capture = false } = {}) {
   const shell = process.platform === 'win32' && ['npm', 'npx', 'vercel'].includes(command);
-  const result = spawnSync(command, args, {
+  if (shell && args.some((arg) => !/^[\w:./=@-]+$/.test(arg))) {
+    throw new Error(`Refusing to pass ${JSON.stringify(args)} through a shell.`);
+  }
+  const options = {
     cwd,
     env: { ...process.env, ...env },
     shell,
     encoding: 'utf8',
     stdio: capture ? 'pipe' : 'inherit',
     maxBuffer: 64 * 1024 * 1024,
-  });
+  };
+  const result = shell ? spawnSync([command, ...args].join(' '), options) : spawnSync(command, args, options);
   if (result.error) throw new Error(`${command} could not start: ${result.error.message}`);
   if (result.status !== 0) {
     const detail = capture ? `\n${(result.stderr || result.stdout || '').trim().slice(-2000)}` : '';
@@ -207,7 +213,8 @@ async function main() {
     rmSync(indexFile, { force: true });
     try {
       unlinkDependencies(copy);
-      rmSync(copy, { recursive: true, force: true });
+      // Windows can hold a file for a moment after the last check exits, so removal retries before giving up.
+      rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     } catch (error) {
       console.warn(`Could not remove the temporary folder ${copy}: ${error.message}`);
     }

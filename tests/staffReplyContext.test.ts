@@ -156,3 +156,21 @@ describe('reply context for admins', () => {
     expect(shown(false, 'en')).toContain('<dd>bold.river.88</dd>');
   });
 });
+
+describe('the Replies filter', () => {
+  it('lists as visible only the replies students can see, leaving out those under a removed comment', async () => {
+    await app.inject({ method: 'GET', url: '/api/v1/staff/comments?status=published', headers: headers() });
+
+    const visible = { status: 'published', OR: [{ parentId: null }, { parent: { status: 'published' } }] };
+    expect(prismaMock.comment.count).toHaveBeenCalledWith({ where: visible });
+    expect(prismaMock.comment.findMany.mock.calls[0]?.[0].where).toEqual(visible);
+  });
+
+  it('lists removed replies by their own status, and every reply under all', async () => {
+    await app.inject({ method: 'GET', url: '/api/v1/staff/comments?status=removed', headers: headers() });
+    expect(prismaMock.comment.count).toHaveBeenLastCalledWith({ where: { status: 'removed' } });
+
+    await app.inject({ method: 'GET', url: '/api/v1/staff/comments?status=all', headers: headers() });
+    expect(prismaMock.comment.count).toHaveBeenLastCalledWith({ where: {} });
+  });
+});

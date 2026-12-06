@@ -136,3 +136,11 @@ export function growWindow(shown: number, before: string[], after: string[]): nu
 export function revealThread(shown: number, order: string[], threadId: string): number {
   return Math.max(shown, order.indexOf(threadId) + 1);
 }
+
+/**
+ * Whether a post's comments live on this device. Only demo posts keep them here; a real post's comments come from
+ * the server, and anything this device saved for it is left over from before comments went online.
+ */
+export function usesDeviceComments(confessionId: string): boolean {
+  return confessionId.startsWith('demo-');
+}

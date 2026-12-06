@@ -141,6 +141,19 @@ function writeCachedFeed(category: string | undefined, items: Confession[]) {
   }
 }
 
+/** One published confession by its number, for a link to a post the feed hasn't loaded; null when it is gone. */
+export async function loadPostByNumber(number: number): Promise<Confession | null> {
+  if (!Number.isSafeInteger(number) || number <= 0) return null;
+  try {
+    // The feed's search answers "#<number>" with exactly that confession.
+    const page = await loadFeed(undefined, { search: `#${number}` });
+    if (page.source !== 'live') return null;
+    return page.items.find((item) => item.number === number) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadFeed(
   category?: string,
   /** sort 'top' lists the confessions with the most reactions first; the default is newest first. */
@@ -338,7 +351,12 @@ export async function fetchMyConfessionStatuses(): Promise<ServerStatus[]> {
     if (!Array.isArray(body?.items)) return [];
     return (body.items as unknown[])
       .filter(isServerStatus)
-      .map(({ id, status, confessionNumber }) => ({ id, status, confessionNumber }));
+      .map(({ id, status, confessionNumber, comments }) => ({
+        id,
+        status,
+        confessionNumber,
+        ...(Number.isSafeInteger(comments) && Number(comments) >= 0 ? { comments } : {}),
+      }));
   } catch {
     return [];
   }
@@ -554,10 +572,7 @@ export async function editComment(confessionId: string, commentId: string, conte
       body: JSON.stringify({ content }),
     },
   );
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not update comment (${res.status}).`);
-  }
+  if (!res.ok) throw await problem(res, `Could not update comment (${res.status}).`);
 }
 
 export async function deleteRemoteComment(confessionId: string, commentId: string): Promise<void> {
@@ -565,10 +580,7 @@ export async function deleteRemoteComment(confessionId: string, commentId: strin
     `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}`,
     { method: 'DELETE', headers: authHeaders() },
   );
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not delete comment (${res.status}).`);
-  }
+  if (!res.ok) throw await problem(res, `Could not delete comment (${res.status}).`);
 }
 
 export async function reportComment(input: {
@@ -585,10 +597,7 @@ export async function reportComment(input: {
       body: JSON.stringify({ reason: input.reason, note: input.note }),
     },
   );
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not report comment (${res.status}).`);
-  }
+  if (!res.ok) throw await problem(res, `Could not report comment (${res.status}).`);
 }
 
 export async function reportConfession(input: {

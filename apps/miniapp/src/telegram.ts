@@ -46,6 +46,8 @@ interface TgWebApp {
   ready(): void;
   expand(): void;
   isExpanded: boolean;
+  /** False while Telegram has the Mini App minimized (Bot API 8.0+); missing on older clients. */
+  isActive?: boolean;
   disableVerticalSwipes?(): void;
   enableClosingConfirmation?(): void;
   disableClosingConfirmation?(): void;

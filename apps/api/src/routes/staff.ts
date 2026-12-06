@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { prisma, PUBLISHING_SETTING_ID, readAutoPublish } from '@dbu/database';
 import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
+import { VISIBLE_COMMENT } from '../commentVisibility.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
 import { reactionsReceived } from '../reactionStats.js';
 import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../telegramAccount.js';
@@ -351,7 +352,8 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const where: Prisma.CommentWhereInput = {
-      ...(status === 'all' ? {} : { status }),
+      // "Visible" means what students can see: a reply under a removed comment is hidden with it.
+      ...(status === 'all' ? {} : status === 'published' ? VISIBLE_COMMENT : { status }),
       ...(userId ? { authorId: userId } : {}),
     };
     const [total, comments] = await Promise.all([

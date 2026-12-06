@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import type { CommentItem, Confession, ReactionKind } from '../data';
 import { categories, demoComments, isMature } from '../data';
 import { reactTo } from '../api';
+import { usesDeviceComments } from '../commentThread';
 import { CommentsSheet } from './CommentsSheet';
 import { ConfessionMedia } from './ConfessionMedia';
 import { IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconEye, IconEyeOff, IconFlag, IconShare } from './Icons';
@@ -79,10 +80,9 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
   const [reported, setReported] = useState<boolean>(() => hasReportedConfession(confession.id));
-  const [comments, setComments] = useState(() => {
-    const localCount = readComments(confession.id).length;
-    return confession.comments + (confession.id.startsWith('demo-') ? localCount : 0);
-  });
+  const [comments, setComments] = useState(
+    () => confession.comments + (usesDeviceComments(confession.id) ? readComments(confession.id).length : 0),
+  );
   const [openComments, setOpenComments] = useState(false);
   /* The comment to scroll to when the comments open from a link; kept after the feed lets go of it. */
   const [sheetFocusId, setSheetFocusId] = useState<string | null>(null);
@@ -101,7 +101,8 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
   );
   useEffect(() => subscribeAvatarLook(setYouLook), []);
 
-  const localComments = commentRev >= 0 ? readComments(confession.id) : [];
+  // A real post's comments live on the server; only demo posts keep theirs on this device.
+  const localComments = commentRev >= 0 && usesDeviceComments(confession.id) ? readComments(confession.id) : [];
   const thread = [...(demoComments[confession.id] ?? []), ...localComments];
   const ethiopic = /[\u1200-\u137F]/;
   const preferred = thread.filter((item) => ethiopic.test(item.content) === (lang === 'am'));

@@ -10,9 +10,10 @@ const placeholder = 'postgresql://placeholder:placeholder@localhost:5432/placeho
 const env = { ...process.env };
 for (const name of ['DATABASE_URL', 'DIRECT_URL']) env[name] ||= placeholder;
 
-const result = spawnSync('npm', ['run', 'typecheck', '--workspaces', '--if-present'], {
-  stdio: 'inherit',
-  env,
-  shell: process.platform === 'win32',
-});
+const args = ['run', 'typecheck', '--workspaces', '--if-present'];
+// npm is a .cmd file on Windows and needs a shell there. A shell takes one command
+// line; handing it a list of arguments is deprecated (DEP0190).
+const result = process.platform === 'win32'
+  ? spawnSync(['npm', ...args].join(' '), { stdio: 'inherit', env, shell: true })
+  : spawnSync('npm', args, { stdio: 'inherit', env });
 process.exit(result.status ?? 1);

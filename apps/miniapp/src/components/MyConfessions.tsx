@@ -6,7 +6,8 @@ import { haptic, tgUser, useTelegramBack } from '../telegram';
 import { IconClose, IconComment, IconPencil } from './Icons';
 import { CommentsSheet } from './CommentsSheet';
 import { deleteConfession, editConfession, fetchMyConfessionStatuses } from '../api';
-import { mergeServerStatuses } from '../ownStatus';
+import { usesDeviceComments } from '../commentThread';
+import { commentCountsFrom, mergeServerStatuses } from '../ownStatus';
 
 interface Props {
   lang: 'en' | 'am';
@@ -48,6 +49,9 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
     let active = true;
     void fetchMyConfessionStatuses().then((server) => {
       if (!active || server.length === 0) return;
+      // The server's comment counts; a count the comments sheet reported this visit is newer and stays.
+      const fromServer = commentCountsFrom(server);
+      setCounts((prev) => ({ ...fromServer, ...prev }));
       const changes = mergeServerStatuses(readOwnConfessions(), server);
       if (changes.length === 0) return;
       for (const { id, patch } of changes) updateOwnConfession(id, patch);
@@ -103,7 +107,8 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
       };
 
   const statusLabel = (status: OwnConfession['status']) => t[status];
-  const localComments = (id: string) => readComments(id);
+  // A real post's comments live on the server; only demo posts keep theirs on this device.
+  const localComments = (id: string) => (usesDeviceComments(id) ? readComments(id) : []);
 
   const startEditing = (post: OwnConfession) => {
     setEditingId(post.id);
@@ -251,21 +256,24 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                     </span>
                   </div>
 
-                  <div className="my-comments">
-                    {comments.length === 0 ? (
-                      <p className="my-none">{t.noComments}</p>
-                    ) : (
-                      (() => {
-                        const map = resolveThreadPersonas(post.id, comments, youName, youLook);
-                        return comments.slice(-2).map((item) => (
-                          <p className="my-comment" key={item.id}>
-                            <strong>{map.get(item.id)?.name ?? (item.asConfessor ? t.mine : 'Anonymous')}</strong>
-                            <span>{item.content || (item.media?.kind === 'photo' ? (lang === 'am' ? 'ፎቶ' : 'Photo') : item.media?.kind === 'voice' ? (lang === 'am' ? 'ድምጽ' : 'Voice') : '')}</span>
-                          </p>
-                        ));
-                      })()
-                    )}
-                  </div>
+                  {/* A real post's count shows above; this lists its last comments only where this device keeps them (demo posts). */}
+                  {(comments.length > 0 || total === 0) && (
+                    <div className="my-comments">
+                      {comments.length === 0 ? (
+                        <p className="my-none">{t.noComments}</p>
+                      ) : (
+                        (() => {
+                          const map = resolveThreadPersonas(post.id, comments, youName, youLook);
+                          return comments.slice(-2).map((item) => (
+                            <p className="my-comment" key={item.id}>
+                              <strong>{map.get(item.id)?.name ?? (item.asConfessor ? t.mine : 'Anonymous')}</strong>
+                              <span>{item.content || (item.media?.kind === 'photo' ? (lang === 'am' ? 'ፎቶ' : 'Photo') : item.media?.kind === 'voice' ? (lang === 'am' ? 'ድምጽ' : 'Voice') : '')}</span>
+                            </p>
+                          ));
+                        })()
+                      )}
+                    </div>
+                  )}
 
                   <div className="my-post-actions">
                     {/* A post can be deleted while waiting or live, but edited only before anyone has seen it. */}

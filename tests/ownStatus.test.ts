@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeServerStatuses } from '../apps/miniapp/src/ownStatus';
+import { commentCountsFrom, mergeServerStatuses } from '../apps/miniapp/src/ownStatus';
 import type { OwnConfession } from '../apps/miniapp/src/storage';
 
 const own = (id: string, status: OwnConfession['status'], number = 0): OwnConfession => ({
@@ -51,5 +51,14 @@ describe('mergeServerStatuses', () => {
         ],
       ),
     ).toEqual([]);
+  });
+});
+
+describe('comment counts from the server', () => {
+  it('keeps each count the server gave, and nothing for a confession without one', () => {
+    expect(commentCountsFrom([
+      { id: 'c-1', status: 'published', confessionNumber: 12, comments: 8 },
+      { id: 'c-2', status: 'pending', confessionNumber: null },
+    ])).toEqual({ 'c-1': 8 });
   });
 });

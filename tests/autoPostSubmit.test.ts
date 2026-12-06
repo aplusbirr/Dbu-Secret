@@ -143,8 +143,28 @@ describe('what the Mini App asks about posting', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/mine', headers: { 'x-telegram-init-data': 'tg:2001' } });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ items: [{ id: 'c-1', status: 'published', confessionNumber: 12 }] });
+    expect(res.json()).toEqual({ items: [{ id: 'c-1', status: 'published', confessionNumber: 12, comments: 0 }] });
     expect(prismaMock.confession.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { authorId: 'user-1' }, take: 100 }));
+  });
+
+  it("counts the visible comments on each of the caller's confessions", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1' });
+    prismaMock.confession.findMany.mockResolvedValue([
+      { id: 'c-1', status: 'published', confessionNumber: 12 },
+      { id: 'c-2', status: 'pending', confessionNumber: null },
+    ]);
+    prismaMock.$queryRaw.mockResolvedValue([{ confessionId: 'c-1', count: 8 }]);
+    const app = await server();
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/mine', headers: { 'x-telegram-init-data': 'tg:2001' } });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      items: [
+        { id: 'c-1', status: 'published', confessionNumber: 12, comments: 8 },
+        { id: 'c-2', status: 'pending', confessionNumber: null, comments: 0 },
+      ],
+    });
   });
 
   it('asks who is asking before listing anything', async () => {

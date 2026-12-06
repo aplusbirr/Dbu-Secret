@@ -9,6 +9,14 @@ export interface CommentPoll {
 }
 
 /**
+ * Whether the app is on screen for live checks: the page is visible, and Telegram (Bot API 8.0+) hasn't minimized
+ * the app. An older Telegram or a browser doesn't say, so the page alone decides there.
+ */
+export function onScreen(page: { visibilityState: string }, app: { isActive?: boolean } | undefined): boolean {
+  return page.visibilityState === 'visible' && app?.isActive !== false;
+}
+
+/**
  * Asks for new comments every `everyMs` while `visible()` says the app is on screen, from the server's `pollFrom`,
  * moving on to each answer's. Never runs two checks at once. A failed check keeps its place, so the next one asks
  * again from the same time and nothing written meanwhile is skipped.
