@@ -37,7 +37,7 @@ export const DEFAULT_HERO_CONFIG: HeroConfig = {
     emphasis: 'Nobody knows it was you.',
     body: 'Read quietly, react with one tap, or share what is on your mind in under a minute.',
     cta: 'Write a confession',
-    assure: 'No names. No profiles. Reviewed before publishing.',
+    assure: 'No names. No profiles. Report harmful posts.',
   },
   am: {
     eyebrow: 'ደብረ ብርሃን ዩኒቨርሲቲ · @dbusecretbot',
@@ -80,7 +80,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'The whole library is up with you.',
       body: 'Take a two-minute break between chapters. Vent about exams, laugh, or cheer someone on anonymously.',
       cta: 'Share a study confession',
-      assure: 'Reviewed before posting · zero names attached.',
+      assure: 'Posts go live instantly · zero names attached.',
     },
     am: {
       eyebrow: 'DBU የፈተና ሳምንት · @dbusecretbot',
@@ -88,7 +88,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'ቤተ-መጻሕፍቱ ከአንተ ጋር ነቅቷል።',
       body: 'በንባብ መካከል ለሁለት ደቂቃ እረፍ። ስለ ፈተና ተናገር፣ ሳቅ ወይም ሌሎችን በስም-አልባ አበረታታ።',
       cta: 'የጥናት ታሪክ ላክ',
-      assure: 'ከመታተሙ በፊት ይገመገማል · ስም አይታተምም።',
+      assure: 'ወዲያውኑ ይታተማል · ስም አይታተምም።',
     },
   },
   {
@@ -101,7 +101,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'Say what you kept quiet today.',
       body: 'Read quietly from your dorm, react honestly, or send what you wished you said earlier.',
       cta: 'Write anonymously',
-      assure: 'No names. No profiles. Reviewed before publishing.',
+      assure: 'No names. No profiles. Report harmful posts.',
     },
     am: {
       eyebrow: 'ደብረ ብርሃን ዩኒቨርሲቲ · የምሽት ሰዓት',
@@ -122,7 +122,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'Same safe campus space.',
       body: 'First week on campus or final year clearance — read real student stories or share yours quietly.',
       cta: 'Post a confession',
-      assure: 'Moderated for safety · always anonymous.',
+      assure: 'Report harmful posts · always anonymous.',
     },
     am: {
       eyebrow: 'እንኳን ደህና መጡ · @dbusecretbot',
@@ -130,7 +130,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'ያው ደህንነቱ የተጠበቀ የግቢ ቦታ።',
       body: 'አንደኛ ዓመትም ሆነ ተመራቂ — እውነተኛ የተማሪ ታሪኮችን ያንብቡ ወይም የራስዎን በጸጥታ ያጋሩ።',
       cta: 'ማሳወቂያ ላክ',
-      assure: 'ለደህንነት ይገመገማል · ሁልጊዜ ስም-አልባ።',
+      assure: 'ጎጂ ልጥፎችን አሳውቅ · ሁልጊዜ ስም-አልባ።',
     },
   },
 ];

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   createBot: vi.fn(),
   syncBotMenu: vi.fn(async () => undefined),
   inBackground: vi.fn(),
+  notifyNewConfessionToUsers: vi.fn(async () => undefined),
 }));
 
 vi.mock('../apps/api/src/env.js', () => ({ env: state.env }));
@@ -16,7 +17,7 @@ vi.mock('@dbu/bot', () => ({
   syncBotMenu: state.syncBotMenu,
 }));
 vi.mock('../apps/api/src/background.js', () => ({ inBackground: state.inBackground }));
-vi.mock('../apps/api/src/notify.js', () => ({ notifyAdminsNewSubmission: vi.fn() }));
+vi.mock('../apps/api/src/notify.js', () => ({ notifyNewConfessionToUsers: state.notifyNewConfessionToUsers }));
 
 import { telegramRoutes } from '../apps/api/src/routes/telegram';
 
@@ -75,6 +76,41 @@ describe('Telegram webhook authentication', () => {
 });
 
 describe('the bot on Vercel', () => {
+  it('announces bot submissions to subscribers without delaying the webhook', async () => {
+    vi.resetModules();
+    const published = {
+      confessionId: 'confession-1',
+      number: 42,
+      content: 'A new confession',
+      categoryEn: 'Campus',
+      categoryAm: 'ካምፓስ',
+      authorTelegramId: 123n,
+    };
+    const announcement = Promise.resolve();
+    state.notifyNewConfessionToUsers.mockReturnValue(announcement);
+    state.createBot.mockClear();
+    state.inBackground.mockClear();
+    const { telegramRoutes: freshRoutes } = await import('../apps/api/src/routes/telegram');
+    const server = Fastify();
+    await server.register(freshRoutes, { prefix: '/api/v1/telegram' });
+
+    await server.inject({
+      method: 'POST',
+      url: '/api/v1/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'webhook-secret' },
+      payload: { update_id: 1 },
+    });
+
+    const options = state.createBot.mock.calls[0]?.[1] as {
+      onConfessionPublished: (input: typeof published) => void;
+    };
+    options.onConfessionPublished(published);
+
+    expect(state.notifyNewConfessionToUsers).toHaveBeenCalledWith(published);
+    expect(state.inBackground).toHaveBeenCalledWith(announcement);
+    await server.close();
+  });
+
   it('refreshes the command list once when a server starts the bot, after Telegram has its answer', async () => {
     // A fresh copy of the route, as on a server that has not started the bot yet.
     vi.resetModules();

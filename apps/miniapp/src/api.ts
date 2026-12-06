@@ -142,12 +142,14 @@ function writeCachedFeed(category: string | undefined, items: Confession[]) {
 
 export async function loadFeed(
   category?: string,
-  options: { page?: number; force?: boolean; search?: string } = {},
+  /** sort 'top' lists the confessions with the most reactions first; the default is newest first. */
+  options: { page?: number; force?: boolean; search?: string; sort?: 'latest' | 'top' } = {},
 ): Promise<FeedPage> {
   const page = Math.max(1, Math.floor(options.page ?? 1));
   const pageSize = 30;
   const search = options.search?.trim() ?? '';
-  const key = `${category ?? 'all'}:${search.toLowerCase()}:${page}`;
+  const sort = options.sort === 'top' ? 'top' : 'latest';
+  const key = `${category ?? 'all'}:${search.toLowerCase()}:${page}:${sort}`;
   const cachedMemory = feedMemory.get(key);
   if (!options.force && cachedMemory && cachedMemory.expires > Date.now()) return cachedMemory.page;
   const pending = feedRequests.get(key);
@@ -156,6 +158,7 @@ export async function loadFeed(
   const qs = new URLSearchParams({ status: 'published', page: String(page), pageSize: String(pageSize) });
   if (category) qs.set('category', category);
   if (search) qs.set('search', search);
+  if (sort === 'top') qs.set('sort', 'top');
   const request = (async () => {
     try {
       const res = await fetch(`${API}/confessions?${qs}`, { headers: authHeaders() });
@@ -169,13 +172,13 @@ export async function loadFeed(
         page,
         pageSize: Number.isSafeInteger(body.pageSize) && body.pageSize > 0 ? body.pageSize : pageSize,
       };
-      if (page === 1 && !search && items.length > 0) writeCachedFeed(category, items);
+      if (page === 1 && !search && sort === 'latest' && items.length > 0) writeCachedFeed(category, items);
       feedMemory.set(key, { page: result, expires: Date.now() + FEED_MEMORY_TTL_MS });
       return result;
     } catch {
       const telegramClient = Boolean(webApp?.initData);
       const preview = telegramClient
-        ? (page === 1 && !search ? readCachedFeed(category) ?? [] : [])
+        ? (page === 1 && !search && sort === 'latest' ? readCachedFeed(category) ?? [] : [])
         : (page === 1 ? localPreviewFeed().slice(0, pageSize) : []);
       const result = {
         items: preview,
@@ -193,6 +196,40 @@ export async function loadFeed(
     return await request;
   } finally {
     feedRequests.delete(key);
+  }
+}
+
+export interface TopicCounts {
+  /** Every published confession. */
+  total: number;
+  /** Published confessions per topic slug. */
+  counts: Record<string, number>;
+}
+
+const TOPICS_MEMORY_TTL_MS = 30_000;
+let topicsMemory: { value: TopicCounts; expires: number } | null = null;
+
+/** How many confessions each topic holds, for Browse. Null when the counts can't be loaded. */
+export async function loadTopics(options: { force?: boolean } = {}): Promise<TopicCounts | null> {
+  if (!options.force && topicsMemory && topicsMemory.expires > Date.now()) return topicsMemory.value;
+  try {
+    const res = await fetch(`${API}/confessions/topics`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(String(res.status));
+    const body = await res.json();
+    if (!Number.isSafeInteger(body?.total) || body.total < 0 || !Array.isArray(body.topics)) {
+      throw new Error('The server returned invalid topic counts.');
+    }
+    const counts: Record<string, number> = {};
+    for (const topic of body.topics) {
+      if (typeof topic?.slug === 'string' && Number.isSafeInteger(topic.count) && topic.count >= 0) {
+        counts[topic.slug] = topic.count;
+      }
+    }
+    const value = { total: body.total as number, counts };
+    topicsMemory = { value, expires: Date.now() + TOPICS_MEMORY_TTL_MS };
+    return value;
+  } catch {
+    return null;
   }
 }
 
@@ -269,6 +306,7 @@ export async function prepareAttachment(file: File, onProgress?: (fraction: numb
 
 export interface CreatedConfession {
   id: string;
+  number: number;
   status: 'pending' | 'published' | 'rejected';
   createdAt: string;
   localOnly?: boolean;
@@ -288,6 +326,7 @@ export async function submitConfession(input: Submission): Promise<CreatedConfes
   const body = await res.json().catch(() => null);
   return {
     id: typeof body?.id === 'string' ? body.id : `local-${Date.now()}`,
+    number: Number.isSafeInteger(body?.confessionNumber) ? body.confessionNumber : 0,
     status: body?.status === 'published' || body?.status === 'rejected' ? body.status : 'pending',
     createdAt: typeof body?.createdAt === 'string' ? body.createdAt : new Date().toISOString(),
   };

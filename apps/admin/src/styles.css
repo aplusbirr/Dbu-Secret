@@ -1660,6 +1660,17 @@ button {
   color: var(--danger);
 }
 
+.review-intent {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--tg-button) 28%, var(--tg-line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tg-button) 8%, transparent);
+  color: var(--tg-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .review-content-wrap {
   display: grid;
   gap: 8px;

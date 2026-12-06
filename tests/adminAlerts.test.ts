@@ -103,6 +103,10 @@ describe('admin alert messages', () => {
     expect(keyboard).toEqual([
       [{ text: '🛡️ Review this confession', url: link({ review: ID }) }],
       [
+        { text: '✅ Approve', url: link({ review: ID, reviewAction: 'publish' }) },
+        { text: '❌ Reject', url: link({ review: ID, reviewAction: 'reject' }) },
+      ],
+      [
         { text: '👤 Author’s account', url: link({ section: 'users', search: '123456789' }) },
         { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-1', name: '@abebe' }) },
       ],
@@ -170,7 +174,7 @@ describe('admin alert messages', () => {
     expect(texts[0]).toContain('<b>Telegram:</b> none, this is a web visitor');
     expect(texts[0]).toContain('Banned');
     expect(texts[0]).not.toContain('Telegram ID');
-    expect(keyboard[1]).toEqual([
+    expect(keyboard[2]).toEqual([
       { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-web', name: 'Bright River 512' }) },
     ]);
   });

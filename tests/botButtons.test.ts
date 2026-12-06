@@ -8,8 +8,12 @@ const prismaMock = vi.hoisted(() => ({
   report: { count: vi.fn() },
   comment: { create: vi.fn() },
   $queryRaw: vi.fn(),
+  createPublishedConfession: vi.fn(),
 }));
-vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  createPublishedConfession: prismaMock.createPublishedConfession,
+}));
 
 import { createBot, syncBotMenu } from '../apps/bot/src/index';
 import { memoryStorage } from '../apps/bot/src/storage';
@@ -20,7 +24,7 @@ type ApiCall = { method: string; payload: Record<string, any> };
 const USER = { id: 7001, is_bot: false, first_name: 'Student' };
 const BOT = { id: 9001, is_bot: true, first_name: 'DBU Secret' };
 const CHAT = { id: 7001, type: 'private' as const, first_name: 'Student' };
-const DRAFT = 'A complete confession for the review queue.';
+const DRAFT = 'A complete confession ready for automatic publication.';
 const CATEGORIES = [
   { id: 'cat-crush', slug: 'crush', nameEn: 'Crush', nameAm: 'የልብ ስሜት' },
   { id: 'cat-love', slug: 'love-relationships', nameEn: 'Love & Relationships', nameAm: 'ፍቅር' },
@@ -115,7 +119,10 @@ beforeEach(() => {
   prismaMock.category.findMany.mockResolvedValue(CATEGORIES);
   prismaMock.category.findUnique.mockImplementation(async ({ where }: { where: { slug: string } }) =>
     CATEGORIES.find((category) => category.slug === where.slug) ?? null);
-  prismaMock.confession.create.mockResolvedValue({ id: 'confession-123456' });
+  prismaMock.createPublishedConfession.mockResolvedValue({
+    confession: { id: 'confession-123456' },
+    number: 42,
+  });
   prismaMock.confession.count.mockResolvedValue(5);
   prismaMock.report.count.mockResolvedValue(2);
 });
@@ -212,7 +219,7 @@ describe('bot buttons', () => {
     expect(review.payload.message_id).toBe(3);
     expect(review.payload.text).toContain('Category: 💘 Crush');
     expect(keyboard(review)).toEqual([
-      [{ text: '✅ Submit for review', callback_data: 'confession:confirm:crush' }],
+      [{ text: '✅ Publish confession', callback_data: 'confession:confirm:crush' }],
       [
         { text: '🏷️ Change category', callback_data: 'confession:category' },
         { text: '✏️ Edit text', callback_data: 'confession:edit' },
@@ -235,15 +242,19 @@ describe('bot buttons', () => {
     const bot = newBot();
     await bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    expect(prismaMock.confession.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ content: DRAFT, categoryId: 'cat-crush', status: 'pending' }),
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledWith({
+      content: DRAFT,
+      language: 'en',
+      authorId: 'user-1',
+      categoryId: 'cat-crush',
     });
     expect(labels(last('editMessageText'))).toEqual([['✨ Open DBU Secret'], ['✍️ Write another']]);
+    expect(keyboard(last('editMessageText'))[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/?post=42' });
   });
 
-  it('creates one confession when Submit is tapped twice', async () => {
-    let finishSaving: (value: { id: string }) => void = () => {};
-    prismaMock.confession.create.mockImplementation(
+  it('publishes one confession when Publish is tapped twice', async () => {
+    let finishSaving: (value: { confession: { id: string }; number: number }) => void = () => {};
+    prismaMock.createPublishedConfession.mockImplementation(
       () => new Promise((resolve) => {
         finishSaving = resolve;
       }),
@@ -251,16 +262,16 @@ describe('bot buttons', () => {
     const bot = newBot();
 
     const firstTap = bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
-    await vi.waitFor(() => expect(prismaMock.confession.create).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(1));
     await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
     expect(last('answerCallbackQuery').payload.text).toBe('⏳ Sending…');
 
-    finishSaving({ id: 'confession-123456' });
+    finishSaving({ confession: { id: 'confession-123456' }, number: 42 });
     await firstTap;
     await bot.handleUpdate(callbackUpdate(3, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    expect(prismaMock.confession.create).toHaveBeenCalledTimes(1);
-    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent for review');
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(1);
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already published');
   });
 
   it('leaves a way to start again after cancelling', async () => {
@@ -273,7 +284,7 @@ describe('bot buttons', () => {
       { text: '✍️ Start again', callback_data: 'write' },
       { text: '🏠 Menu', callback_data: 'menu' },
     ]]);
-    expect(prismaMock.confession.create).not.toHaveBeenCalled();
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
   });
 
   it('switches language on the same menu and confirms with a toast', async () => {
@@ -326,19 +337,19 @@ describe('bot buttons', () => {
 
     await newBot({ storage: shared }).handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    expect(prismaMock.confession.create).toHaveBeenCalledTimes(1);
-    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent for review');
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(1);
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already published');
   });
 
-  it('lets Submit be tapped again when the first try failed', async () => {
-    prismaMock.confession.create.mockRejectedValueOnce(new Error('connection lost'));
+  it('lets Publish be tapped again when the first try failed', async () => {
+    prismaMock.createPublishedConfession.mockRejectedValueOnce(new Error('connection lost'));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const bot = newBot();
 
     await bot.handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
     await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    expect(prismaMock.confession.create).toHaveBeenCalledTimes(2);
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(2);
     expect(labels(last('editMessageText'))).toEqual([['✨ Open DBU Secret'], ['✍️ Write another']]);
     error.mockRestore();
   });
@@ -514,19 +525,26 @@ describe('staff on Telegram', () => {
     expect(labels(last('sendMessage')).flat()).not.toContain('🛡️ Staff console');
   });
 
-  it('hands a new confession to the full admin alert when one is set up', async () => {
-    const onConfessionSubmitted = vi.fn();
-    await newBot({ onConfessionSubmitted }).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+  it('passes newly published confessions to the notification handler', async () => {
+    const onConfessionPublished = vi.fn();
+    await newBot({ onConfessionPublished }).handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    expect(onConfessionSubmitted).toHaveBeenCalledWith('confession-123456');
-    expect(calls.filter((call) => call.method === 'sendMessage' && call.payload.chat_id === String(USER.id))).toEqual([]);
+    expect(onConfessionPublished).toHaveBeenCalledWith({
+      confessionId: 'confession-123456',
+      number: 42,
+      content: DRAFT,
+      categoryEn: 'Crush',
+      categoryAm: 'የልብ ስሜት',
+      authorTelegramId: BigInt(USER.id),
+    });
   });
 
-  it('falls back to a short alert when the bot runs on its own', async () => {
+  it('confirms immediate publication with a direct link to the confession', async () => {
     await newBot().handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
 
-    const alert = calls.find((call) => call.method === 'sendMessage' && call.payload.chat_id === String(USER.id));
-    expect(alert?.payload.text).toContain('New confession for review');
+    const confirmation = last('editMessageText');
+    expect(confirmation.payload.text).toContain('#0042 is now live in the feed');
+    expect(keyboard(confirmation)[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/?post=42' });
   });
 });
 

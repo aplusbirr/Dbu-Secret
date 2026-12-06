@@ -1,5 +1,5 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { prisma, Prisma } from '@dbu/database';
+import { createPublishedConfession, prisma, Prisma } from '@dbu/database';
 import { commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
@@ -18,7 +18,7 @@ import {
   verifyUploadToken,
   type MediaMime,
 } from '../media.js';
-import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyReceived } from '../notify.js';
+import { notifyAdminsNewReport, notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
@@ -112,11 +112,20 @@ function allowUpload(owner: string, now = Date.now()): boolean {
 const publicFeedCache = new Map<string, { value: unknown; expires: number }>();
 const PUBLIC_FEED_TTL_MS = 5_000;
 
+/* Topic counts change slowly and are the same for everyone, so each instance keeps them for half a minute. */
+let topicCountsCache: { value: TopicCounts; expires: number } | null = null;
+const TOPIC_COUNTS_TTL_MS = 30_000;
+
+interface TopicCounts {
+  total: number;
+  topics: Array<{ slug: string; count: number }>;
+}
+
 export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // Public feed for the Telegram Mini App: published confessions only,
   // unless a dashboard admin token is present.
   app.get('/', async (req, reply) => {
-    const q = req.query as { page?: string; pageSize?: string; status?: string; category?: string; search?: string };
+    const q = req.query as { page?: string; pageSize?: string; status?: string; category?: string; search?: string; sort?: string };
     const page = Math.max(1, Number(q.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(q.pageSize ?? 25)));
     const search = typeof q.search === 'string' ? q.search.trim().slice(0, 100) : '';
@@ -125,8 +134,10 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       ? Number.isSafeInteger(Number(numberMatch[1])) ? Number(numberMatch[1]) : -1
       : null;
     const searchTerms = searchNumber === null ? search.split(/\s+/).filter(Boolean).slice(0, 8) : [];
+    // "top" lists the confessions with the most reactions first (Browse's "Popular"); anything else is newest first.
+    const sort = q.sort === 'top' ? 'top' : 'latest';
     const admin = await isAdmin(req);
-    const cacheKey = `${page}:${pageSize}:${q.category ?? 'all'}:${search.toLowerCase()}`;
+    const cacheKey = `${page}:${pageSize}:${q.category ?? 'all'}:${search.toLowerCase()}:${sort}`;
     if (!admin) {
       const cached = publicFeedCache.get(cacheKey);
       if (cached && cached.expires > Date.now()) return cached.value;
@@ -137,7 +148,12 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const where = {
       status: admin && q.status ? q.status as never : 'published' as never,
-      ...(q.category ? { category: { slug: q.category } } : {}),
+      // A confession sent without a topic shows as "Other" in the app, so the Other topic lists it too.
+      ...(q.category
+        ? q.category === 'other'
+          ? { OR: [{ category: { slug: 'other' } }, { categoryId: null }] }
+          : { category: { slug: q.category } }
+        : {}),
       ...(searchNumber !== null
         ? { confessionNumber: searchNumber }
         : searchTerms.length > 0
@@ -155,7 +171,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const [items, total] = await Promise.all([
       prisma.confession.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: sort === 'top'
+          ? [{ reactions: { _count: 'desc' as const } }, { createdAt: 'desc' as const }]
+          : { createdAt: 'desc' as const },
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
@@ -194,6 +212,30 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       publicFeedCache.set(cacheKey, { value: result, expires: Date.now() + PUBLIC_FEED_TTL_MS });
     }
     return result;
+  });
+
+  // Browse's topic grid: how many published confessions each topic holds, and how many there are in all.
+  app.get('/topics', async (_req, reply) => {
+    reply.header('cache-control', 'public, s-maxage=30, stale-while-revalidate=300');
+    if (topicCountsCache && topicCountsCache.expires > Date.now()) return topicCountsCache.value;
+    const [total, withoutTopic, rows] = await Promise.all([
+      prisma.confession.count({ where: { status: 'published' } }),
+      prisma.confession.count({ where: { status: 'published', categoryId: null } }),
+      prisma.category.findMany({
+        orderBy: { sortOrder: 'asc' },
+        select: { slug: true, _count: { select: { confessions: { where: { status: 'published' } } } } },
+      }),
+    ]);
+    const value: TopicCounts = {
+      total,
+      // Confessions sent without a topic show as "Other" in the app, so they count there.
+      topics: rows.map((row) => ({
+        slug: row.slug,
+        count: row._count.confessions + (row.slug === 'other' ? withoutTopic : 0),
+      })),
+    };
+    topicCountsCache = { value, expires: Date.now() + TOPIC_COUNTS_TTL_MS };
+    return value;
   });
 
   app.get('/:id/media', async (req, reply) => {
@@ -272,13 +314,18 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (upload) {
       const existing = await prisma.confession.findUnique({
         where: { id: upload.id },
-        select: { id: true, status: true, createdAt: true, authorId: true },
+        select: { id: true, status: true, confessionNumber: true, createdAt: true, authorId: true },
       });
       if (existing) {
         if (existing.authorId !== user.id) {
           return reply.status(409).send(errorShape('upload_used', 'That attachment was already used. Attach the file again.'));
         }
-        return reply.status(201).send({ id: existing.id, status: existing.status, createdAt: existing.createdAt });
+        return reply.status(201).send({
+          id: existing.id,
+          status: existing.status,
+          confessionNumber: existing.confessionNumber,
+          createdAt: existing.createdAt,
+        });
       }
       try {
         // Checks the file landed and matches its type; the admin alert reads its details later.
@@ -295,25 +342,30 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const id = upload?.id ?? randomUUID();
     if (media) await saveMedia(id, media);
     try {
-      const confession = await prisma.confession.create({
-        data: {
-          id,
-          content: parsed.data.content,
-          language: parsed.data.language ?? identity.language,
-          status: 'pending',
-          authorId: user.id,
-          categoryId: category?.id ?? null,
-        },
-        select: { id: true, status: true, createdAt: true },
+      const { confession, number } = await createPublishedConfession({
+        id,
+        content: parsed.data.content,
+        language: parsed.data.language ?? identity.language,
+        authorId: user.id,
+        categoryId: category?.id ?? null,
       });
       if (identity.isTelegram) {
-        inBackground(notifyReceived({ telegramId: user.telegramId, language: user.language }));
+        inBackground(notifyPublished({ telegramId: user.telegramId, language: user.language, number }));
       }
-      inBackground(notifyAdminsNewSubmission({
+      inBackground(notifyNewConfessionToUsers({
         confessionId: confession.id,
-        source: identity.isTelegram ? 'miniapp' : 'web',
+        number,
+        content: confession.content,
+        categoryEn: category?.nameEn ?? null,
+        categoryAm: category?.nameAm ?? null,
+        authorTelegramId: identity.isTelegram ? user.telegramId : null,
       }));
-      return reply.status(201).send(confession);
+      return reply.status(201).send({
+        id: confession.id,
+        status: confession.status,
+        confessionNumber: number,
+        createdAt: confession.createdAt,
+      });
     } catch (error) {
       // An inline file is removed with the failed confession. A direct upload is
       // kept so the same upload can be resent.

@@ -7,15 +7,22 @@ const prismaMock = vi.hoisted(() => ({
   category: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
+  createPublishedConfession: vi.fn(),
 }));
 const notifyMock = vi.hoisted(() => ({
   notifyAdminsNewSubmission: vi.fn(),
   notifyAdminsNewReport: vi.fn(async () => undefined),
   notifyComment: vi.fn(async () => undefined),
   notifyReceived: vi.fn(),
+  notifyNewConfessionToUsers: vi.fn(),
+  notifyPublished: vi.fn(),
 }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  createPublishedConfession: prismaMock.createPublishedConfession,
+  Prisma: { join: (values: unknown[]) => values },
+}));
 vi.mock('../apps/api/src/env.js', () => ({
   env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: '', ADMIN_TELEGRAM_IDS: [], ADMIN_URL: 'https://example.test/admin' },
 }));
@@ -99,18 +106,23 @@ describe('Telegram messages after a submission', () => {
     prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: 2001n, language: 'en', isBanned: false });
     prismaMock.confession.findUnique.mockResolvedValue(null);
     prismaMock.category.findUnique.mockResolvedValue(null);
-    prismaMock.confession.create.mockImplementation(async ({ data }: { data: { id: string } }) => ({
-      id: data.id,
-      status: 'pending',
-      createdAt: new Date('2026-12-05T10:00:00Z'),
+    prismaMock.createPublishedConfession.mockImplementation(async (data: { id: string; content: string }) => ({
+      confession: {
+        id: data.id,
+        content: data.content,
+        authorId: 'private-author-id',
+        status: 'published',
+        createdAt: new Date('2026-12-05T10:00:00Z'),
+      },
+      number: 42,
     }));
   });
 
-  it('answers at once and hands both messages to Vercel to finish', async () => {
+  it('publishes immediately and hands author and subscriber notifications to Vercel', async () => {
     const waitUntil = simulateVercel();
     const telegram = deferred();
-    notifyMock.notifyReceived.mockReturnValue(telegram.promise);
-    notifyMock.notifyAdminsNewSubmission.mockReturnValue(telegram.promise);
+    notifyMock.notifyPublished.mockReturnValue(telegram.promise);
+    notifyMock.notifyNewConfessionToUsers.mockReturnValue(telegram.promise);
 
     const server = Fastify();
     await server.register(confessionRoutes, { prefix: '/api/v1/confessions' });
@@ -123,8 +135,11 @@ describe('Telegram messages after a submission', () => {
 
     // The reply went out while Telegram had not answered yet.
     expect(res.statusCode).toBe(201);
-    expect(notifyMock.notifyReceived).toHaveBeenCalledTimes(1);
-    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledTimes(1);
+    expect(res.json()).toMatchObject({ status: 'published', confessionNumber: 42 });
+    expect(res.json()).not.toHaveProperty('authorId');
+    expect(notifyMock.notifyPublished).toHaveBeenCalledTimes(1);
+    expect(notifyMock.notifyNewConfessionToUsers).toHaveBeenCalledTimes(1);
+    expect(notifyMock.notifyAdminsNewSubmission).not.toHaveBeenCalled();
     expect(waitUntil).toHaveBeenCalledTimes(2);
 
     telegram.resolve();

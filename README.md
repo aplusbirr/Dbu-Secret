@@ -30,7 +30,7 @@ The staff console is available at `http://localhost:5173/admin/` while the admin
 
 - Monorepo, base configs, Prisma schema for users / categories / confessions / admins / reports / reactions / publications / moderation_actions / audit_logs.
 - API: `/health`, `/api/v1/auth/login`, confession list + moderation queue + open reports + analytics summary (JWT-guarded), Telegram webhook stub with secret check.
-- Bot: `/start`, `/menu`, `/submit`, `/lang_am`, `/cancel` with a basic submission flow and pending-status intake.
+- Bot: `/start`, `/menu`, `/submit`, `/lang_am`, `/cancel` with anonymous submissions published automatically to the app feed.
 - Mini App (`apps/miniapp`): Telegram WebApp SDK, theme-driven CSS variables, feed with category filters and reactions, composer with MainButton/BackButton and haptics, profile with language switch (EN/አማርኛ). It uses verified Telegram `initData` in Telegram, or a persistent anonymous device ID in a regular browser.
 - Admin: summary dashboard reading the analytics endpoint.
 
@@ -38,11 +38,15 @@ The staff console is available at `http://localhost:5173/admin/` while the admin
 
 Confessions accept one optional JPG/PNG/WebP image (10 MB) or MP4/WebM video (20 MB), with a 10–10,000 character caption. Attachments are stored privately in Neon Object Storage (bucket `confession-media`), one object per confession at `confessions/<id>`, without original filenames. Inside Telegram the Mini App uploads the file straight to the bucket through a short-lived signed link, then submits the confession with a signed upload token. The API checks the file's size, type and first bytes before accepting it, and deletes anything that fails. In a regular browser (anonymous device identity) the file travels inline with the submission instead, so on Vercel it must fit the 4.5 MB request limit. Staff see pending attachments in the console through signed links, and published media plays with byte ranges. Without bucket settings, or with `MEDIA_STORAGE=disk`, files are kept in `MEDIA_DIR` (default `var/confession-media`). Files can contain identifying details or metadata; the composer warns users and does not promise metadata removal. Automatic channel publication is not implemented.
 
+### Automatic confession publication
+
+New confessions from the Mini App and Telegram bot publish to the app feed automatically after validation; admins do not need to approve each post. Comments and replies are also visible immediately. Students can report a confession or comment, and admins can review reports and remove content that breaks the rules. Automatic posting to a separate Telegram channel is not implemented.
+
 ### Telegram publication alerts
 
 Users who start the Telegram bot get a direct message when a confession is published. It includes a short excerpt, a button to read the confession in the Mini App, and a **Reply** button that lets them answer with an anonymous comment. The author also receives their own publication confirmation. Telegram only permits the bot to message users who have started it, and users can stop messages by blocking the bot. Set `MINIAPP_URL` on the API service to override the default Mini App link.
 
-Admins can also receive new-submission alerts in Telegram. Set `ADMIN_TELEGRAM_IDS` to a comma-separated list of admin Telegram numeric IDs on both the API and bot services. The alert's **Open review** button opens the staff console directly on that confession; sign in if prompted, then approve or reject it in the review dialog. Set `ADMIN_URL` to the public staff-console URL if it differs from the default.
+Admins can receive report alerts in Telegram. Set `ADMIN_TELEGRAM_IDS` to a comma-separated list of admin Telegram numeric IDs on the API and bot services. Set `ADMIN_URL` to the public staff-console URL if it differs from the default.
 
 Staff can send a custom Telegram announcement from the **Broadcast** tab in the admin console. Select all users or an English/Amharic audience, preview the title and message, confirm the send, and watch live progress with delivered/failed counts. Only users who have started the bot are included.
 

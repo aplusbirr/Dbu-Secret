@@ -4,6 +4,7 @@ import { Telegram } from 'telegraf';
 const prismaMock = vi.hoisted(() => ({
   user: {
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     upsert: vi.fn(),
   },
   category: {
@@ -14,13 +15,17 @@ const prismaMock = vi.hoisted(() => ({
     create: vi.fn(),
     findUnique: vi.fn(),
   },
+  createPublishedConfession: vi.fn(),
   comment: {
     create: vi.fn(),
   },
 }));
-vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  createPublishedConfession: prismaMock.createPublishedConfession,
+}));
 
-import { createBot } from '../apps/bot/src/index';
+import { createBot, notifyPollingSubscribers } from '../apps/bot/src/index';
 
 const USER = { id: 7001, is_bot: false, first_name: 'Student' };
 const BOT = { id: 9001, is_bot: true, first_name: 'DBU Secret' };
@@ -67,10 +72,14 @@ describe('Telegram bot confession submission', () => {
     vi.stubEnv('ADMIN_TELEGRAM_IDS', '');
     vi.stubEnv('VITE_ADMIN_IDS', '');
     prismaMock.user.findUnique.mockResolvedValue({ language: 'en' });
+    prismaMock.user.findMany.mockResolvedValue([]);
     prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', isBanned: false });
     prismaMock.category.findMany.mockResolvedValue([CATEGORY]);
     prismaMock.category.findUnique.mockResolvedValue(CATEGORY);
-    prismaMock.confession.create.mockResolvedValue({ id: 'confession-123456' });
+    prismaMock.createPublishedConfession.mockResolvedValue({
+      confession: { id: 'confession-123456' },
+      number: 7,
+    });
     prismaMock.confession.findUnique.mockResolvedValue({
       id: 'confession-123456',
       status: 'published',
@@ -88,18 +97,17 @@ describe('Telegram bot confession submission', () => {
     await bot.handleUpdate(messageUpdate(2, 2, 'A complete confession for the review queue.') as never);
     await bot.handleUpdate(callbackUpdate(3, 3, 'cat:campus-life', 'A complete confession for the review queue.') as never);
 
-    expect(prismaMock.confession.create).not.toHaveBeenCalled();
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
 
     await bot.handleUpdate(callbackUpdate(4, 3, 'confession:confirm') as never);
 
     expect(prismaMock.category.findUnique).toHaveBeenCalled();
     expect(prismaMock.user.upsert).toHaveBeenCalled();
-    expect(prismaMock.confession.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        content: 'A complete confession for the review queue.',
-        status: 'pending',
-        categoryId: CATEGORY.id,
-      }),
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledWith({
+      content: 'A complete confession for the review queue.',
+      language: 'en',
+      authorId: 'user-1',
+      categoryId: CATEGORY.id,
     });
   });
 
@@ -112,7 +120,7 @@ describe('Telegram bot confession submission', () => {
     await bot.handleUpdate(callbackUpdate(12, 12, 'cat:skip', 'A complete confession for the review queue.') as never);
     await bot.handleUpdate(callbackUpdate(13, 12, 'confession:cancel') as never);
 
-    expect(prismaMock.confession.create).not.toHaveBeenCalled();
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
   });
 
   it('creates an anonymous comment after the user replies to a published confession', async () => {
@@ -151,5 +159,36 @@ describe('Telegram bot confession submission', () => {
     await bot.handleUpdate(messageUpdate(31, 31, 'Thanks for sharing this.') as never);
 
     expect(prismaMock.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('notifies opted-in subscribers except the author in the polling bot', async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      { telegramId: 7001n, language: 'en' },
+      { telegramId: 7002n, language: 'am' },
+    ]);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await notifyPollingSubscribers('123456:TEST_token', {
+      confessionId: 'confession-123456',
+      number: 7,
+      content: 'A new published confession.',
+      categoryEn: 'Campus life',
+      categoryAm: 'የካምፓስ ሕይወት',
+      authorTelegramId: 7001n,
+    });
+    vi.unstubAllGlobals();
+
+    expect(prismaMock.user.findMany).toHaveBeenCalledWith({
+      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
+      select: { telegramId: true, language: true },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = fetchMock.mock.calls[0]!;
+    expect(request[0]).toBe('https://api.telegram.org/bot123456:TEST_token/sendMessage');
+    expect(JSON.parse(request[1].body)).toMatchObject({
+      chat_id: '7002',
+      text: expect.stringContaining('#0007'),
+    });
   });
 });

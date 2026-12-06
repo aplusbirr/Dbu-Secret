@@ -100,7 +100,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       const chosen = categories.find((c) => c.slug === category);
       addOwnConfession({
         id: created.id,
-        number: 0,
+        number: created.number,
         content: trimmed,
         category: chosen?.en ?? (lang === 'am' ? 'ሌላ' : 'Other'),
         categoryAm: chosen?.am ?? 'ሌላ',
@@ -144,7 +144,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
       mb.hide();
       return;
     }
-    mb.setText(sending ? sendingLabel : lang === 'am' ? 'ላክ' : 'Send for review');
+    mb.setText(sending ? sendingLabel : lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously');
     mb.show();
     if (sending) mb.showProgress?.(false);
     else mb.hideProgress?.();
@@ -205,15 +205,15 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
         {done ? (
           <div className="success" role="status">
             <div className="success-ring"><IconCheck width={34} height={34} /></div>
-            <h2>{done.localOnly ? (lang === 'am' ? 'በቅድመ-እይታ ተቀምጧል' : 'Saved to preview feed') : (lang === 'am' ? 'ደርሷል' : 'Sent for review')}</h2>
+            <h2>{done.localOnly ? (lang === 'am' ? 'በቅድመ-እይታ ተቀምጧል' : 'Saved to preview feed') : (lang === 'am' ? 'ታትሟል' : 'Published')}</h2>
             <p>
               {done.localOnly
                 ? (lang === 'am'
-                    ? 'ማሳወቂያዎ በዚህ መሣሪያ ዜና እና «የእኔ ኑዛዜዎች» ውስጥ ታክሏል። በቴሌግራም ሲከፍቱ ወደ አስተዳዳሪዎች ይላካል።'
-                    : 'Your confession is visible in your preview feed and My confessions. Inside Telegram, submissions go to moderators first.')
+                    ? 'ማሳወቂያዎ በዚህ መሣሪያ ቅድመ-እይታና «የእኔ ኑዛዜዎች» ውስጥ ተቀምጧል። ከቴሌግራም ሲከፍቱ ወዲያውኑ ይታተማል።'
+                    : 'Your confession is saved in this device’s preview feed and My confessions. It publishes automatically when sent from Telegram.')
                 : (lang === 'am'
-                    ? 'ማሳወቂያህ ከመታተሙ በፊት ይገመገማል።'
-                    : 'Your confession and any attachment are in the review queue. They are not public yet.')}
+                    ? 'ምስጢርዎ ወዲያውኑ ታትሟል። ህጎቹን በመጣሱ ሪፖርት ከተደረገ አስተዳዳሪዎች ሊያስወግዱት ይችላሉ።'
+                    : 'Your confession is live now. Admins may remove it if it is reported for breaking the rules.')}
             </p>
             <button type="button" className="primary" autoFocus onClick={onClose}>
               {lang === 'am' ? 'ወደ ዜና ተመለስ' : 'Back to feed'}
@@ -365,7 +365,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                 <IconLock width={16} height={16} />
                 <p>
                   <strong>{lang === 'am' ? 'የቴሌግራም ስምህ፣ ፎቶህ እና መታወቂያህ አይታተሙም።' : 'Your Telegram name, photo and ID are never shown.'}</strong>
-                  <span>{lang === 'am' ? 'ስም አይጥቀስ · ማስፈራሪያ አይፈቀድም · ከመታተሙ በፊት ይታያል' : 'No names · No threats · Reviewed before publishing'}</span>
+                  <span>{lang === 'am' ? 'ስም አይጥቀስ · ማስፈራሪያ አይፈቀድም · ችግር ያለበትን ልጥፍ አሳውቅ' : 'No names · No threats · Report problem posts'}</span>
                 </p>
               </div>
             </div>
@@ -376,7 +376,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
               <button type="button" className="ghost" disabled={sending} onClick={onClose}>{lang === 'am' ? 'ሰርዝ' : 'Cancel'}</button>
               <button type="button" className="primary" disabled={!valid} onClick={() => void submit()} data-busy={sending}>
                 {sending ? <span className="spinner" aria-hidden="true" /> : <IconSend width={17} height={17} />}
-                <span role="status">{sending ? sendingLabel : lang === 'am' ? 'ላክ' : 'Send for review'}</span>
+                <span role="status">{sending ? sendingLabel : lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously'}</span>
               </button>
             </div>
           </>

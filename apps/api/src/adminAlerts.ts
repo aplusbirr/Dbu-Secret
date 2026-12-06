@@ -206,6 +206,10 @@ function keyboard(input: AlertInput): AlertButton[][] {
     : [];
   return [
     [{ text: '🛡️ Review this confession', url: link({ review: input.confessionId }) }],
+    [
+      { text: '✅ Approve', url: link({ review: input.confessionId, reviewAction: 'publish' }) },
+      { text: '❌ Reject', url: link({ review: input.confessionId, reviewAction: 'reject' }) },
+    ],
     ...(authorRow.length > 0 ? [authorRow] : []),
     [
       { text: `📋 Queue · ${input.waiting}`, url: link({ section: 'queue' }) },

@@ -78,8 +78,8 @@ export async function notifyReceived(input: {
 }): Promise<boolean> {
   const text =
     lang(input.language) === 'am'
-      ? '✅ <b>ማቅረቢያዎ ደርሶናል</b>\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል። ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደረግ በዚህ ቦት እናሳውቅዎታለን።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።'
-      : '✅ <b>Submission received</b>\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll message you here when a decision is made.\n\nYour Telegram profile details are not shown publicly.';
+      ? '✅ <b>ምስጢርዎ ታትሟል</b>\n\nወዲያውኑ በዜናው ውስጥ ይገኛል። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም။'
+      : '✅ <b>Your confession is live</b>\n\nIt has been published in the feed. Admins may remove posts reported for breaking the rules.\n\nYour Telegram profile details are not shown publicly.';
   return deliver(input.telegramId, text);
 }
 
@@ -108,8 +108,8 @@ export async function notifyPublished(input: {
 }): Promise<boolean> {
   const isAm = lang(input.language) === 'am';
   const text = isAm
-    ? `✅ <b>ምስጢርዎ ታትሟል</b>\n\n${tag(input.number)} ከግምገማ በኋላ ጸድቆ አሁን በምግቡ ውስጥ ይገኛል።\n\nለማህበረሰቡ አስተዋጽኦ ስላደረጉ እናመሰግናለን። የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`
-    : `✅ <b>Your confession has been published</b>\n\n${tag(input.number)} has been approved and is now available in the feed.\n\nThank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
+    ? `✅ <b>ምስጢርዎ ታትሟል</b>\n\n${tag(input.number)} አሁን በዜናው ውስጥ ይገኛል።\n\nለማህበረሰቡ አስተዋጽኦ ስላደረጉ እናመሰግናለን። የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`
+    : `✅ <b>Your confession has been published</b>\n\n${tag(input.number)} is now available in the feed.\n\nThank you for contributing to the community. Your Telegram profile details are not shown publicly.`;
   return deliver(input.telegramId, text, {
     label: isAm ? 'ምስጢሩን ይመልከቱ' : 'View the confession',
     url: miniAppPostUrl(input.number),

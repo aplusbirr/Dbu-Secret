@@ -5,7 +5,11 @@ const prismaMock = vi.hoisted(() => ({
   confession: { findMany: vi.fn(), count: vi.fn() },
 }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  createPublishedConfession: vi.fn(),
+  Prisma: { join: (values: unknown[]) => values },
+}));
 vi.mock('../apps/api/src/env.js', () => ({ env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: '' } }));
 vi.mock('../apps/api/src/media.js', () => ({
   MediaError: class MediaError extends Error {},

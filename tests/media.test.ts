@@ -17,15 +17,22 @@ const prismaMock = vi.hoisted(() => ({
   category: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
+  createPublishedConfession: vi.fn(),
 }));
 const notifyMock = vi.hoisted(() => ({
   notifyAdminsNewSubmission: vi.fn(async () => undefined),
   notifyAdminsNewReport: vi.fn(async () => undefined),
   notifyComment: vi.fn(async () => undefined),
   notifyReceived: vi.fn(async () => undefined),
+  notifyNewConfessionToUsers: vi.fn(async () => undefined),
+  notifyPublished: vi.fn(async () => undefined),
 }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock, Prisma: { join: (values: unknown[]) => values } }));
+vi.mock('@dbu/database', () => ({
+  prisma: prismaMock,
+  createPublishedConfession: prismaMock.createPublishedConfession,
+  Prisma: { join: (values: unknown[]) => values },
+}));
 vi.mock('../apps/api/src/env.js', () => ({
   env: { JWT_SECRET: 'test-secret-for-upload-tokens', TELEGRAM_BOT_TOKEN: '', ADMIN_TELEGRAM_IDS: [], ADMIN_URL: 'https://example.test/admin' },
 }));
@@ -293,10 +300,14 @@ describe('confession upload routes', () => {
     prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: -1n, language: 'en', isBanned: false });
     prismaMock.confession.findUnique.mockResolvedValue(null);
     prismaMock.category.findUnique.mockResolvedValue(null);
-    prismaMock.confession.create.mockImplementation(async ({ data }: { data: { id: string } }) => ({
-      id: data.id,
-      status: 'pending',
-      createdAt: new Date('2026-12-05T10:00:00Z'),
+    prismaMock.createPublishedConfession.mockImplementation(async (data: { id: string; content: string }) => ({
+      confession: {
+        id: data.id,
+        content: data.content,
+        status: 'published',
+        createdAt: new Date('2026-12-05T10:00:00Z'),
+      },
+      number: 42,
     }));
   });
 
@@ -384,9 +395,14 @@ describe('confession upload routes', () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().id).toBe(slot.id);
-    expect(prismaMock.confession.create.mock.calls[0]?.[0].data.id).toBe(slot.id);
-    expect(prismaMock.confession.create.mock.calls[0]?.[0].data.content).toBe('');
-    expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: slot.id, source: 'miniapp' });
+    expect(prismaMock.createPublishedConfession).toHaveBeenCalledWith(expect.objectContaining({
+      id: slot.id,
+      content: '',
+    }));
+    expect(notifyMock.notifyNewConfessionToUsers).toHaveBeenCalledWith(expect.objectContaining({
+      confessionId: slot.id,
+      number: 42,
+    }));
   });
 
   it('rejects empty text-only submissions at the API boundary', async () => {

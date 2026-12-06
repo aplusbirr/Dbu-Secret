@@ -38,6 +38,8 @@ interface Props {
   anchorId?: string;
   highlighted?: boolean;
   highlightQuery?: string;
+  /** An 18+ confession the reader already chose to see (in Browse) opens uncovered. */
+  defaultRevealed?: boolean;
 }
 
 const REACTIONS: { kind: ReactionKind; label: string; labelAm: string }[] = [
@@ -70,7 +72,7 @@ function renderHighlighted(text: string, query?: string) {
   );
 }
 
-export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery }: Props) {
+export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, defaultRevealed = false }: Props) {
   const [mine, setMine] = useState<ReactionKind | null>(() => readReaction(confession.id));
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
@@ -157,7 +159,7 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
 
   const slug = categories.find((c) => c.en === confession.category || c.am === confession.category)?.slug ?? 'other';
   const mature = isMature(confession);
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(defaultRevealed);
   const locked = mature && !revealed;
   const isLocalDraft = confession.id.startsWith('demo-local-');
   const readMins = confession.content.length > 480

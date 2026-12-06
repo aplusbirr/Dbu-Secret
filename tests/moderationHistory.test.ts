@@ -7,7 +7,7 @@ const prismaMock = vi.hoisted(() => ({
   confession: { findMany: vi.fn() },
 }));
 
-vi.mock('@dbu/database', () => ({ prisma: prismaMock }));
+vi.mock('@dbu/database', () => ({ prisma: prismaMock, nextConfessionNumber: vi.fn() }));
 vi.mock('../apps/api/src/env.js', () => ({ env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: '' } }));
 vi.mock('../apps/api/src/notify.js', () => ({
   broadcastToUsers: vi.fn(),

@@ -884,6 +884,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<QueueItem | null>(null);
+  const [reviewIntent, setReviewIntent] = useState<{ id: string; action: 'publish' | 'reject' } | null>(null);
   const [rejectTarget, setRejectTarget] = useState<QueueItem[] | null>(null);
   const [rejectNote, setRejectNote] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -911,7 +912,13 @@ export default function App() {
   const toastTimerRef = useRef<number | undefined>(undefined);
   const notifBoxRef = useRef<HTMLDivElement>(null);
   const broadcastAbortRef = useRef<AbortController | null>(null);
-  const pendingReviewIdRef = useRef<string | null>(new URLSearchParams(window.location.search).get('review'));
+  const initialParams = new URLSearchParams(window.location.search);
+  const pendingReviewIdRef = useRef<string | null>(initialParams.get('review'));
+  const pendingReviewActionRef = useRef<'publish' | 'reject' | null>(
+    initialParams.get('reviewAction') === 'publish' || initialParams.get('reviewAction') === 'reject'
+      ? initialParams.get('reviewAction') as 'publish' | 'reject'
+      : null,
+  );
   /* A page opened from a bot button (?section=…), applied once the staff member's role is known. */
   const pendingLinkRef = useRef(readConsoleLink(window.location.search));
   /* The writer an alert's "Their replies" button asked for, until the Replies page is left. */
@@ -1102,8 +1109,11 @@ export default function App() {
     if (!token || !id || !lastSync) return;
 
     pendingReviewIdRef.current = null;
+    const action = pendingReviewActionRef.current;
+    pendingReviewActionRef.current = null;
     const url = new URL(window.location.href);
     url.searchParams.delete('review');
+    url.searchParams.delete('reviewAction');
     window.history.replaceState({}, '', url);
 
     const target = queue.find((item) => item.id === id);
@@ -1111,6 +1121,7 @@ export default function App() {
     setQueueFilter('queue');
     if (target) {
       setReviewTarget(target);
+      setReviewIntent(action ? { id, action } : null);
     } else {
       showToast(lang === 'am' ? 'ይህ ምስጢር ከአሁን በኋላ በግምገማ ሰልፍ ውስጥ የለም።' : 'This confession is no longer waiting in the review queue.');
     }
@@ -2251,6 +2262,8 @@ export default function App() {
         noStaff: 'የሰራተኛ አካውንት የለም።',
         reviewButton: 'ግምገማ ክፈት',
         reviewTitle: 'ምስጢሩን ይገምግሙ',
+        reviewIntentPublish: 'ከቴሌግራም የተመረጠው እርምጃ ማጽደቅ ነው። ከግምገማ በኋላ ከታች ያረጋግጡ።',
+        reviewIntentReject: 'ከቴሌግራም የተመረጠው እርምጃ ውድቅ ማድረግ ነው። ከታች ምክንያት ይምረጡ።',
         originalText: 'የተላከው ጽሑፍ',
         submittedAt: 'የተላከበት ጊዜ',
         anonymousUser: 'ስም-አልባ ተጠቃሚ',
@@ -2470,6 +2483,8 @@ export default function App() {
         noStaff: 'No staff accounts found.',
         reviewButton: 'Review confession',
         reviewTitle: 'Review this confession',
+        reviewIntentPublish: 'Approve was selected in Telegram. Review the post, then confirm below.',
+        reviewIntentReject: 'Reject was selected in Telegram. Review the post, then choose a reason below.',
         originalText: 'Submitted text',
         submittedAt: 'Submitted',
         anonymousUser: 'Anonymous user',
@@ -4091,7 +4106,10 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="review-title"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setReviewTarget(null);
+            if (event.target === event.currentTarget) {
+              setReviewTarget(null);
+              setReviewIntent(null);
+            }
           }}
         >
           <section className="review-card">
@@ -4103,7 +4121,10 @@ export default function App() {
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setReviewTarget(null)}
+                onClick={() => {
+                  setReviewTarget(null);
+                  setReviewIntent(null);
+                }}
                 aria-label={copy.closeReview}
               >
                 ×
@@ -4119,6 +4140,12 @@ export default function App() {
                 <span className="review-report-count">{copy.reportCount}: {reviewTarget.openReports}</span>
               )}
             </div>
+
+            {reviewIntent?.id === reviewTarget.id && (
+              <p className="review-intent" role="status">
+                {reviewIntent.action === 'publish' ? copy.reviewIntentPublish : copy.reviewIntentReject}
+              </p>
+            )}
 
             <div className="review-content-wrap">
               <strong>{copy.originalText}</strong>
@@ -4146,6 +4173,7 @@ export default function App() {
                   setRejectNote('');
                   setRejectTarget([reviewTarget]);
                   setReviewTarget(null);
+                  setReviewIntent(null);
                 }}
               >
                 {copy.reject}
@@ -4157,6 +4185,7 @@ export default function App() {
                 onClick={() => {
                   const item = reviewTarget;
                   setReviewTarget(null);
+                  setReviewIntent(null);
                   void decideMany([item], 'publish');
                 }}
               >

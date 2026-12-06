@@ -1,5 +1,5 @@
 import { FastifyPluginAsync } from 'fastify';
-import { prisma } from '@dbu/database';
+import { nextConfessionNumber, prisma } from '@dbu/database';
 import { describeQueue } from '../queueDetails.js';
 import { broadcastToUsers, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
 import { inBackground } from '../background.js';
@@ -17,14 +17,6 @@ function cleanNote(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const note = value.trim();
   return note.length > 0 ? note.slice(0, 500) : null;
-}
-
-async function nextConfessionNumber(): Promise<number> {
-  const latest = await prisma.confession.aggregate({
-    where: { confessionNumber: { not: null } },
-    _max: { confessionNumber: true },
-  });
-  return (latest._max.confessionNumber ?? 0) + 1;
 }
 
 export const moderationRoutes: FastifyPluginAsync = async (app) => {
@@ -171,12 +163,13 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
 
     let number = confession.confessionNumber;
     if (action === 'publish') {
-      const publishedNumber = number ?? (await nextConfessionNumber());
-      number = publishedNumber;
+      let publishedNumber = number;
       await prisma.$transaction(async (tx) => {
+        const assignedNumber = publishedNumber ?? (await nextConfessionNumber(tx));
+        publishedNumber = assignedNumber;
         await tx.confession.update({
           where: { id },
-          data: { status: 'published', confessionNumber: publishedNumber, moderatorNote: note, rejectionReason: null },
+          data: { status: 'published', confessionNumber: assignedNumber, moderatorNote: note, rejectionReason: null },
         });
         await tx.moderationAction.create({
           data: { confessionId: id, adminId: actor.id, action: 'publish', note },
@@ -185,6 +178,8 @@ export const moderationRoutes: FastifyPluginAsync = async (app) => {
           data: { adminId: actor.id, action: 'publish_confession', entity: 'confession', entityId: id },
         });
       });
+      if (publishedNumber === null) throw new Error('Published confession has no number.');
+      number = publishedNumber;
       if (confession.author && confession.author.telegramId > 0n) {
         inBackground(notifyPublished({
           telegramId: confession.author.telegramId,

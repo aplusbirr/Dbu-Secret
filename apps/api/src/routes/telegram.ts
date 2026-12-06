@@ -2,7 +2,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { env } from '../env.js';
 import { createBot, databaseStorage, syncBotMenu } from '@dbu/bot';
 import { inBackground } from '../background.js';
-import { notifyAdminsNewSubmission } from '../notify.js';
+import { notifyNewConfessionToUsers } from '../notify.js';
 
 let botInstance: ReturnType<typeof createBot> | null = null;
 
@@ -11,10 +11,9 @@ function getBot() {
     botInstance = createBot(env.TELEGRAM_BOT_TOKEN, {
       // Each update may reach a different server, so drafts, replies and Submit taps are kept in the database.
       storage: databaseStorage(),
-      // Admins get the full alert (attachment, every detail, console buttons). It keeps running after
-      // Telegram has its answer, so uploading a video to each admin never holds up the student's chat.
-      onConfessionSubmitted: (confessionId) => {
-        inBackground(notifyAdminsNewSubmission({ confessionId, source: 'bot' }));
+      // The confession is already published; notify subscribers without delaying Telegram's response.
+      onConfessionPublished: (confession) => {
+        inBackground(notifyNewConfessionToUsers(confession));
       },
     });
     // Each server that starts the bot refreshes its command list, so Telegram's menu always matches

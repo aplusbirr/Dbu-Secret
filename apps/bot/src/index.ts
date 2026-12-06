@@ -1,7 +1,7 @@
 import { Telegraf, Markup, session, Context } from 'telegraf';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prisma } from '@dbu/database';
+import { createPublishedConfession, prisma } from '@dbu/database';
 import {
   DEFAULT_BOT_MENU_CONFIG,
   anonymousNameFor,
@@ -15,7 +15,7 @@ export { databaseStorage, memoryStorage, type BotStorage } from './storage.js';
 
 const MIN_LEN = 10;
 const DEFAULT_MINIAPP_URL = 'https://dbu-secret-bot.vercel.app/';
-/** A submitted review stays locked this long, so a late extra tap can't send it twice. */
+/** A submitted confession stays locked this long, so a late extra tap can't publish it twice. */
 const SUBMITTED_LOCK_MS = 10 * 60 * 1000;
 /** Category names longer than this get a full-width button so phones don't cut them off. */
 const LONG_CATEGORY_NAME = 14;
@@ -73,7 +73,7 @@ function tr(lang: Lang) {
       ``,
       `Your public display name is *${name}*. Your Telegram profile details are not shown with a published confession.`,
       ``,
-      `All submissions are reviewed before publication. Use the menu below to submit a confession, explore the feed, or learn about privacy.`,
+      `New confessions publish automatically. Admins may remove posts that are reported for breaking the rules. Use the menu below to submit, explore the feed, or learn about privacy.`,
     ].join('\n'),
     submitPrompt: `✍️ Please send your confession as a single message (at least ${MIN_LEN} characters).\n\nSend /cancel at any time to stop.`,
     tooShort: `Please provide at least ${MIN_LEN} characters. You can try again or send /cancel to stop.`,
@@ -90,14 +90,14 @@ function tr(lang: Lang) {
     replyPosted: (tag: string) => `✅ Your comment on confession ${tag} has been posted.`,
     replyCancelled: `Reply cancelled.`,
     commentNotice: (tag: string, comment: string) => `💬 <b>New comment on your confession ${tag}</b>\n\n<i>“${comment}”</i>`,
-    received: (ref: string) => `✅ *Submission received* — reference *${ref}*\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll send you an update when a decision is made. Your Telegram profile details will not appear with a published confession.`,
+    published: (tag: string) => `✅ *Published* — ${tag} is now live in the feed.\n\nYour Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
     notAllowed: `We’re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
     cancelled: `Submission cancelled. Nothing was sent.`,
     name: (name: string) => `Your public display name is *${name}*.\n\nIt is used to identify your posts in the app; your Telegram profile details are not shown publicly.`,
     privacy: [
       `*Privacy and anonymity*`,
       `· Your Telegram profile details are not displayed with published confessions.`,
-      `· Submissions are reviewed by the moderation team before publication.`,
+      `· Confessions publish automatically. Admins review reports and may remove posts that break the rules.`,
       `· Please avoid including names or other details that could identify you or someone else.`,
     ].join('\n'),
     help: [
@@ -116,8 +116,7 @@ function tr(lang: Lang) {
       `*Bot notifications*`,
       ``,
       `About your own confessions — always on:`,
-      `· when your submission is received`,
-      `· when a decision is made about it`,
+      `· the bot confirms publication in this chat`,
       `· when someone comments on it`,
       ``,
       on ? `New confessions — 🔔 *On*` : `New confessions — 🔕 *Off*`,
@@ -136,7 +135,7 @@ function tr(lang: Lang) {
       switchLanguage: '🌐 አማርኛ',
       back: '◀️ Back',
       menu: '🏠 Menu',
-      submit: '✅ Submit for review',
+      submit: '✅ Publish confession',
       changeCategory: '🏷️ Change category',
       editText: '✏️ Edit text',
       cancel: '✖️ Cancel',
@@ -154,7 +153,7 @@ function tr(lang: Lang) {
     },
     toasts: {
       sending: '⏳ Sending…',
-      alreadySent: '✅ Already sent for review',
+      alreadySent: '✅ Already published',
       alertsOff: '🔕 New-confession messages turned off',
       alertsOn: '🔔 New-confession messages turned on',
     },
@@ -175,7 +174,7 @@ function tr(lang: Lang) {
       ``,
       `በይፋ የሚታይ ስምዎ *${name}* ነው። ምስጢር ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
       ``,
-      `ከመታተሙ በፊት ሁሉም ማቅረቢያዎች ይገመገማሉ። ምስጢር ለማቅረብ፣ የታተሙ ልጥፎችን ለማንበብ ወይም ስለ ግላዊነት ለማወቅ ከታች ያለውን ምናሌ ይጠቀሙ።`,
+      `አዲስ ምስጢሮች በራስ-ሰር ይታተማሉ። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ። ለማቅረብ፣ ዜናውን ለማንበብ ወይም ስለ ግላዊነት ለማወቅ ከታች ያለውን ምናሌ ይጠቀሙ።`,
     ].join('\n'),
     submitPrompt: `✍️ እባክዎ ምስጢርዎን በአንድ መልእክት ይላኩ (ቢያንስ ${MIN_LEN} ቁምፊዎች)።\n\nለማቋረጥ በማንኛውም ጊዜ /cancel ይላኩ።`,
     tooShort: `እባክዎ ቢያንስ ${MIN_LEN} ቁምፊዎች ያሉትን ጽሑፍ ያስገቡ። እንደገና ይሞክሩ ወይም ለማቋረጥ /cancel ይላኩ።`,
@@ -192,14 +191,14 @@ function tr(lang: Lang) {
     replyPosted: (tag: string) => `✅ በ ${tag} ምስጢር ላይ የጻፉት አስተያየት ታትሟል።`,
     replyCancelled: `ምላሹ ተሰርዟል።`,
     commentNotice: (tag: string, comment: string) => `💬 <b>በምስጢርዎ ${tag} ላይ አዲስ አስተያየት</b>\n\n<i>“${comment}”</i>`,
-    received: (ref: string) => `✅ *ማቅረቢያዎ ደርሶናል* — ማጣቀሻ *${ref}*\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል፤ ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደርስ በዚህ ቦት እናሳውቅዎታለን። የቴሌግራም የመገለጫ መረጃዎ በታተመው ምስጢር ላይ አይታይም።`,
+    published: (tag: string) => `✅ *ታትሟል* — ${tag} አሁን በዜናው ውስጥ ይታያል።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።`,
     notAllowed: `በአሁኑ ጊዜ ከዚህ መለያ ማቅረቢያ መቀበል አንችልም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
     cancelled: `ማቅረቢያው ተሰርዟል። ምንም አልተላከም።`,
     name: (name: string) => `በይፋ የሚታይ ስምዎ *${name}* ነው።\n\nበመተግበሪያው ውስጥ ልጥፎችዎን ለመለየት ይጠቅማል፤ የቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።`,
     privacy: [
       `*ግላዊነትና ስም-አልባነት*`,
       `· ምስጢርዎ ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
-      `· ማቅረቢያዎች ከመታተማቸው በፊት በግምገማ ቡድን ይመረመራሉ።`,
+      `· ምስጢሮች በራስ-ሰር ይታተማሉ። አስተዳዳሪዎች ሪፖርቶችን ይመለከታሉ፤ ህጎቹን የሚጥሱ ልጥፎችንም ሊያስወግዱ ይችላሉ።`,
       `· እርስዎን ወይም ሌላ ሰውን ሊለዩ የሚችሉ ስሞችንና ዝርዝሮችን ከማስገባት ይቆጠቡ።`,
     ].join('\n'),
     help: [
@@ -217,8 +216,7 @@ function tr(lang: Lang) {
       `*የቦት ማሳወቂያዎች*`,
       ``,
       `ስለራስዎ ምስጢሮች — ሁልጊዜ ይደርስዎታል፦`,
-      `· ማቅረቢያዎ ሲደርስ`,
-      `· ስለ ማቅረቢያዎ ውሳኔ ሲደረግ`,
+      `· ታትሞ በዚህ ውይይት ይረጋገጥልዎታል`,
       `· በምስጢርዎ ላይ አስተያየት ሲጻፍ`,
       ``,
       on ? `አዲስ ምስጢሮች — 🔔 *በርቷል*` : `አዲስ ምስጢሮች — 🔕 *ጠፍቷል*`,
@@ -237,7 +235,7 @@ function tr(lang: Lang) {
       switchLanguage: '🌐 English',
       back: '◀️ ተመለስ',
       menu: '🏠 ምናሌ',
-      submit: '✅ ለግምገማ አቅርብ',
+      submit: '✅ ምስጢርን አትም',
       changeCategory: '🏷️ ምድብ ቀይር',
       editText: '✏️ ጽሑፉን አስተካክል',
       cancel: '✖️ ሰርዝ',
@@ -255,7 +253,7 @@ function tr(lang: Lang) {
     },
     toasts: {
       sending: '⏳ በመላክ ላይ…',
-      alreadySent: '✅ አስቀድሞ ለግምገማ ተልኳል',
+      alreadySent: '✅ አስቀድሞ ታትሟል',
       alertsOff: '🔕 የአዲስ ምስጢር ማሳወቂያዎች ጠፍተዋል',
       alertsOn: '🔔 የአዲስ ምስጢር ማሳወቂያዎች በርተዋል',
     },
@@ -398,10 +396,10 @@ function restartKeyboard(lang: Lang) {
   ]]);
 }
 
-function submittedKeyboard(lang: Lang) {
+function submittedKeyboard(lang: Lang, number: number) {
   const b = tr(lang).buttons;
   return Markup.inlineKeyboard([
-    [Markup.button.webApp(b.open, miniAppUrl())],
+    [Markup.button.webApp(b.open, miniAppPostUrl(number))],
     [Markup.button.callback(b.writeAnother, 'write')],
   ]);
 }
@@ -545,11 +543,64 @@ export interface BotOptions {
    * long-running bot; the webhook passes the database, because each update may run on a different server.
    */
   storage?: BotStorage<SessionData>;
-  /**
-   * Called with each confession submitted in the chat. The API passes its full admin alert (attachment,
-   * author, console buttons); without it, the bot sends admins a short alert itself.
-   */
-  onConfessionSubmitted?: (confessionId: string) => void | Promise<void>;
+  onConfessionPublished?: (confession: PublishedBotConfession) => void | Promise<void>;
+}
+
+export type PublishedBotConfession = {
+  confessionId: string;
+  number: number;
+  content: string;
+  categoryEn: string | null;
+  categoryAm: string | null;
+  authorTelegramId: bigint;
+};
+
+export async function notifyPollingSubscribers(
+  token: string,
+  confession: PublishedBotConfession,
+): Promise<void> {
+  try {
+    const users = await prisma.user.findMany({
+      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
+      select: { telegramId: true, language: true },
+    });
+    const audience = users.filter((user) => user.telegramId !== confession.authorTelegramId);
+    if (audience.length === 0) return;
+
+    const postUrl = new URL(process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL);
+    postUrl.searchParams.set('post', String(confession.number));
+    const number = `#${String(confession.number).padStart(4, '0')}`;
+    const excerpt = confession.content.trim().slice(0, 700);
+
+    for (let index = 0; index < audience.length; index += 1) {
+      const user = audience[index]!;
+      const text = user.language === 'am'
+        ? `📰 አዲስ ምስጢር ${number}\n\n${excerpt}${confession.content.length > 700 ? '…' : ''}\n\nበመተግበሪያው ውስጥ ይክፈቱ፦ ${postUrl}`
+        : `📰 New confession ${number}\n\n${excerpt}${confession.content.length > 700 ? '…' : ''}\n\nOpen in the app: ${postUrl}`;
+
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: String(user.telegramId),
+            text,
+            disable_web_page_preview: true,
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) {
+          console.warn(`[bot] Telegram refused a publication alert for user ${String(user.telegramId)} (${response.status})`);
+        }
+      } catch (error) {
+        console.warn(`[bot] Could not send a publication alert to user ${String(user.telegramId)}: ${(error as Error).message}`);
+      }
+
+      if (index + 1 < audience.length) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } catch (error) {
+    console.warn(`[bot] Could not notify subscribers about ${confessionTag(confession.number, 'en')}: ${(error as Error).message}`);
+  }
 }
 
 export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx> {
@@ -603,12 +654,11 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     await ctx.reply(tr(lang).submitPrompt, Markup.forceReply().placeholder(tr(lang).placeholders.confession));
   }
 
-  /** Saves the reviewed draft. Returns true once a confession has been created. */
+  /** Publishes the confirmed draft. Returns true once a confession has been created. */
   async function submitDraft(ctx: Ctx, slugFromButton: string | undefined): Promise<boolean> {
     const state = ctx.session.submit;
     const lang = state?.language ?? await userLanguage(ctx);
-    // Prefer what the tapped message shows over the session: the review replies to its draft and
-    // the button names its category, so an older review can't submit a newer draft.
+    // Prefer what the tapped message shows over the session, so an older preview can't publish a newer draft.
     const content = repliedDraft(ctx) ?? state?.content;
     const slug = slugFromButton ?? state?.categorySlug;
     await ack(ctx);
@@ -638,41 +688,30 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return false;
     }
 
-    const confession = await prisma.confession.create({
-      data: {
-        content,
-        language: lang,
-        status: 'pending',
-        authorId: user.id,
-        categoryId: category?.id,
-      },
+    const { confession, number } = await createPublishedConfession({
+      content,
+      language: lang,
+      authorId: user.id,
+      categoryId: category?.id ?? null,
     });
     ctx.session.submit = undefined;
 
-    const adminIds = adminTelegramIds();
-    if (options.onConfessionSubmitted) {
+    if (options.onConfessionPublished) {
       try {
-        await options.onConfessionSubmitted(confession.id);
+        await options.onConfessionPublished({
+          confessionId: confession.id,
+          number,
+          content,
+          categoryEn: category?.nameEn ?? null,
+          categoryAm: category?.nameAm ?? null,
+          authorTelegramId: BigInt(ctx.from?.id ?? 0),
+        });
       } catch (error) {
-        console.warn(`[bot] Could not alert admins about a new confession: ${(error as Error).message}`);
+        console.warn(`[bot] Could not announce a newly published confession: ${(error as Error).message}`);
       }
-    } else if (adminIds.length > 0) {
-      const reviewUrl = new URL(adminConsoleUrl({ review: confession.id }));
-      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const snippet = esc(content.replace(/\s+/g, ' ').trim().slice(0, 200));
-      const cat = esc(category?.nameEn ?? 'Other');
-      const msg = `📥 <b>New confession for review</b>\n\n<b>Category:</b> ${cat}\n\n<i>“${snippet}”</i>`;
-      await Promise.allSettled(
-        adminIds.map((adminId) =>
-          bot.telegram.sendMessage(adminId, msg, {
-            parse_mode: 'HTML',
-            ...Markup.inlineKeyboard([[Markup.button.url('🛡️ Review in staff console', reviewUrl.toString())]]),
-          }),
-        ),
-      );
     }
 
-    await show(ctx, tr(lang).received(confession.id.slice(0, 6).toUpperCase()), submittedKeyboard(lang), true);
+    await show(ctx, tr(lang).published(confessionTag(number, lang)), submittedKeyboard(lang, number), true);
     return true;
   }
 
@@ -1058,7 +1097,11 @@ if (botToken && !process.env.VERCEL && isDirectRun) {
     }
 
     console.log('[bot] Database connected');
-    const bot = createBot(botToken);
+    const bot = createBot(botToken, {
+      onConfessionPublished: (confession) => {
+        void notifyPollingSubscribers(botToken, confession);
+      },
+    });
     if (process.env.BOT_MODE !== 'webhook') {
       // Polling would delete the webhook and quietly move the live bot onto this computer.
       const webhook = await bot.telegram.getWebhookInfo().catch(() => null);
