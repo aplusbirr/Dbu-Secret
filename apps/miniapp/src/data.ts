@@ -18,10 +18,14 @@ export interface CommentItem {
   isLocal?: boolean;
   /** Upvote/helpful count. */
   likes?: number;
+  /** Whether the viewer liked it (from the server; device-only likes are kept apart). */
+  liked?: boolean;
   /** Display name of the comment this replies to (flat thread, one level deep). */
   replyTo?: string;
-  /** Id of the parent comment when this is a reply. */
+  /** Id of the thread's top-level comment when this is a reply. */
   parentId?: string;
+  /** Id of the exact comment this answers (the top-level comment, or a reply in its thread). */
+  replyToId?: string;
   /** Written by the anonymous confessor who posted the confession. */
   asConfessor?: boolean;
   /** A photo or voice note attached to the reply. */

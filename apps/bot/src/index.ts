@@ -45,7 +45,15 @@ interface SubmitState {
 interface ReplyState {
   confessionId: string;
   language: 'en' | 'am';
+  /** Set when answering one comment (the "💬 Reply" under a reply notice): the reply joins its thread. */
+  replyToId?: string;
 }
+
+/** Students see a comment only while it, and its thread's top-level comment, are published. */
+const VISIBLE_COMMENT = {
+  status: 'published',
+  OR: [{ parentId: null }, { parent: { status: 'published' } }],
+};
 
 interface SessionData {
   submit?: SubmitState;
@@ -88,6 +96,8 @@ function tr(lang: Lang) {
     replyUnavailable: `This confession is no longer available for replies.`,
     replyNotAllowed: `You cannot comment right now. If you believe this is an error, please contact the moderation team.`,
     replyPosted: (tag: string) => `✅ Your comment on confession ${tag} has been posted.`,
+    replyToCommentPrompt: (tag: string) => `💬 Replying to a comment on confession ${tag}\n\nWrite your reply in one message. It will appear under that comment; your Telegram profile details will not be shown.\n\nSend /cancel to stop.`,
+    replyToCommentPosted: (tag: string) => `✅ Your reply on confession ${tag} has been posted.`,
     replyCancelled: `Reply cancelled.`,
     commentNotice: (tag: string, comment: string) => `💬 <b>New comment on your confession ${tag}</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *Published* — ${tag} is now live in the feed.\n\nYour Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
@@ -199,6 +209,8 @@ function tr(lang: Lang) {
     replyUnavailable: `ለዚህ ምስጢር አስተያየት መስጠት አይቻልም።`,
     replyNotAllowed: `በአሁኑ ጊዜ አስተያየት መስጠት አይችሉም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
     replyPosted: (tag: string) => `✅ በ ${tag} ምስጢር ላይ የጻፉት አስተያየት ታትሟል።`,
+    replyToCommentPrompt: (tag: string) => `💬 በምስጢር ${tag} ላይ ላለ አስተያየት ምላሽ እየሰጡ ነው።\n\nምላሽዎን በአንድ መልእክት ይጻፉ። ከዚያ አስተያየት ስር ይታያል፤ የቴሌግራም የመገለጫ መረጃዎ አይታይም።\n\nለማቋረጥ /cancel ይላኩ።`,
+    replyToCommentPosted: (tag: string) => `✅ በምስጢር ${tag} ላይ የጻፉት ምላሽ ታትሟል።`,
     replyCancelled: `ምላሹ ተሰርዟል።`,
     commentNotice: (tag: string, comment: string) => `💬 <b>በምስጢርዎ ${tag} ላይ አዲስ አስተያየት</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *ታትሟል* — ${tag} አሁን በዜናው ውስጥ ይታያል።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።`,
@@ -354,6 +366,19 @@ function miniAppPostUrl(number: number | null): string {
   try {
     const url = new URL(base);
     url.searchParams.set('post', String(number));
+    return url.toString();
+  } catch {
+    return base;
+  }
+}
+
+/** Opens the Mini App on one confession with its comments open, scrolled to one comment. */
+function miniAppCommentUrl(number: number | null, commentId: string): string {
+  const base = miniAppPostUrl(number);
+  if (!number) return base;
+  try {
+    const url = new URL(base);
+    url.searchParams.set('comment', commentId);
     return url.toString();
   } catch {
     return base;
@@ -585,6 +610,11 @@ export interface BotOptions {
   onConfessionPublished?: (confession: PublishedBotConfession) => void | Promise<void>;
   /** Called with each confession that waits for an admin's approval (Auto-post is off). */
   onConfessionSubmitted?: (confessionId: string) => void | Promise<void>;
+  /**
+   * Called with each comment posted in the bot chat, to tell the confessor or the writer of the comment
+   * answered. Without it, the bot tells the confessor about a top-level comment itself.
+   */
+  onCommentPosted?: (commentId: string) => void | Promise<void>;
 }
 
 export type PublishedBotConfession = {
@@ -990,6 +1020,29 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     );
   });
 
+  // "💬 Reply" under a "New reply to your comment" message answers that comment, in its thread.
+  // Telegram allows 64 bytes of button data, so the button carries only the comment's id.
+  bot.action(/^rc:([0-9a-f-]{36})$/i, async (ctx) => {
+    const commentId = ctx.match[1]!;
+    const lang = await userLanguage(ctx);
+    const target = await prisma.comment.findFirst({
+      where: { id: commentId, ...VISIBLE_COMMENT, confession: { status: 'published' } },
+      select: { id: true, confessionId: true, confession: { select: { confessionNumber: true } } },
+    });
+    if (!target) {
+      await ack(ctx, tr(lang).replyUnavailable, true);
+      return;
+    }
+
+    ctx.session.submit = undefined;
+    ctx.session.reply = { confessionId: target.confessionId, language: lang, replyToId: target.id };
+    await ack(ctx);
+    await ctx.reply(
+      tr(lang).replyToCommentPrompt(confessionTag(target.confession.confessionNumber, lang)),
+      Markup.forceReply().placeholder(tr(lang).placeholders.comment),
+    );
+  });
+
   bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
     const key = callbackMessageKey(ctx);
     // A double tap delivers two callbacks, possibly to two servers; only the first may create a confession.
@@ -1087,19 +1140,57 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         return;
       }
 
-      await prisma.comment.create({
-        data: { confessionId: confession.id, authorId: user.id, content },
+      // A reply answers a comment that is still visible, and joins its thread (threads stay one level deep).
+      let parentId: string | null = null;
+      let replyToId: string | null = null;
+      if (replyState.replyToId) {
+        const target = await prisma.comment.findFirst({
+          where: { id: replyState.replyToId, confessionId: confession.id, ...VISIBLE_COMMENT },
+          select: { id: true, parentId: true },
+        });
+        if (!target) {
+          ctx.session.reply = undefined;
+          await ctx.reply(tr(replyState.language).replyUnavailable);
+          return;
+        }
+        parentId = target.parentId ?? target.id;
+        replyToId = target.id;
+      }
+      // The confessor's comments on their own confession show as "Author", never with their username.
+      const asConfessor = confession.author?.id === user.id;
+
+      const comment = await prisma.comment.create({
+        data: { confessionId: confession.id, authorId: user.id, content, parentId, replyToId, asConfessor },
+        select: { id: true },
       });
       ctx.session.reply = undefined;
+      if (options.onCommentPosted) {
+        try {
+          await options.onCommentPosted(comment.id);
+        } catch (error) {
+          console.warn(`[bot] Could not hand a comment to the comment notices: ${(error as Error).message}`);
+        }
+      }
       const tag = confessionTag(confession.confessionNumber, replyState.language);
       await ctx.reply(
-        tr(replyState.language).replyPosted(tag),
+        replyToId ? tr(replyState.language).replyToCommentPosted(tag) : tr(replyState.language).replyPosted(tag),
         Markup.inlineKeyboard([[
-          Markup.button.webApp(tr(replyState.language).buttons.viewInApp, miniAppPostUrl(confession.confessionNumber)),
+          Markup.button.webApp(
+            tr(replyState.language).buttons.viewInApp,
+            replyToId
+              ? miniAppCommentUrl(confession.confessionNumber, comment.id)
+              : miniAppPostUrl(confession.confessionNumber),
+          ),
         ]]),
       );
 
-      if (confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
+      if (
+        !options.onCommentPosted
+        && !replyToId
+        && confession.author
+        && confession.author.id !== user.id
+        && confession.author.telegramId > 0n
+      ) {
         const ownerLang = confession.author.language === 'am' ? 'am' : 'en';
         const quotedComment = escapeHtml(commentPreview(content));
         const notice = tr(ownerLang).commentNotice(

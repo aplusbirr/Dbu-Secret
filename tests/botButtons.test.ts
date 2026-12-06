@@ -328,13 +328,22 @@ describe('bot buttons', () => {
       confessionNumber: 7,
       author: { id: 'author-1', telegramId: 5555n, language: 'en' },
     });
+    prismaMock.comment.create.mockResolvedValue({ id: 'comment-1' });
     const shared = memoryStorage();
     await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, 'reply:confession-123456') as never);
 
     await newBot({ storage: shared }).handleUpdate(messageUpdate(2, 6, 'Thanks for sharing this.') as never);
 
     expect(prismaMock.comment.create).toHaveBeenCalledWith({
-      data: { confessionId: 'confession-123456', authorId: 'user-1', content: 'Thanks for sharing this.' },
+      data: {
+        confessionId: 'confession-123456',
+        authorId: 'user-1',
+        content: 'Thanks for sharing this.',
+        parentId: null,
+        replyToId: null,
+        asConfessor: false,
+      },
+      select: { id: true },
     });
   });
 

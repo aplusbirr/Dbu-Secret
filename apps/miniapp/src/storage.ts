@@ -60,6 +60,7 @@ export interface LocalComment {
   createdAt: string;
   replyTo?: string;
   parentId?: string;
+  replyToId?: string;
   asConfessor?: boolean;
   media?: CommentMedia;
 }

@@ -1,7 +1,7 @@
 import { env } from './env.js';
 import { prisma } from '@dbu/database';
 import { alertAdminsNewConfession, type AlertSource } from './adminAlerts.js';
-import { miniAppPostUrl, miniAppUrl } from './miniApp.js';
+import { miniAppCommentUrl, miniAppPostUrl, miniAppUrl } from './miniApp.js';
 import { broadcastPublishedConfession, type PublishedConfession } from './publishedBroadcast.js';
 
 type Lang = 'en' | 'am';
@@ -100,6 +100,31 @@ export async function notifyComment(input: {
     url: miniAppPostUrl(input.number),
     webApp: true,
   });
+}
+
+/**
+ * Tells the writer of a comment that someone answered it. **View reply** opens the post with its
+ * comments, scrolled to the reply; **💬 Reply** answers that reply from Telegram, in the same thread.
+ */
+export async function notifyCommentReply(input: {
+  telegramId: bigint;
+  language: string | null;
+  number: number | null;
+  body: string;
+  replyId: string;
+}): Promise<boolean> {
+  const isAm = lang(input.language) === 'am';
+  const quote = `<i>“${escapeHtml(preview(input.body))}”</i>`;
+  const text = isAm
+    ? `💬 <b>ለአስተያየትዎ አዲስ ምላሽ</b>\n\nበምስጢር ${tag(input.number)} ላይ ለጻፉት አስተያየት ምላሽ ተሰጥቷል፦\n\n${quote}`
+    : `💬 <b>New reply to your comment</b>\n\nSomeone replied to your comment on confession ${tag(input.number)}:\n\n${quote}`;
+  return deliver(
+    input.telegramId,
+    text,
+    { label: isAm ? '👀 ምላሹን ይመልከቱ' : '👀 View reply', url: miniAppCommentUrl(input.number, input.replyId), webApp: true },
+    // Telegram allows 64 bytes of button data, so the button carries only the reply's id.
+    { label: isAm ? '💬 መልስ ይስጡ' : '💬 Reply', data: `rc:${input.replyId}` },
+  );
 }
 
 export async function notifyCommentPosted(input: {

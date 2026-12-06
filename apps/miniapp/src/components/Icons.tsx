@@ -58,6 +58,13 @@ export const IconClose = (p: P) => (
   <S {...p} strokeWidth="2"><path d="m6 6 12 12M18 6 6 18" /></S>
 );
 
+/** Three dots: a menu of more actions. */
+export const IconMore = (p: P) => (
+  <S {...p} fill="currentColor" stroke="none">
+    <circle cx="5.5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="18.5" cy="12" r="1.7" />
+  </S>
+);
+
 export const IconChevron = (p: P) => (
   <S {...p}><path d="m9 6 6 6-6 6" /></S>
 );

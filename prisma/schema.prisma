@@ -54,6 +54,7 @@ model User {
 
   confessions   Confession[]
   comments      Comment[]
+  commentLikes  CommentLike[]
   reports       Report[]     @relation("Reporter")
   reportsAction Report[]     @relation("ReporterActioned")
   usernameClaims UsernameClaim[]
@@ -196,12 +197,37 @@ model Comment {
   content      String
   status       String   @default("published")
   createdAt    DateTime @default(now()) @map("created_at")
+  /// The thread's top-level comment; null for a top-level comment. Threads are one level deep.
+  parentId     String?  @map("parent_id")
+  /// The exact comment this one answers (equal to parentId when it answers the top-level comment).
+  replyToId    String?  @map("reply_to_id")
+  /// Posted by the confessor as "Author": the username stays hidden.
+  asConfessor  Boolean  @default(false) @map("as_confessor")
 
-  confession Confession @relation(fields: [confessionId], references: [id], onDelete: Cascade)
-  author     User?      @relation(fields: [authorId], references: [id])
+  confession Confession    @relation(fields: [confessionId], references: [id], onDelete: Cascade)
+  author     User?         @relation(fields: [authorId], references: [id])
+  parent     Comment?      @relation("CommentThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    Comment[]     @relation("CommentThread")
+  replyTo    Comment?      @relation("CommentReplyTo", fields: [replyToId], references: [id], onDelete: Cascade)
+  answers    Comment[]     @relation("CommentReplyTo")
+  likes      CommentLike[]
 
   @@index([confessionId, createdAt])
+  @@index([parentId])
   @@map("comments")
+}
+
+model CommentLike {
+  commentId String   @map("comment_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([commentId, userId])
+  @@index([userId])
+  @@map("comment_likes")
 }
 
 model Publication {

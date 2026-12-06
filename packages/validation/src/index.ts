@@ -77,6 +77,10 @@ export const reactionSchema = z.object({
 
 export const commentSchema = z.object({
   content: z.string().trim().min(1, { message: 'Write something first.' }).max(600, { message: 'Comments must be 600 characters or fewer.' }),
+  /** The comment this one answers. A reply to a reply joins the same thread. */
+  replyToId: z.string().uuid({ message: 'That comment is not available.' }).optional(),
+  /** Post as "Author" (only the confessor may). */
+  asConfessor: z.boolean().optional(),
 });
 
 export type ReactionKind = (typeof REACTION_KINDS)[number];

@@ -19,6 +19,8 @@ interface Props {
   lang: 'en' | 'am';
   refreshKey?: number;
   focusNumber?: number | null;
+  /** A comment on the focused post to open (from a reply notice's "View reply"). */
+  focusCommentId?: string | null;
   onFocusHandled?: () => void;
   onCompose: (initialCategory?: string | null) => void;
   onOpenExplore?: () => void;
@@ -29,6 +31,7 @@ export function Feed({
   lang,
   refreshKey = 0,
   focusNumber = null,
+  focusCommentId = null,
   onFocusHandled,
   onCompose,
   onOpenExplore,
@@ -47,6 +50,8 @@ export function Feed({
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  /* The post and comment a "View reply" link opens; cleared with the post highlight. */
+  const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [serverSearch, setServerSearch] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -177,16 +182,19 @@ export function Feed({
     const scrollTimer = window.setTimeout(() => {
       document.getElementById(`confession-${match.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setHighlightedId(match.id);
+      // The card opens its comments at the linked comment.
+      if (focusCommentId) setCommentFocus({ confessionId: match.id, commentId: focusCommentId });
     }, 80);
     const clearTimer = window.setTimeout(() => {
       setHighlightedId(null);
+      setCommentFocus(null);
       onFocusHandled?.();
     }, 2600);
     return () => {
       window.clearTimeout(scrollTimer);
       window.clearTimeout(clearTimer);
     };
-  }, [loading, focusNumber, items, active, sort, searchQuery, onFocusHandled]);
+  }, [loading, focusNumber, focusCommentId, items, active, sort, searchQuery, onFocusHandled]);
 
   useEffect(() => {
     const onSlash = (event: KeyboardEvent) => {
@@ -622,6 +630,7 @@ export function Feed({
               anchorId={`confession-${c.id}`}
               highlighted={highlightedId === c.id}
               highlightQuery={trimmedQuery}
+              openCommentId={commentFocus?.confessionId === c.id ? commentFocus.commentId : null}
             />
           ))}
 

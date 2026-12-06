@@ -130,6 +130,8 @@ describe('Telegram bot confession submission', () => {
     const bot = createBot('123456:TEST_token');
     bot.botInfo = { id: BOT.id, is_bot: true, first_name: BOT.first_name, username: 'test_bot' };
 
+    prismaMock.comment.create.mockResolvedValue({ id: 'comment-1' });
+
     await bot.handleUpdate(callbackUpdate(20, 20, 'reply:confession-123456') as never);
     await bot.handleUpdate(messageUpdate(21, 21, 'Thanks for sharing this.') as never);
 
@@ -138,7 +140,11 @@ describe('Telegram bot confession submission', () => {
         confessionId: 'confession-123456',
         authorId: 'user-1',
         content: 'Thanks for sharing this.',
+        parentId: null,
+        replyToId: null,
+        asConfessor: false,
       },
+      select: { id: true },
     });
   });
 

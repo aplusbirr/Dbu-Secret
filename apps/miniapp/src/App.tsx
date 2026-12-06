@@ -9,6 +9,7 @@ import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
 import { loadFeed, loadMyUsername } from './api';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
+import { readCommentLink } from './deepLink';
 
 // Screens that are not on the first view load on demand, so the feed appears sooner.
 const loadExplore = () => import('./components/Explore').then((m) => ({ default: m.Explore }));
@@ -40,6 +41,8 @@ function parseDeepLinkedPost(): number | null {
 
 export default function App() {
   const [focusNumber, setFocusNumber] = useState<number | null>(() => parseDeepLinkedPost());
+  // A reply notice's "View reply" link also names the comment to open.
+  const [focusCommentId, setFocusCommentId] = useState<string | null>(() => readCommentLink(window.location.search));
   const [tab, setTab] = useState<Tab>(() => {
     if (parseDeepLinkedPost() !== null) return 'feed';
     const param = webApp?.initDataUnsafe?.start_param ?? new URLSearchParams(window.location.search).get('tab');
@@ -295,7 +298,11 @@ export default function App() {
               lang={lang}
               refreshKey={feedNonce}
               focusNumber={focusNumber}
-              onFocusHandled={() => setFocusNumber(null)}
+              focusCommentId={focusCommentId}
+              onFocusHandled={() => {
+                setFocusNumber(null);
+                setFocusCommentId(null);
+              }}
               onCompose={openCompose}
               onOpenExplore={() => changeTab('explore')}
               onToast={showToast}

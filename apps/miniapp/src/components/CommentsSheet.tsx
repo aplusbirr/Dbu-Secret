@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { CommentItem, Confession } from '../data';
-import { deleteRemoteComment, demoThread, editComment, loadComments, postComment, reportComment } from '../api';
+import {
+  deleteRemoteComment,
+  demoThread,
+  editComment,
+  failureNote,
+  loadComments,
+  postComment,
+  reportComment,
+  setCommentLike,
+} from '../api';
 import {
   appendComment,
   deleteComment,
@@ -18,25 +27,26 @@ import {
   subscribeAvatarLook,
   type AvatarLook,
 } from '../avatar';
+import { REPLIES_SHOWN, buildThreads, displayLikes, foldReplies, threadOf, type ThreadSort } from '../commentThread';
 import {
   IconCamera,
   IconCheck,
+  IconChevron,
   IconClose,
-  IconHeart,
-  IconHeartFilled,
+  IconFlag,
   IconMic,
+  IconMore,
   IconPencil,
   IconPlay,
-  IconReply,
   IconSend,
   IconTrash,
 } from './Icons';
+import { CommentRow } from './CommentRow';
 import { UserAvatar } from './UserAvatar';
-import { haptic, inTelegram, tgUser, useTelegramBack } from '../telegram';
+import { haptic, tgUser, useTelegramBack } from '../telegram';
+import '../comments.css';
 
 const MAX_COMMENT = 600;
-
-type ThreadSort = 'top' | 'newest' | 'oldest';
 
 async function compressPhoto(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -62,6 +72,8 @@ interface Props {
   lang: 'en' | 'am';
   onClose: () => void;
   onCount: (count: number) => void;
+  /** Open at this comment: expand its thread, scroll to it and mark it for a moment. */
+  focusCommentId?: string | null;
 }
 
 function humanTime(value: string, am: boolean): string {
@@ -79,12 +91,26 @@ const STARTERS = {
   am: ['እውነት ነው', 'አይዞህ', 'ይህን ማንበብ ነበረብኝ'],
 };
 
-export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
+/**
+ * The comments under one confession, Facebook style: threads one level deep, shared likes, Reply on every
+ * comment, and "Author" comments from the confessor. Demo confessions (offline) keep their comments,
+ * likes, photos and voice notes on this device; the live app keeps everything on the server.
+ */
+export function CommentsSheet({ confession, lang, onClose, onCount, focusCommentId = null }: Props) {
+  const demo = confession.id.startsWith('demo-');
+  const source: 'live' | 'local' = demo ? 'local' : 'live';
+
   const [items, setItems] = useState<CommentItem[]>([]);
-  const [source, setSource] = useState<'live' | 'local'>('live');
+  const [viewerIsAuthor, setViewerIsAuthor] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [sort, setSort] = useState<ThreadSort>('oldest');
+  const [sort, setSort] = useState<ThreadSort>('relevant');
+  /* Likes as they stood when the list loaded (or the sort changed): "Most relevant" keeps its order
+     while people like comments, instead of jumping under their thumb. */
+  const [rankLikes, setRankLikes] = useState<Record<string, number>>({});
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>(() => readCommentLikes());
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [contextExpanded, setContextExpanded] = useState(false);
 
   const [draft, setDraft] = useState('');
@@ -108,14 +134,15 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
   const [reportNote, setReportNote] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startedRef = useRef(0);
+  const likesInFlight = useRef(new Set<string>());
+  const focusedRef = useRef<string | null>(null);
+  const focusTimers = useRef<number[]>([]);
 
-  const demo = confession.id.startsWith('demo-');
   const num = confession.number > 0 ? `#${String(confession.number).padStart(4, '0')}` : lang === 'am' ? 'በግምገማ ላይ' : 'In review';
   const [youName] = useState(() => ensureAlias());
   const [youLook, setYouLook] = useState<AvatarLook>(() =>
@@ -124,6 +151,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
   useEffect(() => subscribeAvatarLook(setYouLook), []);
   const confessorPersona = useMemo(() => confessionAuthorPersona(confession.id), [confession.id]);
   const confessorName = confessorPersona.name;
+  /* The confessor answers on their own confession as "Author" or as themselves; demo threads show both. */
+  const canChooseName = viewerIsAuthor || demo;
 
   const t = lang === 'am'
     ? {
@@ -131,7 +160,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         sub: (n: number) => `${n} ምላሾች · ስም-አልባ ውይይት`,
         emptyTitle: 'እስካሁን አስተያየት የለም',
         empty: 'መጀመሪያውን ምላሽ ይስጡ። ማንነትዎ አይታወቅም።',
-        placeholder: 'አስተያየትዎን ይጻፉ…',
+        writeComment: 'አስተያየት ይጻፉ…',
+        writeReply: 'ምላሽ ይጻፉ…',
         send: 'ላክ',
         failed: 'አልተላከም። እንደገና ይሞክሩ።',
         loadFailed: 'አስተያየቶችን መጫን አልተቻለም።',
@@ -147,14 +177,10 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
           ['self_harm', 'ራስን መጉዳት'],
           ['other', 'ሌላ'],
         ],
-        local: 'በዚህ መሣሪያ ላይ ተቀምጧል',
-        reply: 'መልስ',
-        replying: 'ለ',
+        replyingTo: (name: ReactNode) => <>ለ<strong>{name}</strong> መልስ እየሰጡ ነው</>,
         cancelReply: 'ሰርዝ',
-        confessor: 'ጸሐፊ',
         anon: 'ስም-የለሽ',
-        author: 'ጸሐፊው',
-        you: 'እርስዎ',
+        author: 'ጸሐፊ',
         close: 'ዝጋ',
         addPhoto: 'ፎቶ አክል',
         record: 'ድምጽ ቅረጽ',
@@ -166,10 +192,14 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         micDenied: 'ማይክሮፎኑ አልተፈቀደም። በአሳሹ ቅንብር ይፍቀዱ።',
         badPhoto: 'ይህ ፎቶ አልተስማማም። ሌላ ይምረጡ።',
         bigPhoto: 'ፎቶው በጣም ትልቅ ነው። ትንሹን ይምረጡ።',
-        sortTop: 'ተወዳጅ',
+        sortLabel: 'አስተያየቶችን ደርድር',
+        sortRelevant: 'በጣም ተዛማጅ',
         sortNewest: 'አዲስ',
         sortOldest: 'ቀደምት',
-        like: 'ወደድኩት',
+        viewMore: (n: number) => `ተጨማሪ ${n} ምላሾችን ይመልከቱ`,
+        hideReplies: 'ምላሾችን ደብቅ',
+        more: 'ተጨማሪ አማራጮች',
+        commentAs: 'የሚለጥፉበት ስም',
         edit: 'አርትዕ',
         save: 'አስቀምጥ',
         cancel: 'ተው',
@@ -178,13 +208,15 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         readFull: 'ሙሉውን አሳይ',
         readLess: 'አሳንስ',
         startersLabel: 'ፈጣን ምላሾች',
+        justNow: 'አሁን',
       }
     : {
         title: 'Comments',
         sub: (n: number) => `${n} ${n === 1 ? 'reply' : 'replies'} · anonymous thread`,
         emptyTitle: 'No comments yet',
         empty: 'Start the conversation. Nobody sees who you are.',
-        placeholder: 'Write a thoughtful reply, no names…',
+        writeComment: 'Write a comment…',
+        writeReply: 'Write a reply…',
         send: 'Send',
         failed: 'Could not send. Try again.',
         loadFailed: 'Could not load live comments.',
@@ -200,14 +232,10 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
           ['self_harm', 'Self-harm concern'],
           ['other', 'Other'],
         ],
-        local: 'Saved on this device',
-        reply: 'Reply',
-        replying: 'Replying to',
+        replyingTo: (name: ReactNode) => <>Replying to <strong>{name}</strong></>,
         cancelReply: 'Cancel',
-        confessor: 'confessor',
         anon: 'Anonymous',
         author: 'Author',
-        you: 'You',
         close: 'Close',
         addPhoto: 'Add photo',
         record: 'Record voice note',
@@ -219,10 +247,14 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         micDenied: 'Microphone access was refused. Allow it in browser settings.',
         badPhoto: 'That photo could not be used. Pick another.',
         bigPhoto: 'That photo is too large. Pick a smaller one.',
-        sortTop: 'Top',
+        sortLabel: 'Sort comments',
+        sortRelevant: 'Most relevant',
         sortNewest: 'Newest',
         sortOldest: 'Oldest',
-        like: 'Helpful',
+        viewMore: (n: number) => `View ${n} more ${n === 1 ? 'reply' : 'replies'}`,
+        hideReplies: 'Hide replies',
+        more: 'More options',
+        commentAs: 'Comment as',
         edit: 'Edit',
         save: 'Save',
         cancel: 'Cancel',
@@ -231,6 +263,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         readFull: 'Show full post',
         readLess: 'Collapse',
         startersLabel: 'Quick starters',
+        justNow: 'just now',
       };
 
   const personas = useMemo(
@@ -246,41 +279,54 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     return t.anon;
   };
 
-  const likeCountOf = (item: CommentItem) => (item.likes ?? 0) + (likedMap[item.id] ? 1 : 0);
+  /** "@name" at the start of a reply that answers another reply (a reply to the top comment needs none). */
+  const mentionOf = (item: CommentItem): string | null => {
+    if (!item.parentId || !item.replyToId || item.replyToId === item.parentId) return null;
+    const name = personas.get(item.replyToId)?.name;
+    return name ? `@${name}` : null;
+  };
 
-  const roots = useMemo(() => {
-    const base = items.filter((item) => !item.parentId || !items.some((p) => p.id === item.parentId));
-    if (sort === 'newest') return [...base].reverse();
-    if (sort === 'top') {
-      return [...base].sort((a, b) => ((b.likes ?? 0) + (likedMap[b.id] ? 1 : 0)) - ((a.likes ?? 0) + (likedMap[a.id] ? 1 : 0)));
-    }
-    return base;
-  }, [items, sort, likedMap]);
+  const threads = useMemo(() => {
+    const ranked = sort === 'relevant'
+      // A comment posted after the ranking (the viewer's own) goes first, where they can see it.
+      ? items.map((item) => ({ ...item, likes: rankLikes[item.id] ?? Number.MAX_SAFE_INTEGER }))
+      : items;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return buildThreads(ranked, sort).map(({ comment, replies }) => ({
+      comment: byId.get(comment.id) ?? comment,
+      replies: replies.map((reply) => byId.get(reply.id) ?? reply),
+    }));
+  }, [items, sort, rankLikes]);
 
-  const repliesOf = (id: string) => items.filter((item) => item.parentId === id);
+  const rankNow = (list: CommentItem[]) =>
+    setRankLikes(Object.fromEntries(list.map((item) => [item.id, displayLikes(item, source, Boolean(likedMap[item.id])).likes])));
 
   useEffect(() => {
     let alive = true;
-    const local = readComments(confession.id);
+    setNote(null);
 
     if (demo) {
-      setItems([...demoThread(confession.id), ...local]);
-      setSource('local');
+      const local = [...demoThread(confession.id), ...readComments(confession.id)];
+      setItems(local);
+      rankNow(local);
       setLoading(false);
       return;
     }
 
+    setLoading(true);
     loadComments(confession.id)
-      .then((live) => {
+      .then((result) => {
         if (!alive) return;
-        setItems([...live, ...local]);
-        setSource('live');
+        setItems(result.items);
+        rankNow(result.items);
+        setViewerIsAuthor(result.viewerIsAuthor);
+        // On their own confession, the confessor answers as "Author" unless they switch.
+        setAsConfessor(result.viewerIsAuthor);
       })
       .catch(() => {
         if (!alive) return;
-        setItems([...(inTelegram ? [] : demoThread(confession.id)), ...local]);
-        setSource(inTelegram ? 'live' : 'local');
-        if (inTelegram) setNote(t.loadFailed);
+        setItems([]);
+        setNote(t.loadFailed);
       })
       .finally(() => alive && setLoading(false));
 
@@ -307,18 +353,75 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 38), 116)}px`;
   }, [draft]);
 
+  // Opened from a link to one comment: once the thread has loaded, open that comment's thread, scroll to
+  // it and mark it for the same 2.6 s the feed marks a linked post. A comment that is gone changes nothing.
+  useEffect(() => {
+    if (loading || !focusCommentId || focusedRef.current === focusCommentId) return;
+    focusedRef.current = focusCommentId;
+    const top = threadOf(items, focusCommentId);
+    if (!top) return;
+    setExpanded((prev) => ({ ...prev, [top]: true }));
+    focusTimers.current.push(
+      window.setTimeout(() => {
+        document.getElementById(`comment-${focusCommentId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightId(focusCommentId);
+      }, 80),
+      window.setTimeout(() => setHighlightId(null), 2600),
+    );
+  }, [loading, focusCommentId, items]);
+
+  useEffect(() => () => focusTimers.current.forEach((timer) => window.clearTimeout(timer)), []);
+
+  // A tap outside the open "···" menu closes it.
+  useEffect(() => {
+    if (!menuId) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.cmt-menu-wrap')) setMenuId(null);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [menuId]);
+
+  const patchItem = (id: string, patch: Partial<CommentItem>) =>
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+  const changeSort = (next: ThreadSort) => {
+    setSort(next);
+    rankNow(items);
+    haptic('tap');
+  };
+
   const startReply = (item: CommentItem) => {
     setReplyTo(item);
-    setAsConfessor(false);
     setConfirmDeleteId(null);
+    setMenuId(null);
     haptic('tap');
     textareaRef.current?.focus();
   };
 
-  const toggleLike = (item: CommentItem) => {
-    const next = toggleCommentLike(item.id);
-    setLikedMap((prev) => ({ ...prev, [item.id]: next }));
-    haptic(next ? 'success' : 'tap');
+  const toggleLike = async (item: CommentItem) => {
+    if (source === 'local') {
+      const next = toggleCommentLike(item.id);
+      setLikedMap((prev) => ({ ...prev, [item.id]: next }));
+      haptic(next ? 'success' : 'tap');
+      return;
+    }
+    if (likesInFlight.current.has(item.id)) return;
+    likesInFlight.current.add(item.id);
+    const before = { likes: item.likes ?? 0, liked: item.liked === true };
+    const liked = !before.liked;
+    // Shown at once, then corrected by the server's count, or put back if it fails.
+    patchItem(item.id, { liked, likes: Math.max(0, before.likes + (liked ? 1 : -1)) });
+    haptic(liked ? 'success' : 'tap');
+    try {
+      patchItem(item.id, await setCommentLike(confession.id, item.id, liked));
+    } catch (cause) {
+      patchItem(item.id, before);
+      setNote(failureNote(cause, t.failed));
+      haptic('error');
+    } finally {
+      likesInFlight.current.delete(item.id);
+    }
   };
 
   const beginEdit = (item: CommentItem) => {
@@ -337,7 +440,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
       if (item.isLocal) updateLocalComment(confession.id, item.id, nextContent);
       else if (source === 'live' && item.mine) await editComment(confession.id, item.id, nextContent);
       else return;
-      setItems((prev) => prev.map((c) => (c.id === item.id ? { ...c, content: nextContent } : c)));
+      patchItem(item.id, { content: nextContent });
       setEditingId(null);
       setEditDraft('');
       haptic('success');
@@ -357,11 +460,12 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
       if (item.isLocal) deleteComment(confession.id, item.id);
       else if (source === 'live' && item.mine) await deleteRemoteComment(confession.id, item.id);
       else return;
+      // A top-level comment takes its thread with it.
       const next = items.filter((c) => c.id !== item.id && c.parentId !== item.id);
       setItems(next);
       onCount(next.length);
       setConfirmDeleteId(null);
-      if (replyTo?.id === item.id) setReplyTo(null);
+      if (replyTo && (replyTo.id === item.id || replyTo.parentId === item.id)) setReplyTo(null);
       haptic('tap');
     } catch (cause) {
       setNote(cause instanceof Error ? cause.message : t.failed);
@@ -369,6 +473,13 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     } finally {
       setCommentMutationId(null);
     }
+  };
+
+  const openReport = (item: CommentItem) => {
+    setReportingId(item.id);
+    setReportReason('other');
+    setReportNote('');
+    setNote(null);
   };
 
   const submitCommentReport = async (item: CommentItem) => {
@@ -469,86 +580,82 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
 
   const send = async () => {
     const content = draft.trim();
-    const media = photo
-      ? ({ kind: 'photo', url: photo } as const)
-      : voice
-        ? ({ kind: 'voice', url: voice.url, duration: voice.seconds } as const)
-        : undefined;
+    // Photos and voice notes stay in demo threads until they can reach everyone.
+    const media = !demo
+      ? undefined
+      : photo
+        ? ({ kind: 'photo', url: photo } as const)
+        : voice
+          ? ({ kind: 'voice', url: voice.url, duration: voice.seconds } as const)
+          : undefined;
     if ((!content && !media) || sending || content.length > MAX_COMMENT) return;
     setSending(true);
     setNote(null);
-    const parent = replyTo;
-    const identity = {
-      asConfessor,
-      replyTo: parent ? authorOf(parent) : undefined,
-      parentId: parent ? parent.id : undefined,
-    };
-
-    const optimistic: CommentItem = {
-      id: `local-${Date.now()}`,
-      content,
-      createdAt: lang === 'am' ? 'አሁን' : 'just now',
-      mine: !asConfessor,
-      isLocal: true,
-      likes: 0,
-      media,
-      ...identity,
-    };
+    const target = replyTo;
+    const postAsAuthor = canChooseName && asConfessor;
 
     try {
-      if (source === 'local' || media) throw new Error('local');
-      const saved = await postComment(confession.id, content);
-      const next = [...items, { ...saved, mine: true, likes: 0 }];
+      let saved: CommentItem;
+      if (source === 'live') {
+        saved = await postComment(confession.id, {
+          content,
+          replyToId: target?.id,
+          asConfessor: viewerIsAuthor ? postAsAuthor : undefined,
+        });
+        saved = { ...saved, createdAt: t.justNow };
+      } else {
+        const local = {
+          id: `local-${Date.now()}`,
+          content,
+          createdAt: new Date().toISOString(),
+          replyTo: target ? authorOf(target) : undefined,
+          parentId: target ? target.parentId ?? target.id : undefined,
+          replyToId: target?.id,
+          asConfessor: postAsAuthor,
+          media,
+        };
+        appendComment(confession.id, local);
+        saved = { ...local, createdAt: t.justNow, mine: !postAsAuthor, isLocal: true, likes: 0 };
+      }
+      const next = [...items, saved];
       setItems(next);
       onCount(next.length);
-      haptic('success');
-    } catch {
-      appendComment(confession.id, {
-        id: optimistic.id,
-        content,
-        createdAt: new Date().toISOString(),
-        replyTo: identity.replyTo,
-        parentId: identity.parentId,
-        asConfessor: identity.asConfessor,
-        media,
-      });
-      const next = [...items, optimistic];
-      setItems(next);
-      onCount(next.length);
-      setNote(t.local);
-      haptic('tap');
-    } finally {
+      if (saved.parentId) setExpanded((prev) => ({ ...prev, [saved.parentId!]: true }));
       setDraft('');
       setPhoto(null);
       setVoice(null);
       setReplyTo(null);
-      setSending(false);
+      haptic('success');
       window.setTimeout(() => {
-        if (!parent && sort !== 'newest') {
-          listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
-        }
-      }, 40);
+        document.getElementById(`comment-${saved.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    } catch (cause) {
+      // Nothing was posted: the draft and the reply stay, so sending again is one tap. The server's reason
+      // (a removed comment, a ban) is shown, so nobody retries something that cannot work.
+      setNote(failureNote(cause, t.failed));
+      haptic('error');
+    } finally {
+      setSending(false);
     }
+  };
+
+  const goBack = () => {
+    if (lightboxUrl) setLightboxUrl(null);
+    else if (menuId) setMenuId(null);
+    else if (editingId) setEditingId(null);
+    else if (confirmDeleteId) setConfirmDeleteId(null);
+    else if (!sending) onClose();
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (lightboxUrl) setLightboxUrl(null);
-      else if (editingId) setEditingId(null);
-      else if (confirmDeleteId) setConfirmDeleteId(null);
-      else if (!sending) onClose();
+      if (e.key === 'Escape') goBack();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [lightboxUrl, editingId, confirmDeleteId, sending, onClose]);
-
-  useTelegramBack(true, () => {
-    if (lightboxUrl) setLightboxUrl(null);
-    else if (editingId) setEditingId(null);
-    else if (confirmDeleteId) setConfirmDeleteId(null);
-    else if (!sending) onClose();
   });
+
+  useTelegramBack(true, goBack);
 
   const applyStarter = (text: string) => {
     haptic('tap');
@@ -556,205 +663,191 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     textareaRef.current?.focus();
   };
 
-  const renderComment = (item: CommentItem, nested = false) => {
-    const isConfessor = item.asConfessor === true;
-    const isYou = !isConfessor && item.mine === true;
-    const liked = Boolean(likedMap[item.id]);
-    const likesTotal = likeCountOf(item);
+  const renderMenu = (item: CommentItem, canManage: boolean, canReport: boolean) => (
+    <span className="cmt-menu-wrap">
+      <button
+        type="button"
+        className="cmt-action cmt-more-btn"
+        aria-label={t.more}
+        aria-haspopup="menu"
+        aria-expanded={menuId === item.id}
+        onClick={() => {
+          haptic('tap');
+          setMenuId(menuId === item.id ? null : item.id);
+        }}
+      >
+        <IconMore width={16} height={16} />
+      </button>
+      {menuId === item.id && (
+        <span className="cmt-menu" role="menu">
+          {canManage && item.content && (
+            <button type="button" role="menuitem" onClick={() => { setMenuId(null); beginEdit(item); }}>
+              <IconPencil width={15} height={15} />
+              <span>{t.edit}</span>
+            </button>
+          )}
+          {canManage && (
+            <button
+              type="button"
+              role="menuitem"
+              className="is-danger"
+              onClick={() => {
+                setMenuId(null);
+                setConfirmDeleteId(item.id);
+              }}
+            >
+              <IconTrash width={15} height={15} />
+              <span>{t.del}</span>
+            </button>
+          )}
+          {canReport && (
+            <button type="button" role="menuitem" onClick={() => { setMenuId(null); openReport(item); }}>
+              <IconFlag width={15} height={15} />
+              <span>{t.report}</span>
+            </button>
+          )}
+        </span>
+      )}
+    </span>
+  );
+
+  const renderRow = (item: CommentItem, nested: boolean) => {
+    const persona = personas.get(item.id) ?? (item.asConfessor ? confessorPersona : { name: authorOf(item), look: youLook });
+    const { likes, liked } = displayLikes(item, source, Boolean(likedMap[item.id]));
     const editing = editingId === item.id;
     const deleting = confirmDeleteId === item.id;
     const canManage = item.isLocal === true || (source === 'live' && item.mine === true);
-
-    const persona = personas.get(item.id) ?? (isConfessor ? confessorPersona : { name: authorOf(item), look: youLook });
+    const canReport = source === 'live' && !item.isLocal && !item.mine && !reportedCommentIds[item.id];
 
     return (
-      <div className={`comment${nested ? ' comment-nested' : ''}`} key={item.id} data-reply={nested || undefined}>
-        <UserAvatar
-          look={persona.look}
-          size={nested ? 'sm' : 'md'}
-          badge={isConfessor ? 'author' : undefined}
-          className="comment-ua"
-        />
-        <div className="comment-main">
-          <div className="comment-meta">
-            <span className={isConfessor ? 'comment-who comment-who-confessor' : 'comment-who'}>
-              {persona.name}
-            </span>
-            {isConfessor && <span className="comment-role">· {t.author}</span>}
-            {isYou && !isConfessor && <span className="comment-role">· {t.you}</span>}
-            <span className="comment-time">{humanTime(item.createdAt, lang === 'am')}</span>
+      <CommentRow
+        key={item.id}
+        id={item.id}
+        lang={lang}
+        name={persona.name}
+        look={persona.look}
+        role={item.asConfessor ? 'author' : item.mine ? 'you' : null}
+        mention={editing ? null : mentionOf(item)}
+        text={editing ? '' : item.content}
+        time={humanTime(item.createdAt, lang === 'am')}
+        likes={likes}
+        liked={liked}
+        nested={nested}
+        highlighted={highlightId === item.id}
+        canReply={!editing}
+        onLike={() => void toggleLike(item)}
+        onReply={() => startReply(item)}
+        actions={
+          editing
+            ? undefined
+            : canManage || canReport
+              ? renderMenu(item, canManage, canReport)
+              : reportedCommentIds[item.id]
+                ? <span className="cmt-reported">{t.reportSent}</span>
+                : undefined
+        }
+      >
+        {item.media?.kind === 'photo' && (
+          <button
+            type="button"
+            className="comment-photo-btn"
+            onClick={() => setLightboxUrl(item.media?.url ?? null)}
+            aria-label={t.photoAlt}
+          >
+            <img className="comment-photo" src={item.media.url} alt={t.photoAlt} loading="lazy" />
+          </button>
+        )}
+        {item.media?.kind === 'voice' && (
+          <div className="comment-voice">
+            <audio controls preload="metadata" src={item.media.url} aria-label={t.voiceLabel} />
+            <span className="comment-voice-time">{clock(item.media.duration ?? 0)}</span>
           </div>
+        )}
 
-          {item.replyTo && !nested && (
-            <span className="comment-replying">
-              {t.replying} {(item.parentId && personas.get(item.parentId)?.name) || item.replyTo}
-            </span>
-          )}
-
-          {item.media?.kind === 'photo' && (
-            <button
-              type="button"
-              className="comment-photo-btn"
-              onClick={() => setLightboxUrl(item.media?.url ?? null)}
-              aria-label={t.photoAlt}
-            >
-              <img className="comment-photo" src={item.media.url} alt={t.photoAlt} loading="lazy" />
-            </button>
-          )}
-          {item.media?.kind === 'voice' && (
-            <div className="comment-voice">
-              <audio controls preload="metadata" src={item.media.url} aria-label={t.voiceLabel} />
-              <span className="comment-voice-time">{clock(item.media.duration ?? 0)}</span>
-            </div>
-          )}
-
-          {editing ? (
-            <div className="comment-edit-box">
-              <textarea
-                value={editDraft}
-                maxLength={MAX_COMMENT}
-                rows={2}
-                autoFocus
-                onChange={(e) => setEditDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    commitEdit(item);
-                  }
-                }}
-                aria-label={t.edit}
-              />
-              <div className="comment-edit-actions">
-                <button type="button" className="comment-edit-cancel" onClick={() => setEditingId(null)}>
-                  {t.cancel}
-                </button>
-                <button
-                  type="button"
-                  className="comment-edit-save"
-                  disabled={!editDraft.trim() || commentMutationId === item.id}
-                  onClick={() => commitEdit(item)}
-                >
-                  <IconCheck width={13} height={13} />
-                  <span>{t.save}</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            item.content && <p className="comment-text">{item.content}</p>
-          )}
-
-          {!editing && (
-            <div className="comment-actions">
+        {editing && (
+          <div className="comment-edit-box">
+            <textarea
+              value={editDraft}
+              maxLength={MAX_COMMENT}
+              rows={2}
+              autoFocus
+              onChange={(e) => setEditDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  void commitEdit(item);
+                }
+              }}
+              aria-label={t.edit}
+            />
+            <div className="comment-edit-actions">
+              <button type="button" className="comment-edit-cancel" onClick={() => setEditingId(null)}>
+                {t.cancel}
+              </button>
               <button
                 type="button"
-                className="comment-act"
-                data-liked={liked}
-                aria-pressed={liked}
-                aria-label={`${t.like} (${likesTotal})`}
-                onClick={() => toggleLike(item)}
+                className="comment-edit-save"
+                disabled={!editDraft.trim() || commentMutationId === item.id}
+                onClick={() => void commitEdit(item)}
               >
-                {liked ? <IconHeartFilled width={13} height={13} /> : <IconHeart width={13} height={13} />}
-                <span>{likesTotal > 0 ? likesTotal : t.like}</span>
+                <IconCheck width={13} height={13} />
+                <span>{t.save}</span>
               </button>
-
-              {source === 'local' && (
-                <button type="button" className="comment-act" onClick={() => startReply(item)}>
-                  <IconReply width={13} height={13} />
-                  <span>{t.reply}</span>
-                </button>
-              )}
-
-              {canManage && item.content && !deleting && (
-                <button type="button" className="comment-act" onClick={() => beginEdit(item)} aria-label={t.edit}>
-                  <IconPencil width={12} height={12} />
-                  <span>{t.edit}</span>
-                </button>
-              )}
-
-              {canManage && !deleting && (
-                <button
-                  type="button"
-                  className="comment-act comment-act-danger"
-                  disabled={commentMutationId === item.id}
-                  onClick={() => {
-                    haptic('tap');
-                    setConfirmDeleteId(item.id);
-                  }}
-                  aria-label={t.del}
-                >
-                  <IconTrash width={12} height={12} />
-                  <span>{t.del}</span>
-                </button>
-              )}
-
-              {canManage && deleting && (
-                <span className="comment-del-confirm">
-                  <button
-                    type="button"
-                    className="comment-act comment-act-danger"
-                    disabled={commentMutationId === item.id}
-                    onClick={() => confirmDelete(item)}
-                  >
-                    {commentMutationId === item.id ? '…' : t.delConfirm}
-                  </button>
-                  <button type="button" className="comment-act" onClick={() => setConfirmDeleteId(null)}>
-                    {t.cancel}
-                  </button>
-                </span>
-              )}
-
-              {source === 'live' && !item.isLocal && !item.mine && !reportedCommentIds[item.id] && (
-                <button
-                  type="button"
-                  className="comment-act"
-                  onClick={() => {
-                    setReportingId(item.id);
-                    setReportReason('other');
-                    setReportNote('');
-                    setNote(null);
-                  }}
-                >
-                  {t.report}
-                </button>
-              )}
-              {reportedCommentIds[item.id] && <span className="comment-role">{t.reportSent}</span>}
             </div>
-          )}
+          </div>
+        )}
 
-          {reportingId === item.id && (
-            <form
-              className="comment-report-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submitCommentReport(item);
-              }}
+        {deleting && (
+          <div className="cmt-confirm" role="group" aria-label={t.del}>
+            <span>{t.delConfirm}</span>
+            <button
+              type="button"
+              className="cmt-confirm-yes"
+              disabled={commentMutationId === item.id}
+              onClick={() => void confirmDelete(item)}
             >
-              <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} aria-label={t.report}>
-                {t.reportReasons.map(([reason, label]) => <option value={reason} key={reason}>{label}</option>)}
-              </select>
-              <textarea
-                value={reportNote}
-                maxLength={500}
-                onChange={(event) => setReportNote(event.target.value)}
-                placeholder={lang === 'am' ? 'ተጨማሪ ዝርዝር (አማራጭ)' : 'Add context (optional)'}
-                aria-label={lang === 'am' ? 'ተጨማሪ ዝርዝር' : 'Additional context'}
-              />
-              <div className="comment-edit-actions">
-                <button type="button" className="comment-edit-cancel" disabled={reporting} onClick={() => setReportingId(null)}>
-                  {t.reportCancel}
-                </button>
-                <button type="submit" className="comment-edit-save" disabled={reporting}>
-                  {reporting ? '…' : t.sendReport}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
+              {commentMutationId === item.id ? '…' : t.del}
+            </button>
+            <button type="button" onClick={() => setConfirmDeleteId(null)}>
+              {t.cancel}
+            </button>
+          </div>
+        )}
+
+        {reportingId === item.id && (
+          <form
+            className="comment-report-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitCommentReport(item);
+            }}
+          >
+            <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} aria-label={t.report}>
+              {t.reportReasons.map(([reason, label]) => <option value={reason} key={reason}>{label}</option>)}
+            </select>
+            <textarea
+              value={reportNote}
+              maxLength={500}
+              onChange={(event) => setReportNote(event.target.value)}
+              placeholder={lang === 'am' ? 'ተጨማሪ ዝርዝር (አማራጭ)' : 'Add context (optional)'}
+              aria-label={lang === 'am' ? 'ተጨማሪ ዝርዝር' : 'Additional context'}
+            />
+            <div className="comment-edit-actions">
+              <button type="button" className="comment-edit-cancel" disabled={reporting} onClick={() => setReportingId(null)}>
+                {t.reportCancel}
+              </button>
+              <button type="submit" className="comment-edit-save" disabled={reporting}>
+                {reporting ? '…' : t.sendReport}
+              </button>
+            </div>
+          </form>
+        )}
+      </CommentRow>
     );
   };
 
   const contextLong = confession.content.length > 140;
+  const replyName = replyTo ? `@${authorOf(replyTo)}` : '';
 
   return createPortal(
     <div
@@ -776,10 +869,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
             <h2 className="comment-title">{t.title}</h2>
             <span className="comment-sub">{t.sub(items.length)}</span>
           </div>
-          <span className="comment-total">{items.length}</span>
+          {items.length > 1 && (
+            <span className="cmt-sort">
+              <select value={sort} onChange={(e) => changeSort(e.target.value as ThreadSort)} aria-label={t.sortLabel}>
+                <option value="relevant">{t.sortRelevant}</option>
+                <option value="newest">{t.sortNewest}</option>
+                <option value="oldest">{t.sortOldest}</option>
+              </select>
+              <IconChevron className="cmt-sort-chevron" width={14} height={14} />
+            </span>
+          )}
         </header>
 
-        <div className="sheet-body comment-body" ref={listRef}>
+        <div className="sheet-body comment-body">
           <section className="comment-post-pin" aria-label={num}>
             <div className="comment-post-meta">
               <span className="card-num">{num}</span>
@@ -802,23 +904,15 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
             )}
           </section>
 
-          {items.length > 1 && (
-            <div className="comment-thread-bar">
-              <div className="sort" role="group" aria-label={t.title}>
-                <button type="button" data-active={sort === 'oldest'} aria-pressed={sort === 'oldest'} onClick={() => setSort('oldest')}>
-                  {t.sortOldest}
-                </button>
-                <button type="button" data-active={sort === 'top'} aria-pressed={sort === 'top'} onClick={() => setSort('top')}>
-                  {t.sortTop}
-                </button>
-                <button type="button" data-active={sort === 'newest'} aria-pressed={sort === 'newest'} onClick={() => setSort('newest')}>
-                  {t.sortNewest}
-                </button>
-              </div>
+          {loading && [0, 1, 2].map((i) => (
+            <div className="cmt-skel" key={i} aria-hidden="true">
+              <span className="cmt-skel-avatar" />
+              <span className="cmt-skel-lines">
+                <span className="cmt-skel-bubble" />
+                <span className="cmt-skel-meta" />
+              </span>
             </div>
-          )}
-
-          {loading && [0, 1, 2].map((i) => <div className="comment-skel" key={i} />)}
+          ))}
 
           {!loading && items.length === 0 && (
             <div className="comment-empty">
@@ -828,14 +922,33 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
             </div>
           )}
 
-          {!loading && roots.map((root) => {
-            const replies = repliesOf(root.id);
+          {!loading && threads.map(({ comment, replies }) => {
+            const open = expanded[comment.id] === true;
+            const { shown, hidden } = foldReplies(replies, open);
             return (
-              <div className="comment-thread" key={root.id}>
-                {renderComment(root)}
+              <div className="cmt-thread" key={comment.id}>
+                {renderRow(comment, false)}
                 {replies.length > 0 && (
-                  <div className="comment-replies">
-                    {replies.map((reply) => renderComment(reply, true))}
+                  <div className="cmt-replies">
+                    {shown.map((reply) => renderRow(reply, true))}
+                    {hidden > 0 && (
+                      <button
+                        type="button"
+                        className="cmt-view-more"
+                        onClick={() => setExpanded((prev) => ({ ...prev, [comment.id]: true }))}
+                      >
+                        {t.viewMore(hidden)}
+                      </button>
+                    )}
+                    {open && replies.length > REPLIES_SHOWN && (
+                      <button
+                        type="button"
+                        className="cmt-view-more"
+                        onClick={() => setExpanded((prev) => ({ ...prev, [comment.id]: false }))}
+                      >
+                        {t.hideReplies}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -847,12 +960,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
           {note && <span className="comment-note" role="status">{note}</span>}
 
           {replyTo && (
-            <div className="comment-context">
-              <span className="comment-context-line" aria-hidden="true" />
-              <span className="comment-context-text">
-                {t.replying} <strong>{authorOf(replyTo)}</strong> · {replyTo.content.slice(0, 44)}
-                {replyTo.content.length > 44 ? '…' : ''}
-              </span>
+            <div className="cmt-replying">
+              <span className="cmt-replying-text">{t.replyingTo(replyName)}</span>
               <button type="button" onClick={() => setReplyTo(null)} aria-label={t.cancelReply}>
                 <IconClose width={14} height={14} />
               </button>
@@ -874,50 +983,56 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
             </div>
           )}
 
-          <div className="comment-foot-row">
-            <div className="who-switch" role="group" aria-label={t.placeholder}>
-              <button
-                type="button"
-                className="who-option"
-                aria-pressed={!asConfessor}
-                onClick={() => setAsConfessor(false)}
-              >
-                <UserAvatar look={youLook} size="xs" />
-                <span className="who-label">{youName}</span>
-              </button>
-              {source === 'local' && (
-                <button
-                  type="button"
-                  className="who-option"
-                  aria-pressed={asConfessor}
-                  onClick={() => setAsConfessor(true)}
-                >
-                  <UserAvatar look={confessorPersona.look} size="xs" badge="author" />
-                  <span className="who-label">{confessorName}</span>
-                </button>
+          {(canChooseName || draft.length > 0) && (
+            <div className="comment-foot-row">
+              {canChooseName && (
+                <div className="cmt-as" role="group" aria-label={t.commentAs}>
+                  <span className="cmt-as-label">{t.commentAs}</span>
+                  <button
+                    type="button"
+                    className="who-option"
+                    aria-pressed={asConfessor}
+                    onClick={() => setAsConfessor(true)}
+                  >
+                    <UserAvatar look={confessorPersona.look} size="xs" badge="author" />
+                    <span className="who-label">{confessorName}</span>
+                    <span className="cmt-badge">{t.author}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="who-option"
+                    aria-pressed={!asConfessor}
+                    onClick={() => setAsConfessor(false)}
+                  >
+                    <UserAvatar look={youLook} size="xs" />
+                    <span className="who-label">{youName}</span>
+                  </button>
+                </div>
+              )}
+
+              {draft.length > 0 && (
+                <span className="comment-char-count" data-limit={draft.length >= MAX_COMMENT - 40}>
+                  {draft.length} / {MAX_COMMENT}
+                </span>
               )}
             </div>
+          )}
 
-            {draft.length > 0 && (
-              <span className="comment-char-count" data-limit={draft.length >= MAX_COMMENT - 40}>
-                {draft.length} / {MAX_COMMENT}
-              </span>
-            )}
-          </div>
+          {demo && (
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                void pickPhoto(file);
+              }}
+            />
+          )}
 
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              void pickPhoto(file);
-            }}
-          />
-
-          {(photo || voice || recording) && (
+          {demo && (photo || voice || recording) && (
             <div className="comment-attach-preview">
               {photo && (
                 <span className="comment-thumb">
@@ -946,23 +1061,28 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
           )}
 
           <div className="comment-input">
-            <button
-              className="comment-attach-btn"
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              aria-label={t.addPhoto}
-            >
-              <IconCamera width={18} height={18} />
-            </button>
-            <button
-              className={recording ? 'comment-attach-btn is-recording' : 'comment-attach-btn'}
-              type="button"
-              onClick={() => void toggleRecording()}
-              aria-pressed={recording}
-              aria-label={recording ? t.stop : t.record}
-            >
-              <IconMic width={18} height={18} />
-            </button>
+            {!canChooseName && <UserAvatar look={youLook} size="xs" className="cmt-input-avatar" />}
+            {demo && (
+              <button
+                className="comment-attach-btn"
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                aria-label={t.addPhoto}
+              >
+                <IconCamera width={18} height={18} />
+              </button>
+            )}
+            {demo && (
+              <button
+                className={recording ? 'comment-attach-btn is-recording' : 'comment-attach-btn'}
+                type="button"
+                onClick={() => void toggleRecording()}
+                aria-pressed={recording}
+                aria-label={recording ? t.stop : t.record}
+              >
+                <IconMic width={18} height={18} />
+              </button>
+            )}
             <textarea
               ref={textareaRef}
               rows={1}
@@ -975,8 +1095,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
                   void send();
                 }
               }}
-              placeholder={replyTo ? `${t.replying} ${authorOf(replyTo)}…` : t.placeholder}
-              aria-label={t.placeholder}
+              placeholder={replyTo ? t.writeReply : t.writeComment}
+              aria-label={replyTo ? t.writeReply : t.writeComment}
             />
             <button
               type="button"

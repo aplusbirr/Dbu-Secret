@@ -11,3 +11,11 @@ export function miniAppPostUrl(number: number | null): string {
   url.searchParams.set('post', String(number));
   return url.toString();
 }
+
+/** Opens the Mini App on one confession with its comments open, scrolled to one comment. */
+export function miniAppCommentUrl(number: number | null, commentId: string): string {
+  if (!number) return miniAppUrl();
+  const url = new URL(miniAppPostUrl(number));
+  url.searchParams.set('comment', commentId);
+  return url.toString();
+}

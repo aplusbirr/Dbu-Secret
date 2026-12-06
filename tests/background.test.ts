@@ -32,6 +32,8 @@ vi.mock('../apps/api/src/env.js', () => ({
   env: { JWT_SECRET: 'test-secret', TELEGRAM_BOT_TOKEN: '', ADMIN_TELEGRAM_IDS: [], ADMIN_URL: 'https://example.test/admin' },
 }));
 vi.mock('../apps/api/src/notify.js', () => notifyMock);
+const commentNoticesMock = vi.hoisted(() => ({ notifyCommentActivity: vi.fn(async () => undefined) }));
+vi.mock('../apps/api/src/commentNotices.js', () => commentNoticesMock);
 // "tg:<id>" stands in for initData that Telegram signed for that account.
 vi.mock('../apps/api/src/telegramAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../apps/api/src/telegramAuth.js')>()),
@@ -187,7 +189,7 @@ describe('Telegram messages after a submission', () => {
     expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: expect.any(String), source: 'web' });
   });
 
-  it('notifies the commenter in Telegram and the confession owner after a Mini App reply', async () => {
+  it('notifies the commenter in Telegram and hands the comment to the comment notices after a Mini App reply', async () => {
     const waitUntil = simulateVercel();
     prismaMock.confession.findUnique.mockResolvedValue({
       status: 'published',
@@ -215,12 +217,9 @@ describe('Telegram messages after a submission', () => {
       language: 'en',
       number: 24,
     });
-    expect(notifyMock.notifyComment).toHaveBeenCalledWith({
-      telegramId: 3002n,
-      language: 'am',
-      number: 24,
-      body: 'A helpful reply.',
-    });
+    // The comment notices decide who else hears about it (the confessor, or the writer of the comment answered).
+    expect(commentNoticesMock.notifyCommentActivity).toHaveBeenCalledWith('comment-1');
+    expect(notifyMock.notifyComment).not.toHaveBeenCalled();
     expect(waitUntil).toHaveBeenCalledTimes(2);
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
     await server.close();

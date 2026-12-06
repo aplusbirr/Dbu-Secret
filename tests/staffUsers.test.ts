@@ -585,6 +585,8 @@ describe('admin reply moderation', () => {
         content: 'Please stop messaging me.',
         status: 'published',
         createdAt: '2026-12-05T10:00:00.000Z',
+        asConfessor: false,
+        replyTo: null,
         commenter: {
           id: TELEGRAM_USER.id,
           alias: 'Quiet Cedar 123456',

@@ -21,13 +21,13 @@ import {
 import {
   notifyAdminsNewReport,
   notifyAdminsNewSubmission,
-  notifyComment,
   notifyCommentPosted,
   notifyNewConfessionToUsers,
   notifyPublished,
   notifyReceived,
 } from '../notify.js';
 import { inBackground } from '../background.js';
+import { notifyCommentActivity } from '../commentNotices.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
 
@@ -82,16 +82,26 @@ async function commentCounts(confessionIds: string[]): Promise<Map<string, numbe
   const counts = new Map<string, number>();
   if (confessionIds.length === 0) return counts;
 
+  // A reply counts only while its thread's top-level comment is published, as in the comment list.
   const groups = await prisma.$queryRaw<Array<{ confessionId: string; count: number }>>`
-    SELECT confession_id AS "confessionId", COUNT(*)::int AS count
-    FROM comments
-    WHERE confession_id IN (${Prisma.join(confessionIds)}) AND status = 'published'
-    GROUP BY confession_id
+    SELECT c.confession_id AS "confessionId", COUNT(*)::int AS count
+    FROM comments c
+    LEFT JOIN comments p ON p.id = c.parent_id
+    WHERE c.confession_id IN (${Prisma.join(confessionIds)})
+      AND c.status = 'published'
+      AND (c.parent_id IS NULL OR p.status = 'published')
+    GROUP BY c.confession_id
   `;
 
   for (const group of groups) counts.set(group.confessionId, group.count);
   return counts;
 }
+
+/** Students see a comment only while it, and its thread's top-level comment, are published. */
+const VISIBLE_COMMENT = {
+  status: 'published',
+  OR: [{ parentId: null }, { parent: { status: 'published' } }],
+};
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
@@ -605,7 +615,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/:id/comments', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true, authorId: true } });
     if (!confession || (confession.status !== 'published' && !(await isAdmin(req)))) {
       return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
     }
@@ -618,25 +628,40 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         })
       : null;
     const items = await prisma.comment.findMany({
-      where: { confessionId: id, status: 'published' },
+      where: { confessionId: id, ...VISIBLE_COMMENT },
       orderBy: { createdAt: 'asc' },
       take: 200,
       select: {
         id: true,
         content: true,
         createdAt: true,
+        asConfessor: true,
+        parentId: true,
+        replyToId: true,
         author: { select: { id: true, alias: true } },
+        _count: { select: { likes: true } },
+        // Whether the viewer liked each comment, in the same query.
+        ...(viewer ? { likes: { where: { userId: viewer.id }, select: { userId: true } } } : {}),
       },
     });
     return {
       items: await Promise.all(items.map(async (item) => {
-        const { author, ...publicItem } = item;
+        const { author, _count, likes, asConfessor, parentId, replyToId, ...publicItem } = item as typeof item & {
+          likes?: Array<{ userId: string }>;
+        };
         return {
           ...publicItem,
-          authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          // An Author comment never carries the confessor's username.
+          authorAlias: asConfessor || !author ? null : author.alias ?? await ensureUsername(author.id),
           mine: Boolean(viewer && author?.id === viewer.id),
+          asConfessor: asConfessor ?? false,
+          parentId: parentId ?? null,
+          replyToId: replyToId ?? null,
+          likes: _count?.likes ?? 0,
+          liked: Boolean(likes?.length),
         };
       })),
+      viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id),
     };
   });
 
@@ -690,6 +715,54 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(204).send();
   });
 
+  // One like per person per comment, counted for everyone. Repeating a like or an unlike is harmless.
+  app.put('/:id/comments/:commentId/like', async (req, reply) => {
+    const { id, commentId } = req.params as { id: string; commentId: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    }
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    if (!confession || confession.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    }
+    const user = await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
+      select: { id: true, isBanned: true },
+    });
+    if (user.isBanned) {
+      return reply.status(403).send(errorShape('banned', 'You cannot like comments right now.'));
+    }
+    const comment = await prisma.comment.findFirst({
+      where: { id: commentId, confessionId: id, ...VISIBLE_COMMENT },
+      select: { id: true },
+    });
+    if (!comment) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+
+    await prisma.commentLike.upsert({
+      where: { commentId_userId: { commentId, userId: user.id } },
+      create: { commentId, userId: user.id },
+      update: {},
+    });
+    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: true };
+  });
+
+  app.delete('/:id/comments/:commentId/like', async (req, reply) => {
+    const { commentId } = req.params as { id: string; commentId: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    }
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { id: true },
+    });
+    if (user) await prisma.commentLike.deleteMany({ where: { commentId, userId: user.id } });
+    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: false };
+  });
+
   app.post('/:id/comments', async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = commentSchema.safeParse(req.body);
@@ -704,11 +777,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const confession = await prisma.confession.findUnique({
       where: { id },
-      select: {
-        status: true,
-        confessionNumber: true,
-        author: { select: { id: true, telegramId: true, language: true } },
-      },
+      select: { status: true, confessionNumber: true, authorId: true },
     });
     if (!confession || confession.status !== 'published') {
       return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
@@ -723,29 +792,54 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot comment right now.'));
     }
-    const authorAlias = await ensureUsername(user.id);
+    const asConfessor = parsed.data.asConfessor === true;
+    if (asConfessor && confession.authorId !== user.id) {
+      return reply.status(403).send(errorShape('forbidden', 'Only the confessor can reply as Author.'));
+    }
+
+    // A reply answers a visible comment on this confession. Answering a reply joins its thread,
+    // so threads stay one level deep.
+    let parentId: string | null = null;
+    let replyToId: string | null = null;
+    if (parsed.data.replyToId) {
+      const target = await prisma.comment.findFirst({
+        where: { id: parsed.data.replyToId, confessionId: id, ...VISIBLE_COMMENT },
+        select: { id: true, parentId: true },
+      });
+      if (!target) {
+        return reply.status(404).send(errorShape('not_found', 'That comment is not available any more.'));
+      }
+      parentId = target.parentId ?? target.id;
+      replyToId = target.id;
+    }
+    const authorAlias = asConfessor ? null : await ensureUsername(user.id);
 
     const comment = await prisma.comment.create({
-      data: { confessionId: id, authorId: user.id, content: parsed.data.content },
+      data: { confessionId: id, authorId: user.id, content: parsed.data.content, parentId, replyToId, asConfessor },
       select: { id: true, content: true, createdAt: true },
     });
+    // A browser identity is a free, random device id, so its comments message nobody in Telegram.
     if (identity.isTelegram) {
       inBackground(notifyCommentPosted({
         telegramId: identity.telegramId,
         language: identity.language,
         number: confession.confessionNumber,
       }));
+      // The confessor hears about new comments, and a comment's writer hears about replies to it.
+      inBackground(notifyCommentActivity(comment.id));
     }
-    // The confessor hears about replies; the reply uses the author's public alias.
-    if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
-      inBackground(notifyComment({
-        telegramId: confession.author.telegramId,
-        language: confession.author.language,
-        number: confession.confessionNumber,
-        body: parsed.data.content,
-      }));
-    }
-    return reply.status(201).send({ ...comment, authorAlias });
+    return reply.status(201).send({
+      id: comment.id,
+      content: comment.content,
+      createdAt: comment.createdAt,
+      authorAlias,
+      mine: true,
+      asConfessor,
+      parentId,
+      replyToId,
+      likes: 0,
+      liked: false,
+    });
   });
 
   app.post('/:id/comments/:commentId/report', async (req, reply) => {

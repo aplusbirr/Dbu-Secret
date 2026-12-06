@@ -1,0 +1,151 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { failureNote, loadComments, postComment, setCommentLike } from '../apps/miniapp/src/api';
+
+function respond(body: unknown, status = 200) {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('the comment client', () => {
+  it('loads threads, likes and whether the viewer wrote the confession', async () => {
+    respond({
+      items: [
+        {
+          id: 'c-1',
+          content: 'Thank you all.',
+          createdAt: '2026-12-06T08:00:00.000Z',
+          authorAlias: null,
+          mine: true,
+          asConfessor: true,
+          parentId: null,
+          replyToId: null,
+          likes: 2,
+          liked: false,
+        },
+        {
+          id: 'c-2',
+          content: 'Same here.',
+          createdAt: '2026-12-06T09:00:00.000Z',
+          authorAlias: 'Bold River',
+          mine: false,
+          asConfessor: false,
+          parentId: 'c-1',
+          replyToId: 'c-1',
+          likes: 3,
+          liked: true,
+        },
+      ],
+      viewerIsAuthor: true,
+    });
+
+    const result = await loadComments('conf-1');
+
+    expect(result.viewerIsAuthor).toBe(true);
+    expect(result.items[0]).toMatchObject({ id: 'c-1', asConfessor: true, mine: true, likes: 2, liked: false });
+    expect(result.items[0]?.parentId).toBeUndefined();
+    expect(result.items[0]?.authorAlias).toBeUndefined();
+    expect(result.items[1]).toMatchObject({
+      id: 'c-2',
+      authorAlias: 'Bold River',
+      parentId: 'c-1',
+      replyToId: 'c-1',
+      likes: 3,
+      liked: true,
+      asConfessor: false,
+    });
+  });
+
+  it('treats an older server answer as no Author and no likes', async () => {
+    respond({ items: [{ id: 'c-1', content: 'Hi', createdAt: '2026-12-06T08:00:00.000Z', mine: false }] });
+
+    const result = await loadComments('conf-1');
+
+    expect(result.viewerIsAuthor).toBe(false);
+    expect(result.items[0]).toMatchObject({ likes: 0, liked: false, asConfessor: false });
+  });
+
+  it('sends a reply with its target and the Author choice', async () => {
+    const fetchMock = respond({
+      id: 'n-1',
+      content: 'Answering you.',
+      createdAt: '2026-12-06T10:00:00.000Z',
+      authorAlias: null,
+      mine: true,
+      asConfessor: true,
+      parentId: 'c-1',
+      replyToId: 'c-2',
+      likes: 0,
+      liked: false,
+    }, 201);
+
+    const saved = await postComment('conf-1', { content: 'Answering you.', replyToId: 'c-2', asConfessor: true });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/confessions\/conf-1\/comments$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ content: 'Answering you.', replyToId: 'c-2', asConfessor: true });
+    expect(saved).toMatchObject({
+      id: 'n-1',
+      mine: true,
+      asConfessor: true,
+      parentId: 'c-1',
+      replyToId: 'c-2',
+      likes: 0,
+      liked: false,
+    });
+    expect(saved.authorAlias).toBeUndefined();
+  });
+
+  it('sends a top-level comment with only its text', async () => {
+    const fetchMock = respond({ id: 'n-2', content: 'Hello.', authorAlias: 'Bold River', mine: true }, 201);
+
+    await postComment('conf-1', { content: 'Hello.' });
+
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({ content: 'Hello.' });
+  });
+
+  it("explains the server's refusal of a comment", async () => {
+    respond({ error: { code: 'not_found', message: 'That comment is not available any more.' } }, 404);
+
+    await expect(postComment('conf-1', { content: 'Late.', replyToId: 'c-9' })).rejects.toThrow('That comment is not available any more.');
+  });
+
+  it('likes with PUT and unlikes with DELETE', async () => {
+    const fetchMock = respond({ likes: 3, liked: true });
+    await expect(setCommentLike('conf-1', 'c-1', true)).resolves.toEqual({ likes: 3, liked: true });
+    const [likeUrl, likeInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(likeUrl).toMatch(/\/confessions\/conf-1\/comments\/c-1\/like$/);
+    expect(likeInit.method).toBe('PUT');
+
+    const unlikeMock = respond({ likes: 2, liked: false });
+    await expect(setCommentLike('conf-1', 'c-1', false)).resolves.toEqual({ likes: 2, liked: false });
+    expect((unlikeMock.mock.calls[0] as [string, RequestInit])[1].method).toBe('DELETE');
+  });
+
+  it('rejects a failed like', async () => {
+    respond({ error: { code: 'banned', message: 'You cannot like comments right now.' } }, 403);
+
+    await expect(setCommentLike('conf-1', 'c-1', true)).rejects.toThrow('You cannot like comments right now.');
+  });
+
+  it("tells the person the server's reason for a refused comment or like, and the app's own message otherwise", async () => {
+    const fallback = 'Could not send. Try again.';
+
+    respond({ error: { code: 'not_found', message: 'That comment is not available any more.' } }, 404);
+    const gone = await postComment('conf-1', { content: 'Late.', replyToId: 'c-9' }).catch((error: unknown) => error);
+    expect(failureNote(gone, fallback)).toBe('That comment is not available any more.');
+
+    respond({ error: { code: 'banned', message: 'You cannot like comments right now.' } }, 403);
+    const banned = await setCommentLike('conf-1', 'c-1', true).catch((error: unknown) => error);
+    expect(failureNote(banned, fallback)).toBe('You cannot like comments right now.');
+
+    // A crash with no reason, or no connection at all, shows the app's own words, not "Comment failed (500)".
+    respond(null, 500);
+    const crashed = await postComment('conf-1', { content: 'Hi.' }).catch((error: unknown) => error);
+    expect(failureNote(crashed, fallback)).toBe(fallback);
+    expect(failureNote(new TypeError('Failed to fetch'), fallback)).toBe(fallback);
+  });
+});

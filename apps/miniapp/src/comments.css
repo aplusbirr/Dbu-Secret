@@ -1,0 +1,516 @@
+/* ============================================================
+   Comment threads, Facebook style: the name and text sit in a
+   rounded bubble, then time · Like · Reply · ···; replies are
+   indented on a thin thread line. Light and dark come from the
+   theme variables in styles.css.
+   ============================================================ */
+
+.comment-sheet .comment-body {
+  gap: 16px;
+}
+
+.comment-sheet .comment-head {
+  gap: 10px;
+}
+
+/* ---------- sort ("Most relevant ▾") ---------- */
+.cmt-sort {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.cmt-sort select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 32px;
+  padding: 0 30px 0 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--tg-heading);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cmt-sort select:focus-visible {
+  outline: 2px solid var(--tg-button);
+  outline-offset: 2px;
+}
+
+.cmt-sort-chevron {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  color: var(--tg-hint);
+  pointer-events: none;
+}
+
+/* ---------- one comment ---------- */
+.cmt-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cmt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+  border-radius: 16px;
+  scroll-margin: 80px 0;
+  transition: background-color 0.5s ease, box-shadow 0.5s ease;
+}
+
+.cmt[data-highlighted='true'] {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+
+.cmt-avatar {
+  margin-top: 2px;
+}
+
+.cmt-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cmt-bubble-wrap {
+  position: relative;
+  max-width: 100%;
+}
+
+.cmt-bubble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  padding: 7px 12px 9px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  color: var(--tg-text);
+}
+
+.cmt-bubble[data-author='true'] {
+  background: color-mix(in srgb, var(--tg-button) 9%, var(--surface-2));
+}
+
+.cmt-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--tg-heading);
+}
+
+.cmt-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmt-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--tg-button);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+}
+
+.cmt-badge-you {
+  background: var(--chip);
+  color: var(--tg-hint);
+}
+
+.cmt-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmt-text[data-folded='true'] {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cmt-mention {
+  font-weight: 700;
+  color: var(--tg-button);
+}
+
+.cmt-more {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tg-heading);
+}
+
+.cmt-more:hover {
+  text-decoration: underline;
+}
+
+.cmt-like-count {
+  position: absolute;
+  right: -8px;
+  bottom: -10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  background: var(--tg-card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  color: var(--tg-hint);
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmt-like-count svg {
+  color: var(--cat-love);
+}
+
+.cmt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-height: 30px;
+  margin: 2px 0 0 4px;
+}
+
+.cmt-time {
+  margin: 0 6px 0 8px;
+  font-size: 12px;
+  color: var(--tg-hint);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmt-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--tg-hint);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cmt-action:hover {
+  background: var(--chip);
+  color: var(--tg-heading);
+}
+
+.cmt-action:focus-visible,
+.cmt-view-more:focus-visible,
+.cmt-more:focus-visible {
+  outline: 2px solid var(--tg-button);
+  outline-offset: 1px;
+}
+
+.cmt-action[data-liked='true'] {
+  color: var(--tg-button);
+}
+
+.cmt-more-btn {
+  justify-content: center;
+  min-width: 32px;
+  padding: 0 6px;
+}
+
+.cmt-reported {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-hint);
+}
+
+/* ---------- the "···" menu ---------- */
+.cmt-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cmt-menu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid var(--tg-line);
+  border-radius: 12px;
+  background: var(--tg-card);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  animation: cmt-pop 0.14s ease-out;
+}
+
+.cmt-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--tg-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.cmt-menu button:hover {
+  background: var(--chip);
+}
+
+.cmt-menu .is-danger {
+  color: var(--danger);
+}
+
+@keyframes cmt-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* ---------- replies ---------- */
+.cmt-replies {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-left: 17px;
+  padding-left: 19px;
+}
+
+.cmt-replies::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -6px;
+  bottom: 16px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--tg-line-strong);
+}
+
+.cmt[data-nested='true'] .cmt-text {
+  font-size: 13.5px;
+}
+
+.cmt[data-nested='true'] .cmt-bubble {
+  padding: 6px 11px 8px;
+}
+
+.cmt-view-more {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--tg-hint);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cmt-view-more::before {
+  content: '';
+  width: 14px;
+  height: 10px;
+  margin-top: -6px;
+  border-left: 2px solid var(--tg-line-strong);
+  border-bottom: 2px solid var(--tg-line-strong);
+  border-bottom-left-radius: 8px;
+}
+
+.cmt-view-more:hover {
+  color: var(--tg-heading);
+}
+
+/* ---------- delete confirmation ---------- */
+.cmt-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0 8px;
+  color: var(--tg-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cmt-confirm button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--tg-heading);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.cmt-confirm .cmt-confirm-yes {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.cmt-confirm button:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- loading ---------- */
+.cmt-skel {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.cmt-skel-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--chip);
+}
+
+.cmt-skel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cmt-skel-bubble {
+  width: 72%;
+  height: 54px;
+  border-radius: 18px;
+  background: var(--chip);
+}
+
+.cmt-skel:nth-child(even) .cmt-skel-bubble {
+  width: 56%;
+  height: 40px;
+}
+
+.cmt-skel-meta {
+  width: 110px;
+  height: 10px;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: var(--chip);
+}
+
+.cmt-skel span {
+  animation: cmt-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cmt-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- composer ---------- */
+.cmt-replying {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 0 6px;
+  color: var(--tg-hint);
+  font-size: 12.5px;
+}
+
+.cmt-replying-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmt-replying strong {
+  color: var(--tg-heading);
+}
+
+.cmt-replying button {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--tg-hint);
+}
+
+.cmt-replying button:hover {
+  background: var(--chip);
+  color: var(--tg-heading);
+}
+
+.cmt-as {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--tg-line);
+  border-radius: 999px;
+  background: var(--chip);
+}
+
+.cmt-as-label {
+  padding: 0 6px 0 8px;
+  color: var(--tg-hint);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cmt-as .who-option {
+  max-width: 190px;
+}
+
+.cmt-input-avatar {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmt,
+  .cmt-action {
+    transition: none;
+  }
+
+  .cmt-menu,
+  .cmt-skel span {
+    animation: none;
+  }
+}

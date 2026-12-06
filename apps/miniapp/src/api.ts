@@ -422,17 +422,64 @@ export async function reactTo(confessionId: string, kind: ReactionKind): Promise
   return { active: Boolean(body.active), reactions: mapReactions(body.reactions) };
 }
 
-export async function loadComments(confessionId: string): Promise<CommentItem[]> {
+/** One comment as the server sends it, for the list and for a comment just posted. */
+function mapComment(raw: Record<string, unknown>, createdAt: string): CommentItem {
+  return {
+    id: String(raw.id),
+    content: String(raw.content ?? ''),
+    // An Author comment comes without a username; the sheet shows the Author name instead.
+    authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
+    createdAt,
+    mine: raw.mine === true,
+    asConfessor: raw.asConfessor === true,
+    parentId: typeof raw.parentId === 'string' ? raw.parentId : undefined,
+    replyToId: typeof raw.replyToId === 'string' ? raw.replyToId : undefined,
+    likes: typeof raw.likes === 'number' ? raw.likes : 0,
+    liked: raw.liked === true,
+  };
+}
+
+/** A failure the server explained in words meant for the person using the app. */
+class ServerReason extends Error {}
+
+async function problem(res: Response, fallback: string): Promise<Error> {
+  const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+  const message = body?.error?.message;
+  return message ? new ServerReason(message) : new Error(fallback);
+}
+
+/**
+ * What to tell the person when a comment or like fails: the server's reason when it gave one
+ * ("That comment is not available any more."), otherwise `fallback` (no connection, a crash).
+ */
+export function failureNote(cause: unknown, fallback: string): string {
+  return cause instanceof ServerReason ? cause.message : fallback;
+}
+
+export async function loadComments(confessionId: string): Promise<{ items: CommentItem[]; viewerIsAuthor: boolean }> {
   const res = await fetch(`${API}/confessions/${confessionId}/comments`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Comments failed (${res.status})`);
   const body = await res.json();
-  return (body.items ?? []).map((raw: Record<string, unknown>) => ({
-    id: String(raw.id),
-    content: String(raw.content ?? ''),
-    authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
-    createdAt: relative(String(raw.createdAt ?? '')),
-    mine: raw.mine === true,
-  }));
+  return {
+    items: (body.items ?? []).map((raw: Record<string, unknown>) => mapComment(raw, relative(String(raw.createdAt ?? '')))),
+    // Whether the viewer wrote the confession, so they can answer as "Author".
+    viewerIsAuthor: body.viewerIsAuthor === true,
+  };
+}
+
+/** Likes or unlikes a comment for everyone. Returns the count the server now holds. */
+export async function setCommentLike(
+  confessionId: string,
+  commentId: string,
+  liked: boolean,
+): Promise<{ likes: number; liked: boolean }> {
+  const res = await fetch(
+    `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}/like`,
+    { method: liked ? 'PUT' : 'DELETE', headers: authHeaders() },
+  );
+  if (!res.ok) throw await problem(res, `Could not update the like (${res.status}).`);
+  const body = await res.json();
+  return { likes: Number(body.likes ?? 0), liked: body.liked === true };
 }
 
 /** Comments seeded with the demo feed, so the thread is never blank offline. */
@@ -440,21 +487,19 @@ export function demoThread(confessionId: string): CommentItem[] {
   return demoComments[confessionId] ?? [];
 }
 
-export async function postComment(confessionId: string, content: string): Promise<CommentItem> {
+/** Posts a comment, or a reply to `replyToId` (which joins that comment's thread). */
+export async function postComment(
+  confessionId: string,
+  input: { content: string; replyToId?: string; asConfessor?: boolean },
+): Promise<CommentItem> {
   const res = await fetch(`${API}/confessions/${confessionId}/comments`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content: input.content, replyToId: input.replyToId, asConfessor: input.asConfessor }),
   });
-  if (!res.ok) throw new Error(`Comment failed (${res.status})`);
+  if (!res.ok) throw await problem(res, `Comment failed (${res.status})`);
   const body = await res.json();
-  return {
-    id: String(body.id),
-    content: String(body.content ?? content),
-    authorAlias: typeof body.authorAlias === 'string' ? body.authorAlias : undefined,
-    createdAt: 'now',
-    mine: true,
-  };
+  return { ...mapComment({ content: input.content, ...body }, 'now'), mine: true };
 }
 
 export async function editComment(confessionId: string, commentId: string, content: string): Promise<void> {

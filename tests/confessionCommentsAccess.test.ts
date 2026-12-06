@@ -86,15 +86,23 @@ describe('public confession comments', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().items).toEqual([
-      {
-        id: 'comment-1',
-        content: 'A public reply',
-        createdAt: '2026-12-05T10:00:00.000Z',
-        authorAlias: null,
-        mine: false,
-      },
-    ]);
+    expect(response.json()).toEqual({
+      items: [
+        {
+          id: 'comment-1',
+          content: 'A public reply',
+          createdAt: '2026-12-05T10:00:00.000Z',
+          authorAlias: null,
+          mine: false,
+          asConfessor: false,
+          parentId: null,
+          replyToId: null,
+          likes: 0,
+          liked: false,
+        },
+      ],
+      viewerIsAuthor: false,
+    });
   });
 
   it('marks a comment as mine only for its authenticated author', async () => {

@@ -59,6 +59,30 @@ function commenterView(author: CommenterRow | null) {
   };
 }
 
+const replyToSelect = {
+  id: true,
+  content: true,
+  asConfessor: true,
+  author: { select: { alias: true } },
+} satisfies Prisma.CommentSelect;
+
+type ReplyToRow = Prisma.CommentGetPayload<{ select: typeof replyToSelect }>;
+
+/**
+ * The comment a reply answers, so admins can judge the reply in context. A comment posted as Author
+ * never shows the confessor's alias here either.
+ */
+function replyContext(replyTo: ReplyToRow | null | undefined) {
+  if (!replyTo) return null;
+  return {
+    id: replyTo.id,
+    // Counted in characters, so an emoji or Amharic letter is never cut in half.
+    excerpt: Array.from(replyTo.content).slice(0, 140).join(''),
+    alias: replyTo.asConfessor ? null : replyTo.author?.alias ?? null,
+    asConfessor: replyTo.asConfessor,
+  };
+}
+
 export const staffRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', async (req, reply) => {
     if (!(await activeAdmin(req, reply))) return reply;
@@ -80,14 +104,21 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         content: true,
         status: true,
         createdAt: true,
+        asConfessor: true,
         author: { select: commenterSelect },
+        replyTo: { select: replyToSelect },
       },
     });
     await prisma.auditLog.create({
       data: { adminId: actor.id, action: 'view_confession_comments', entity: 'confession', entityId: id },
     });
     return {
-      items: comments.map(({ author, ...comment }) => ({ ...comment, commenter: commenterView(author) })),
+      items: comments.map(({ author, replyTo, asConfessor, ...comment }) => ({
+        ...comment,
+        asConfessor: asConfessor ?? false,
+        commenter: commenterView(author),
+        replyTo: replyContext(replyTo),
+      })),
     };
   });
 
@@ -125,7 +156,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           content: true,
           status: true,
           createdAt: true,
+          asConfessor: true,
           author: { select: commenterSelect },
+          replyTo: { select: replyToSelect },
           confession: {
             select: {
               id: true,
@@ -143,9 +176,11 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       data: { adminId: actor.id, action: 'view_comments', entity: 'comment', entityId: userId },
     });
     return {
-      items: comments.map(({ author, confession, ...comment }) => ({
+      items: comments.map(({ author, confession, replyTo, asConfessor, ...comment }) => ({
         ...comment,
+        asConfessor: asConfessor ?? false,
         commenter: commenterView(author),
+        replyTo: replyContext(replyTo),
         // The whole post, so an admin can judge the reply in context.
         confession: {
           id: confession.id,

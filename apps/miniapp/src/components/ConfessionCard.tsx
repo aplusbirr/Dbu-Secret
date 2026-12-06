@@ -40,6 +40,8 @@ interface Props {
   highlightQuery?: string;
   /** An 18+ confession the reader already chose to see (in Browse) opens uncovered. */
   defaultRevealed?: boolean;
+  /** Opens the comments at this comment (a reply notice's "View reply" link). */
+  openCommentId?: string | null;
 }
 
 const REACTIONS: { kind: ReactionKind; label: string; labelAm: string }[] = [
@@ -72,7 +74,7 @@ function renderHighlighted(text: string, query?: string) {
   );
 }
 
-export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, defaultRevealed = false }: Props) {
+export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, defaultRevealed = false, openCommentId = null }: Props) {
   const [mine, setMine] = useState<ReactionKind | null>(() => readReaction(confession.id));
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
@@ -82,6 +84,13 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
     return confession.comments + (confession.id.startsWith('demo-') ? localCount : 0);
   });
   const [openComments, setOpenComments] = useState(false);
+  /* The comment to scroll to when the comments open from a link; kept after the feed lets go of it. */
+  const [sheetFocusId, setSheetFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openCommentId) return;
+    setSheetFocusId(openCommentId);
+    setOpenComments(true);
+  }, [openCommentId]);
   const [openReport, setOpenReport] = useState(false);
   const [openShare, setOpenShare] = useState(false);
   const [commentRev, setCommentRev] = useState(0);
@@ -376,8 +385,10 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
         <CommentsSheet
           confession={confession}
           lang={lang}
+          focusCommentId={sheetFocusId}
           onClose={() => {
             setCommentRev((r) => r + 1);
+            setSheetFocusId(null);
             setOpenComments(false);
           }}
           onCount={(n) => {

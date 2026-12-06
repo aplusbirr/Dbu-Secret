@@ -10,7 +10,14 @@ vi.mock('../apps/api/src/env.js', () => ({
 }));
 vi.mock('../apps/api/src/media.js', () => ({ readMedia: vi.fn(async () => null) }));
 
-import { notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished, notifyReceived } from '../apps/api/src/notify';
+import {
+  notifyComment,
+  notifyCommentPosted,
+  notifyCommentReply,
+  notifyNewConfessionToUsers,
+  notifyPublished,
+  notifyReceived,
+} from '../apps/api/src/notify';
 
 describe('published confession Telegram notifications', () => {
   const fetchMock = vi.fn();
@@ -59,6 +66,26 @@ describe('published confession Telegram notifications', () => {
       .toBe('https://dbu-secret-bot.vercel.app/?post=12');
     expect(payloads[2].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=13');
+  });
+
+  it('sends a reply notice with View reply and Reply', async () => {
+    const replyId = '33333333-3333-4333-8333-333333333333';
+    await notifyCommentReply({ telegramId: 123n, language: 'en', number: 12, body: 'Same <here>.', replyId });
+    await notifyCommentReply({ telegramId: 123n, language: 'am', number: 12, body: 'Same here.', replyId });
+
+    const [en, am] = fetchMock.mock.calls.map((call) => JSON.parse((call[1] as RequestInit).body as string));
+    expect(en.text.startsWith('💬 <b>New reply to your comment</b>')).toBe(true);
+    expect(en.text).toContain('confession #0012');
+    expect(en.text).toContain('<i>“Same &lt;here&gt;.”</i>');
+    expect(en.reply_markup.inline_keyboard[0]).toEqual([
+      { text: '👀 View reply', web_app: { url: `https://dbu-secret-bot.vercel.app/?post=12&comment=${replyId}` } },
+      { text: '💬 Reply', callback_data: `rc:${replyId}` },
+    ]);
+    // Telegram allows 64 bytes of button data.
+    expect(Buffer.byteLength(en.reply_markup.inline_keyboard[0][1].callback_data)).toBeLessThanOrEqual(64);
+    expect(am.text.startsWith('💬 <b>ለአስተያየትዎ አዲስ ምላሽ</b>')).toBe(true);
+    expect(am.reply_markup.inline_keyboard[0].map((button: { text: string }) => button.text))
+      .toEqual(['👀 ምላሹን ይመልከቱ', '💬 መልስ ይስጡ']);
   });
 
   it('tells the author their confession waits for review', async () => {

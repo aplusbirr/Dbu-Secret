@@ -3,6 +3,7 @@ import { env } from '../env.js';
 import { createBot, databaseStorage, syncBotMenu } from '@dbu/bot';
 import { inBackground } from '../background.js';
 import { notifyAdminsNewSubmission, notifyNewConfessionToUsers } from '../notify.js';
+import { notifyCommentActivity } from '../commentNotices.js';
 
 let botInstance: ReturnType<typeof createBot> | null = null;
 
@@ -20,6 +21,10 @@ function getBot() {
       // Auto-post is off: the confession waits in the queue, so only the admins hear about it, with Approve and Reject.
       onConfessionSubmitted: (confessionId) => {
         inBackground(notifyAdminsNewSubmission({ confessionId, source: 'bot' }));
+      },
+      // A comment made in the bot chat tells the confessor, or the writer of the comment it answers.
+      onCommentPosted: (commentId) => {
+        inBackground(notifyCommentActivity(commentId));
       },
     });
     // Each server that starts the bot refreshes its command list, so Telegram's menu always matches

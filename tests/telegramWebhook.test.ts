@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   inBackground: vi.fn(),
   notifyNewConfessionToUsers: vi.fn(async () => undefined),
   notifyAdminsNewSubmission: vi.fn(async () => undefined),
+  notifyCommentActivity: vi.fn(async () => undefined),
 }));
 
 vi.mock('../apps/api/src/env.js', () => ({ env: state.env }));
@@ -18,6 +19,7 @@ vi.mock('@dbu/bot', () => ({
   syncBotMenu: state.syncBotMenu,
 }));
 vi.mock('../apps/api/src/background.js', () => ({ inBackground: state.inBackground }));
+vi.mock('../apps/api/src/commentNotices.js', () => ({ notifyCommentActivity: state.notifyCommentActivity }));
 vi.mock('../apps/api/src/notify.js', () => ({
   notifyNewConfessionToUsers: state.notifyNewConfessionToUsers,
   notifyAdminsNewSubmission: state.notifyAdminsNewSubmission,
@@ -142,6 +144,32 @@ describe('the bot on Vercel', () => {
     expect(state.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: 'c-9', source: 'bot' });
     const adminAlert = state.notifyAdminsNewSubmission.mock.results[0]?.value;
     expect(state.inBackground.mock.calls.some(([work]) => work === adminAlert)).toBe(true);
+    await server.close();
+  });
+
+  it('hands each comment made in the bot chat to the comment notices, without delaying the webhook', async () => {
+    vi.resetModules();
+    state.createBot.mockClear();
+    state.inBackground.mockClear();
+    state.notifyCommentActivity.mockClear();
+    const { telegramRoutes: freshRoutes } = await import('../apps/api/src/routes/telegram');
+    const server = Fastify();
+    await server.register(freshRoutes, { prefix: '/api/v1/telegram' });
+
+    await server.inject({
+      method: 'POST',
+      url: '/api/v1/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'webhook-secret' },
+      payload: { update_id: 1 },
+    });
+
+    const options = state.createBot.mock.calls[0]?.[1] as { onCommentPosted?: (commentId: string) => void };
+    expect(options.onCommentPosted).toBeTypeOf('function');
+    options.onCommentPosted?.('comment-7');
+
+    expect(state.notifyCommentActivity).toHaveBeenCalledWith('comment-7');
+    const notice = state.notifyCommentActivity.mock.results[0]?.value;
+    expect(state.inBackground.mock.calls.some(([work]) => work === notice)).toBe(true);
     await server.close();
   });
 

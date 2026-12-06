@@ -23,12 +23,25 @@ export interface ReplyPost {
   category: { nameEn: string; nameAm: string } | null;
 }
 
+/* The comment a reply answers. An Author comment never carries the confessor's alias. */
+export interface ReplyTarget {
+  id: string;
+  /* The first 140 characters of that comment. */
+  excerpt: string;
+  alias: string | null;
+  asConfessor: boolean;
+}
+
 export interface AdminReply {
   id: string;
   content: string;
   status: string;
   createdAt: string;
   commenter: Commenter | null;
+  /* Posted under the "Author" name on the writer's own confession. */
+  asConfessor?: boolean;
+  /* The comment this answers; null for a comment on the post itself. */
+  replyTo?: ReplyTarget | null;
   /* Present in the all-replies list; a History card already shows its own post. */
   confession?: ReplyPost;
 }
@@ -68,6 +81,11 @@ const REPLY_COPY = {
     clearWriter: 'Show everyone',
     postLabel: 'Post',
     replyLabel: 'Reply',
+    replyToWriter: (alias: string) => `↳ Reply to @${alias}`,
+    replyToAuthor: '↳ Reply to the Author',
+    replyToComment: '↳ Reply to a comment',
+    postedAsAuthor: 'Posted as Author',
+    authorName: 'Author',
     whoLabel: 'Who replied',
     postPublished: 'Published',
     postDeleted: 'Deleted',
@@ -120,6 +138,11 @@ const REPLY_COPY = {
     clearWriter: 'ሁሉንም አሳይ',
     postLabel: 'ልጥፍ',
     replyLabel: 'ምላሽ',
+    replyToWriter: (alias: string) => `↳ ለ@${alias} የተሰጠ ምላሽ`,
+    replyToAuthor: '↳ ለጸሐፊው የተሰጠ ምላሽ',
+    replyToComment: '↳ ለአስተያየት የተሰጠ ምላሽ',
+    postedAsAuthor: 'በጸሐፊነት የተለጠፈ',
+    authorName: 'ጸሐፊ',
     whoLabel: 'ምላሹን የጻፈው',
     postPublished: 'የታተመ',
     postDeleted: 'የተሰረዘ',
@@ -296,16 +319,19 @@ function PostBlock({ post, lang }: { post: ReplyPost; lang: 'en' | 'am' }) {
 }
 
 /* Who is really behind an anonymous reply. Admin-only data, laid out one fact per row. */
-function WhoReplied({
+export function WhoReplied({
   commenter,
   lang,
   check,
   onCheck,
+  asConfessor = false,
 }: {
   commenter: Commenter | null;
   lang: 'en' | 'am';
   check: WriterCheck | undefined;
   onCheck: () => void;
+  /* Posted as Author: students saw "Author" on this comment, not the writer's name. */
+  asConfessor?: boolean;
 }) {
   const copy = REPLY_COPY[lang];
   const am = lang === 'am';
@@ -329,7 +355,11 @@ function WhoReplied({
       </div>
       <dl className="reply-who-grid">
         <dt>{copy.anonName}</dt>
-        <dd>{commenter.alias ?? <span className="reply-none">{copy.notKnown}</span>}</dd>
+        <dd>
+          {asConfessor
+            ? copy.authorName
+            : commenter.alias ?? <span className="reply-none">{copy.notKnown}</span>}
+        </dd>
         {telegram ? (
           <>
             <dt>{copy.tgUsername}</dt>
@@ -373,6 +403,32 @@ function WhoReplied({
   );
 }
 
+/* Which comment a reply answers, with the start of that comment, so the reply reads in context. */
+export function ReplyContext({ replyTo, lang }: { replyTo: ReplyTarget; lang: 'en' | 'am' }) {
+  const copy = REPLY_COPY[lang];
+  const label = replyTo.asConfessor
+    ? copy.replyToAuthor
+    : replyTo.alias
+      ? copy.replyToWriter(replyTo.alias)
+      : copy.replyToComment;
+  // The excerpt stops at 140 characters; mark the cut so it does not read as the whole comment.
+  const cut = Array.from(replyTo.excerpt).length >= 140;
+  return (
+    <div className="reply-context">
+      <span className="reply-context-label">{label}</span>
+      <p className="reply-context-quote">
+        {replyTo.excerpt}
+        {cut && '…'}
+      </p>
+    </div>
+  );
+}
+
+/* Marks a comment the confessor posted under the "Author" name on their own confession. */
+export function AuthorBadge({ lang }: { lang: 'en' | 'am' }) {
+  return <span className="reply-author-badge">{REPLY_COPY[lang].postedAsAuthor}</span>;
+}
+
 function ReplyCard({
   reply,
   lang,
@@ -403,13 +459,15 @@ function ReplyCard({
       <section className="reply-section reply-body" aria-label={copy.replyLabel}>
         <div className="reply-section-head">
           <span className="reply-label">{copy.replyLabel}</span>
+          {reply.asConfessor && <AuthorBadge lang={lang} />}
           {removed && <span className="reply-removed-badge">{copy.removed}</span>}
           <span className="report-time">{relTime(reply.createdAt, am)}</span>
         </div>
+        {reply.replyTo && <ReplyContext replyTo={reply.replyTo} lang={lang} />}
         <p className="reply-text">{reply.content}</p>
       </section>
 
-      <WhoReplied commenter={commenter} lang={lang} check={check} onCheck={onCheck} />
+      <WhoReplied commenter={commenter} lang={lang} check={check} onCheck={onCheck} asConfessor={reply.asConfessor} />
 
       <div className="reply-actions">
         {!removed && (

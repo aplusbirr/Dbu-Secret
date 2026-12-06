@@ -2431,6 +2431,44 @@ a.user-handle:hover {
   text-decoration-color: var(--hairline-strong);
 }
 
+/* The comment a reply answers: quiet context above the reply itself. */
+.reply-context {
+  display: grid;
+  gap: 3px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--hairline-strong);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-sunk);
+}
+
+.reply-context-label {
+  color: var(--tg-hint);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.reply-context-quote {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--tg-hint);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* Posted under the "Author" name on the writer's own confession. */
+.reply-author-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tg-button) 14%, transparent);
+  color: var(--tg-button);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 /* Who replied: one labelled fact per row. */
 .reply-who-grid {
   display: grid;
