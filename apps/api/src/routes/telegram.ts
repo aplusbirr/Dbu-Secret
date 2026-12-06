@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { env } from '../env.js';
-import { createBot, databaseStorage } from '@dbu/bot';
+import { createBot, databaseStorage, syncBotMenu } from '@dbu/bot';
 import { inBackground } from '../background.js';
 import { notifyAdminsNewSubmission } from '../notify.js';
 
@@ -17,6 +17,9 @@ function getBot() {
         inBackground(notifyAdminsNewSubmission({ confessionId, source: 'bot' }));
       },
     });
+    // Each server that starts the bot refreshes its command list, so Telegram's menu always matches
+    // the code that is live (a bot run on a computer does this at launch). It runs after Telegram has its answer.
+    inBackground(syncBotMenu(botInstance.telegram));
   }
   return botInstance;
 }

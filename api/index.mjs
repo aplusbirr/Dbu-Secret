@@ -3682,6 +3682,7 @@ function getBot() {
         inBackground(notifyAdminsNewSubmission({ confessionId, source: "bot" }));
       }
     });
+    inBackground(syncBotMenu(botInstance.telegram));
   }
   return botInstance;
 }
