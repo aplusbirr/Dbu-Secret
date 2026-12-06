@@ -242,6 +242,44 @@ async function activeAdmin(request, reply, superAdminOnly = false, adminOnly = f
 }
 
 // apps/api/src/routes/auth.ts
+var MAX_ATTEMPTS = 8;
+var WINDOW_MS = 10 * 60 * 1e3;
+var MAX_TRACKED_KEYS = 5e3;
+var DUMMY_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+var attempts = /* @__PURE__ */ new Map();
+function getBucket(key, now) {
+  const bucket = attempts.get(key);
+  if (!bucket) return null;
+  if (bucket.resetAt <= now) {
+    attempts.delete(key);
+    return null;
+  }
+  return bucket;
+}
+function retryAfterSeconds(ipKey, userKey, now) {
+  let maxRemaining = 0;
+  for (const key of [ipKey, userKey]) {
+    const bucket = getBucket(key, now);
+    if (bucket && bucket.count >= MAX_ATTEMPTS) {
+      maxRemaining = Math.max(maxRemaining, Math.ceil((bucket.resetAt - now) / 1e3));
+    }
+  }
+  return maxRemaining > 0 ? maxRemaining : null;
+}
+function recordFailure(key, now) {
+  if (attempts.size >= MAX_TRACKED_KEYS) {
+    for (const [k, v] of attempts) {
+      if (v.resetAt <= now) attempts.delete(k);
+    }
+    if (attempts.size >= MAX_TRACKED_KEYS) attempts.clear();
+  }
+  const existing = getBucket(key, now);
+  if (existing) {
+    existing.count += 1;
+    return;
+  }
+  attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
+}
 var authRoutes = async (app) => {
   app.get("/me", async (req, reply) => {
     const admin = await activeAdmin(req, reply);
@@ -250,11 +288,32 @@ var authRoutes = async (app) => {
   });
   app.post("/login", async (req, reply) => {
     const parsed = loginSchema.safeParse(req.body);
-    if (!parsed.success) return void reply.status(400).send({ error: { code: "validation_error", message: parsed.error.message, requestId: "n/a" } });
+    if (!parsed.success) {
+      return void reply.status(400).send({ error: { code: "validation_error", message: parsed.error.message, requestId: "n/a" } });
+    }
+    const now = Date.now();
+    const ipKey = `ip:${req.ip || "unknown"}`;
+    const userKey = `user:${parsed.data.username.trim().toLowerCase()}`;
+    const blockedFor = retryAfterSeconds(ipKey, userKey, now);
+    if (blockedFor !== null) {
+      reply.header("Retry-After", String(blockedFor));
+      return void reply.status(429).send({
+        error: {
+          code: "rate_limited",
+          message: "Too many sign-in attempts. Wait a few minutes and try again.",
+          requestId: "n/a"
+        }
+      });
+    }
     const admin = await prisma.admin.findUnique({ where: { username: parsed.data.username } });
-    if (!admin || !admin.isActive || !bcrypt.compareSync(parsed.data.password, admin.passwordHash)) {
+    const passwordMatches = bcrypt.compareSync(parsed.data.password, admin?.passwordHash ?? DUMMY_HASH);
+    if (!admin || !admin.isActive || !passwordMatches) {
+      recordFailure(ipKey, now);
+      recordFailure(userKey, now);
       return void reply.status(401).send({ error: { code: "unauthorized", message: "Invalid credentials", requestId: "n/a" } });
     }
+    attempts.delete(ipKey);
+    attempts.delete(userKey);
     const token = app.jwt.sign({ sub: admin.id, role: admin.role }, { expiresIn: "8h" });
     return { token, admin: { id: admin.id, username: admin.username, role: admin.role } };
   });
@@ -322,6 +381,9 @@ function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
   };
 }
 
+// apps/api/src/requestIdentity.ts
+import { createHash } from "node:crypto";
+
 // apps/api/src/env.ts
 function required(name) {
   const v = process.env[name];
@@ -342,9 +404,24 @@ var env = {
   ADMIN_TELEGRAM_IDS: (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? "").split(",").map((id) => id.trim()).filter((id) => /^\d+$/.test(id))
 };
 
+// apps/api/src/requestIdentity.ts
+var ANON_MIN = 8;
+var ANON_MAX = 128;
+function identityFrom(req) {
+  const raw = req.headers["x-telegram-init-data"];
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return verifyInitData(raw, env.TELEGRAM_BOT_TOKEN);
+  }
+  const anonymous = req.headers["x-anonymous-id"];
+  if (typeof anonymous !== "string") return null;
+  const trimmed = anonymous.trim();
+  if (trimmed.length < ANON_MIN || trimmed.length > ANON_MAX) return null;
+  const hash = createHash("sha256").update(trimmed).digest("hex").slice(0, 15);
+  return { telegramId: -BigInt(`0x${hash}`), language: "en", isTelegram: false };
+}
+
 // apps/api/src/routes/confessions.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { createHash } from "node:crypto";
 
 // apps/api/src/media.ts
 import { createHmac as createHmac2, randomUUID, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
@@ -1722,19 +1799,6 @@ var VISIBLE_COMMENT = {
 // apps/api/src/routes/confessions.ts
 function isAdmin(req) {
   return activeAdmin(req).then(Boolean);
-}
-function identityFrom(req) {
-  const raw = req.headers["x-telegram-init-data"];
-  if (typeof raw === "string") {
-    const telegram = verifyInitData(raw, env.TELEGRAM_BOT_TOKEN);
-    if (telegram) return telegram;
-  }
-  const anonymous = req.headers["x-anonymous-id"];
-  if (typeof anonymous === "string" && anonymous.trim()) {
-    const hash = createHash("sha256").update(anonymous.trim()).digest("hex").slice(0, 15);
-    return { telegramId: -BigInt(`0x${hash}`), language: "en", isTelegram: false };
-  }
-  return null;
 }
 function emptyTotals() {
   return { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 };
@@ -5099,24 +5163,12 @@ var staffRoutes = async (app) => {
 };
 
 // apps/api/src/routes/profile.ts
-import { createHash as createHash2 } from "node:crypto";
 function errorShape5(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
-function identityFrom2(req) {
-  const telegram = req.headers["x-telegram-init-data"];
-  if (typeof telegram === "string") {
-    const identity = verifyInitData(telegram, env.TELEGRAM_BOT_TOKEN);
-    if (identity) return identity;
-  }
-  const anonymous = req.headers["x-anonymous-id"];
-  if (typeof anonymous !== "string" || !anonymous.trim()) return null;
-  const hash = createHash2("sha256").update(anonymous.trim()).digest("hex").slice(0, 15);
-  return { telegramId: -BigInt(`0x${hash}`), language: "en", isTelegram: false };
-}
 var profileRoutes = async (app) => {
   app.get("/alias", async (req, reply) => {
-    const identity = identityFrom2(req);
+    const identity = identityFrom(req);
     if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
@@ -5127,14 +5179,14 @@ var profileRoutes = async (app) => {
     return { alias: await ensureUsername(user.id) };
   });
   app.get("/reactions", async (req, reply) => {
-    const identity = identityFrom2(req);
+    const identity = identityFrom(req);
     if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
     if (!user) return noReactions();
     return (await reactionsReceived([user.id])).get(user.id) ?? noReactions();
   });
   app.put("/alias", async (req, reply) => {
-    const identity = identityFrom2(req);
+    const identity = identityFrom(req);
     if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
     const parsed = anonymousUsernameSchema.safeParse(req.body?.alias);
     if (!parsed.success) {
@@ -5159,13 +5211,27 @@ var profileRoutes = async (app) => {
 };
 
 // apps/api/src/server.ts
+var SENSITIVE_PREFIXES = ["/api/v1/auth", "/api/v1/staff", "/api/v1/moderation", "/api/v1/reports"];
 async function buildApp() {
-  const app = Fastify({ logger: true });
-  await app.register(cors, { origin: env.APP_ORIGINS });
+  const app = Fastify({ logger: true, trustProxy: true });
+  await app.register(cors, {
+    origin: env.APP_ORIGINS,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Telegram-Init-Data", "X-Anonymous-Id", "X-Telegram-Bot-Api-Secret-Token"]
+  });
   await app.register(jwt, { secret: env.JWT_SECRET });
   app.addHook("onRequest", (req, _reply, done) => {
     req.requestId = randomUUID3();
     done();
+  });
+  app.addHook("onSend", (req, reply, payload, done) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    const url = req.url ?? "";
+    if (SENSITIVE_PREFIXES.some((prefix) => url.startsWith(prefix))) {
+      reply.header("Cache-Control", "no-store");
+    }
+    done(null, payload);
   });
   app.setErrorHandler((err, req, reply) => {
     req.log.error(err);

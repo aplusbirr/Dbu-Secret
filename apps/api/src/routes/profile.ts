@@ -1,26 +1,13 @@
-import { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { createHash } from 'node:crypto';
+import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '@dbu/database';
 import { anonymousUsernameSchema } from '@dbu/validation';
-import { env } from '../env.js';
-import { telegramProfileData, verifyInitData } from '../telegramAuth.js';
+import { telegramProfileData } from '../telegramAuth.js';
+import { identityFrom } from '../requestIdentity.js';
 import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
 import { noReactions, reactionsReceived } from '../reactionStats.js';
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
-}
-
-function identityFrom(req: FastifyRequest) {
-  const telegram = req.headers['x-telegram-init-data'];
-  if (typeof telegram === 'string') {
-    const identity = verifyInitData(telegram, env.TELEGRAM_BOT_TOKEN);
-    if (identity) return identity;
-  }
-  const anonymous = req.headers['x-anonymous-id'];
-  if (typeof anonymous !== 'string' || !anonymous.trim()) return null;
-  const hash = createHash('sha256').update(anonymous.trim()).digest('hex').slice(0, 15);
-  return { telegramId: -BigInt(`0x${hash}`), language: 'en', isTelegram: false };
 }
 
 export const profileRoutes: FastifyPluginAsync = async (app) => {

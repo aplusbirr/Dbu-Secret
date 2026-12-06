@@ -2,10 +2,10 @@ import { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { createPendingConfession, createPublishedConfession, prisma, Prisma, readAutoPublish } from '@dbu/database';
 import { commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
-import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
+import { telegramProfileData } from '../telegramAuth.js';
+import { identityFrom } from '../requestIdentity.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
-import { createHash } from 'node:crypto';
 import {
   MediaError,
   claimUpload,
@@ -35,20 +35,6 @@ import { VISIBLE_COMMENT } from '../commentVisibility.js';
 
 function isAdmin(req: FastifyRequest): Promise<boolean> {
   return activeAdmin(req).then(Boolean);
-}
-
-function identityFrom(req: { headers: Record<string, unknown> }): TelegramIdentity | null {
-  const raw = req.headers['x-telegram-init-data'];
-  if (typeof raw === 'string') {
-    const telegram = verifyInitData(raw, env.TELEGRAM_BOT_TOKEN);
-    if (telegram) return telegram;
-  }
-  const anonymous = req.headers['x-anonymous-id'];
-  if (typeof anonymous === 'string' && anonymous.trim()) {
-    const hash = createHash('sha256').update(anonymous.trim()).digest('hex').slice(0, 15);
-    return { telegramId: -BigInt(`0x${hash}`), language: 'en', isTelegram: false };
-  }
-  return null;
 }
 
 type ReactionTotals = Record<ReactionKind, number>;

@@ -18,15 +18,31 @@ import { env } from './env.js';
 import { mediaStorage } from './media.js';
 import { backgroundMode } from './background.js';
 
-export async function buildApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: true });
+const SENSITIVE_PREFIXES = ['/api/v1/auth', '/api/v1/staff', '/api/v1/moderation', '/api/v1/reports'];
 
-  await app.register(cors, { origin: env.APP_ORIGINS });
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: true, trustProxy: true });
+
+  await app.register(cors, {
+    origin: env.APP_ORIGINS,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Telegram-Init-Data', 'X-Anonymous-Id', 'X-Telegram-Bot-Api-Secret-Token'],
+  });
   await app.register(jwt, { secret: env.JWT_SECRET });
 
   app.addHook('onRequest', (req, _reply, done) => {
     (req as any).requestId = randomUUID();
     done();
+  });
+
+  app.addHook('onSend', (req, reply, payload, done) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const url = req.url ?? '';
+    if (SENSITIVE_PREFIXES.some((prefix) => url.startsWith(prefix))) {
+      reply.header('Cache-Control', 'no-store');
+    }
+    done(null, payload);
   });
 
   app.setErrorHandler((err, req, reply) => {
