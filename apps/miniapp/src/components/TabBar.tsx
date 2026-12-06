@@ -15,7 +15,10 @@ interface Props {
 export function TabBar({ tab, onChange, onCompose, lang, avatarLook }: Props) {
   const label = (en: string, am: string) => (lang === 'am' ? am : en);
   return (
-    <nav className="tabbar" aria-label="Main">
+    <nav className="tabbar" data-tab={tab} aria-label="Main">
+      <span className="tabbar-rail" aria-hidden="true">
+        <span className="tabbar-indicator" />
+      </span>
       <button
         type="button"
         className="tab"

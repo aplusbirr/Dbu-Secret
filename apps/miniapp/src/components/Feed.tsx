@@ -194,7 +194,7 @@ export function Feed({
     const focus = linkFocus(shown, focusNumber, linkLookup);
     if (focus.kind === 'wait') return;
     if (focus.kind === 'missing') {
-      onToast(lang === 'am' ? 'ይህ ኑዛዜ ከአሁን በኋላ አይገኝም።' : 'That confession is no longer available.');
+      onToast(lang === 'am' ? 'ይህ ምስጢር ከአሁን በኋላ አይገኝም።' : 'That confession is no longer available.');
       onFocusHandled?.();
       return;
     }
@@ -573,7 +573,7 @@ export function Feed({
             <p className="empty-title">
               {trimmedQuery
                 ? lang === 'am'
-                  ? 'የሚዛመድ ኑዛዜ አልተገኘም።'
+                  ? 'የሚዛመድ ምስጢር አልተገኘም።'
                   : 'No matching confessions.'
                 : sort === 'saved'
                   ? lang === 'am'

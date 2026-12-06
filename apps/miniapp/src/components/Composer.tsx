@@ -17,7 +17,7 @@ import {
 } from '../api';
 import { postingLimitMessage } from '../postingLimit';
 import { haptic, inTelegram, setClosingConfirmation, useTelegramBack, webApp } from '../telegram';
-import { IconCheck, IconClose, IconLock, IconSend } from './Icons';
+import { CategoryIcon, IconCheck, IconClose, IconPencil, IconSend, IconShield, IconSparkle, IconTrash } from './Icons';
 import { validateAttachment } from '../media';
 import { ConfessionMedia } from './ConfessionMedia';
 
@@ -28,10 +28,11 @@ interface Props {
   lang: 'en' | 'am';
   initialCategory?: string | null;
   onClose: () => void;
+  onBackToFeed?: () => void;
   onSent?: () => void;
 }
 
-export function Composer({ lang, initialCategory = null, onClose, onSent }: Props) {
+export function Composer({ lang, initialCategory = null, onClose, onBackToFeed, onSent }: Props) {
   const [initialDraft] = useState(() => readComposerDraft());
   const [text, setText] = useState(() => initialDraft?.text ?? '');
   const [category, setCategory] = useState<string | null>(
@@ -262,32 +263,56 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                 </p>
               </>
             )}
-            <button type="button" className="primary" autoFocus onClick={onClose}>
+            <button type="button" className="primary" autoFocus onClick={onBackToFeed ?? onClose}>
               {lang === 'am' ? 'ወደ ዜና ተመለስ' : 'Back to feed'}
             </button>
           </div>
         ) : (
           <>
-            <div className="sheet-head">
-              <button type="button" className="icon-btn" disabled={sending} onClick={onClose} aria-label="Close" autoFocus>
-                <IconClose width={19} height={19} />
+            <div className="sheet-head cx-head">
+              <button type="button" className="icon-btn cx-close-btn" disabled={sending} onClick={onClose} aria-label="Close" autoFocus>
+                <IconClose width={18} height={18} />
               </button>
-              <span className="sheet-title">{lang === 'am' ? 'አዲስ ማሳወቂያ' : 'New confession'}</span>
-              <span className="sheet-anon-note">
-                <IconLock width={13} height={13} />
+              <div className="cx-head-title">
+                <span className="cx-head-badge" aria-hidden="true">
+                  <IconPencil width={14} height={14} />
+                </span>
+                <span className="sheet-title">{lang === 'am' ? 'አዲስ ማሳወቂያ' : 'New confession'}</span>
+              </div>
+              <span className="sheet-anon-note cx-anon-pill">
+                <IconShield width={13} height={13} />
                 <span>{lang === 'am' ? 'ስም-አልባ' : 'Anonymous'}</span>
               </span>
             </div>
 
-            <div className="sheet-body">
-              <div className="field composer-field">
+            <div className="sheet-body cx-body">
+              <div className="field composer-field cx-editor-card">
+                <div className="cx-editor-top">
+                  <span className="cx-editor-kicker">
+                    <IconSparkle width={13} height={13} />
+                    <span>{lang === 'am' ? 'በነጻነት ይጻፉ' : 'Share honestly'}</span>
+                  </span>
+                  <span
+                    className="cx-ready-pill"
+                    data-ready={remaining <= 0 || Boolean(attachment) || undefined}
+                  >
+                    {remaining <= 0 || attachment ? (
+                      <>
+                        <IconCheck width={12} height={12} />
+                        <span>{lang === 'am' ? 'ዝግጁ' : 'Ready'}</span>
+                      </>
+                    ) : (
+                      <span>{lang === 'am' ? `${trimmed.length}/${MIN}` : `${trimmed.length}/${MIN} min`}</span>
+                    )}
+                  </span>
+                </div>
                 <textarea
                   ref={areaRef}
                   value={text}
                   disabled={sending}
                   maxLength={MAX}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder={lang === 'am' ? 'መግለጫ ጻፍ… ፎቶ ወይም ቪዲዮ ካከሉ ጽሑፉ አማራጭ ነው።' : 'Add a caption… it’s optional when you attach a photo or video.'}
+                  placeholder={lang === 'am' ? 'መግለጫ ጻፍ… ፎቶ ወይም ቪዲዮ ካከሉ ጽሑፉ አማራጭ ነው።' : 'What is on your mind? Add a photo or video too if you want…'}
                   aria-label="Confession text"
                   aria-describedby="caption-help"
                   style={{ height: areaHeight }}
@@ -296,14 +321,15 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                 <input ref={videoRef} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mov" aria-label="Choose video" onChange={(e) => { selectAttachment(e.target.files?.[0]); e.target.value = ''; }} />
                 <div className="cx-tools">
                   <button type="button" className="cx-tool" disabled={sending} onClick={() => imageRef.current?.click()} title={lang === 'am' ? 'JPG, PNG, WebP, GIF · እስከ 10 MB' : 'JPG, PNG, WebP, GIF · up to 10 MB'}>
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>
                     <span>{lang === 'am' ? 'ፎቶ' : 'Photo'}</span>
+                    <small>10 MB</small>
                   </button>
                   <button type="button" className="cx-tool" disabled={sending} onClick={() => videoRef.current?.click()} title={lang === 'am' ? 'MP4, MOV, WebM · እስከ 20 MB' : 'MP4, MOV, WebM · up to 20 MB'}>
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3.5"/><path d="m10.5 9.5 4 2.5-4 2.5z"/></svg>
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3.5"/><path d="m10.5 9.5 4 2.5-4 2.5z"/></svg>
                     <span>{lang === 'am' ? 'ቪዲዮ' : 'Video'}</span>
+                    <small>20 MB</small>
                   </button>
-                  <span className="cx-tools-note">{lang === 'am' ? 'ፎቶ እስከ 10 MB · ቪዲዮ እስከ 20 MB' : 'Photo ≤ 10 MB · Video ≤ 20 MB'}</span>
                 </div>
                 {attachment && preview && (
                   <div className="attachment-preview">
@@ -351,7 +377,7 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                     {(restoredDraft || text.trim().length > 0) && (
                       <button
                         type="button"
-                        className="draft-clear-btn"
+                        className="draft-clear-btn cx-clear-btn"
                         disabled={sending}
                         onClick={() => {
                           haptic('tap');
@@ -361,9 +387,12 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                           setRestoredDraft(false);
                         }}
                       >
-                        {restoredDraft
-                          ? (lang === 'am' ? 'ረቂቅ አጽዳ' : 'Clear draft')
-                          : (lang === 'am' ? 'አጽዳ' : 'Clear')}
+                        <IconTrash width={13} height={13} />
+                        <span>
+                          {restoredDraft
+                            ? (lang === 'am' ? 'ረቂቅ አጽዳ' : 'Clear draft')
+                            : (lang === 'am' ? 'አጽዳ' : 'Clear')}
+                        </span>
                       </button>
                     )}
                     <span className="field-counter" data-limit={trimmed.length >= MAX - 200 || undefined}>
@@ -390,7 +419,9 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                     aria-pressed={category === c.slug}
                     onClick={() => { haptic('tap'); setCategory(category === c.slug ? null : c.slug); }}
                   >
-                    <i className="cat-dot" aria-hidden="true" />
+                    <span className="cx-cat-icon" aria-hidden="true">
+                      <CategoryIcon slug={c.slug} width={14} height={14} />
+                    </span>
                     <span>{lang === 'am' ? c.am : c.en}</span>
                     {c.mature && <b className="cat-18">18+</b>}
                   </button>
@@ -409,7 +440,9 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
               )}
 
               <div className="cx-privacy">
-                <IconLock width={16} height={16} />
+                <span className="cx-privacy-badge" aria-hidden="true">
+                  <IconShield width={16} height={16} />
+                </span>
                 <p>
                   <strong>{lang === 'am' ? 'የቴሌግራም ስምህ፣ ፎቶህ እና መታወቂያህ አይታተሙም።' : 'Your Telegram name, photo and ID are never shown.'}</strong>
                   <span>{lang === 'am' ? 'ስም አይጥቀስ · ማስፈራሪያ አይፈቀድም · ችግር ያለበትን ልጥፍ አሳውቅ' : 'No names · No threats · Report problem posts'}</span>
@@ -421,9 +454,9 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
 
             <div className="sheet-foot">
               <button type="button" className="ghost" disabled={sending} onClick={onClose}>{lang === 'am' ? 'ሰርዝ' : 'Cancel'}</button>
-              <button type="button" className="primary" disabled={!valid} onClick={() => void submit()} data-busy={sending}>
+              <button type="button" className="primary" disabled={!valid} onClick={() => void submit()} data-busy={sending} aria-busy={sending}>
                 {sending ? <span className="spinner" aria-hidden="true" /> : <IconSend width={17} height={17} />}
-                <span role="status">{sending ? sendingLabel : sendLabel}</span>
+                <span>{sending ? sendingLabel : sendLabel}</span>
               </button>
             </div>
           </>

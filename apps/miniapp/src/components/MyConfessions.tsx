@@ -5,7 +5,8 @@ import { ensureAvatarLook, resolveThreadPersonas } from '../avatar';
 import { haptic, tgUser, useTelegramBack } from '../telegram';
 import { IconClose, IconComment, IconPencil } from './Icons';
 import { CommentsSheet } from './CommentsSheet';
-import { deleteConfession, editConfession, fetchMyConfessionStatuses } from '../api';
+import { deleteConfession, editConfession, failureNote, fetchMyConfessionStatuses } from '../api';
+import { confessionRefusals } from '../commentRefusals';
 import { usesDeviceComments } from '../commentThread';
 import { commentCountsFrom, mergeServerStatuses } from '../ownStatus';
 
@@ -64,12 +65,12 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
 
   const t = lang === 'am'
     ? {
-        title: 'የእኔ ኑዛዜዎች',
+        title: 'የእኔ ምስጢሮች',
         sub: (n: number) => `${n} በዚህ መሣሪያ ተልኳል · ሁኔታና አስተያየቶች`,
         close: 'ዘጋ',
-        empty: 'እስካሁን ኑዛዜ አልላኩም',
-        emptyHint: 'የላኩት ኑዛዜ ከህትመት ሁኔታውና ከአስተያየቶቹ ጋር በዚህ ይታያል።',
-        compose: 'ኑዛዜ ጻፍ',
+        empty: 'እስካሁን ምስጢር አልላኩም',
+        emptyHint: 'የላኩት ምስጢር ከህትመት ሁኔታውና ከአስተያየቶቹ ጋር በዚህ ይታያል።',
+        compose: 'ምስጢር ጻፍ',
         pending: 'በግምገማ ላይ',
         published: 'ታትሟል',
         rejected: 'አልታተመም',
@@ -77,7 +78,9 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         save: 'አስቀምጥ',
         cancel: 'ተው',
         delete: 'ሰርዝ',
-        confirmDelete: 'ይህን ኑዛዜ ሰርዝ? ከሁሉም ሰው ዜና ይወገዳል።',
+        confirmDelete: 'ይህን ምስጢር ሰርዝ? ከሁሉም ሰው ዜና ይወገዳል።',
+        updateFailed: 'ማስተካከሉ አልተሳካም። እንደገና ይሞክሩ።',
+        deleteFailed: 'መሰረዙ አልተሳካም። እንደገና ይሞክሩ።',
         attachment: '📎 ፎቶ/ቪዲዮ ተያይዟል',
         comments: (n: number) => (n === 0 ? 'አስተያየት የለም' : `${n} አስተያየቶች`),
         open: 'አስተያየቶችን ክፈት',
@@ -99,6 +102,8 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         cancel: 'Cancel',
         delete: 'Delete',
         confirmDelete: 'Delete this confession? It will be removed from the app for everyone.',
+        updateFailed: 'Could not update the confession. Try again.',
+        deleteFailed: 'Could not delete the confession. Try again.',
         attachment: '📎 Photo/video attached',
         comments: (n: number) => (n === 0 ? 'No comments' : n === 1 ? '1 comment' : `${n} comments`),
         open: 'Open comments',
@@ -134,7 +139,8 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
       setPosts(readOwnConfessions());
       setEditingId(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update confession.');
+      // The server's reason, in the reader's language where the app knows it.
+      setError(failureNote(cause, t.updateFailed, confessionRefusals(lang)));
     } finally {
       setBusyId(null);
     }
@@ -151,7 +157,7 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
       setDeleteId(null);
       if (editingId === post.id) setEditingId(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete confession.');
+      setError(failureNote(cause, t.deleteFailed, confessionRefusals(lang)));
     } finally {
       setBusyId(null);
     }
@@ -224,7 +230,7 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                         value={editContent}
                         maxLength={10000}
                         onChange={(event) => setEditContent(event.target.value)}
-                        aria-label={lang === 'am' ? 'የኑዛዜ ጽሑፍ' : 'Confession text'}
+                        aria-label={lang === 'am' ? 'የምስጢሩ ጽሑፍ' : 'Confession text'}
                       />
                       <select
                         value={editCategory ?? ''}

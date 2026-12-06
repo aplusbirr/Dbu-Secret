@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commentRefusals } from '../apps/miniapp/src/commentRefusals';
+import { commentRefusals, confessionRefusals } from '../apps/miniapp/src/commentRefusals';
 
 // Every code the comment endpoints refuse with (apps/api/src/routes/confessions.ts).
 const CODES = ['unauthorized', 'banned', 'not_found', 'forbidden', 'validation_error', 'comment_rate_limited'];
@@ -14,5 +14,20 @@ describe("comment refusals in the reader's language", () => {
     expect(commentRefusals('en')).toEqual({
       comment_rate_limited: "You're commenting very fast. Wait a moment, then send it again.",
     });
+  });
+});
+
+describe("My confessions refusals in the reader's language", () => {
+  // Every code editing or deleting your own confession refuses with (PATCH and DELETE /confessions/:id).
+  const OWN_CODES = ['unauthorized', 'not_found', 'validation_error', 'not_editable', 'not_deletable'];
+
+  it('has Amharic words for every refusal', () => {
+    const am = confessionRefusals('am');
+    for (const code of OWN_CODES) expect(am[code], code).toMatch(/[ሀ-፿]/);
+    expect(Object.values(am).join(' ')).not.toContain('ኑዛዜ');
+  });
+
+  it("keeps the server's English sentences", () => {
+    expect(confessionRefusals('en')).toEqual({});
   });
 });

@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMMENT_MAX_LENGTH } from '@dbu/types';
 import {
   COMMENT_MAX,
+  deleteConfession,
   deleteRemoteComment,
   editComment,
+  editConfession,
   failureNote,
   loadComments,
   postComment,
@@ -12,7 +14,19 @@ import {
 } from '../apps/miniapp/src/api';
 
 function respond(body: unknown, status = 200) {
-  const fetchMock = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  // Like a real Response, each answer's body can be read once.
+  const fetchMock = vi.fn().mockImplementation(async () => {
+    let read = false;
+    return {
+      ok: status < 400,
+      status,
+      json: async () => {
+        if (read) throw new TypeError('Body has already been consumed.');
+        read = true;
+        return body;
+      },
+    };
+  });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
@@ -239,6 +253,21 @@ describe('the comment client', () => {
     // A crash with no reason shows the app's own words.
     respond(null, 500);
     const crashed = await editComment('conf-1', 'c-1', 'Better.').catch((error: unknown) => error);
+    expect(failureNote(crashed, 'Failed')).toBe('Failed');
+  });
+
+  it('keeps the reason and its code when editing or deleting your own confession is refused', async () => {
+    respond({ error: { code: 'not_editable', message: 'This confession is no longer awaiting review.' } }, 409);
+    const edit = await editConfession('conf-1', { content: 'A longer confession text.', categorySlug: 'study' }).catch((error: unknown) => error);
+    expect(failureNote(edit, 'Failed')).toBe('This confession is no longer awaiting review.');
+    expect(failureNote(edit, 'Failed', { not_editable: 'አይስተካከልም' })).toBe('አይስተካከልም');
+
+    respond({ error: { code: 'not_deletable', message: 'This confession can no longer be deleted.' } }, 409);
+    const removal = await deleteConfession('conf-1').catch((error: unknown) => error);
+    expect(failureNote(removal, 'Failed', { not_deletable: 'አይሰረዝም' })).toBe('አይሰረዝም');
+
+    respond(null, 500);
+    const crashed = await deleteConfession('conf-1').catch((error: unknown) => error);
     expect(failureNote(crashed, 'Failed')).toBe('Failed');
   });
 });

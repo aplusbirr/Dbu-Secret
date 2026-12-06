@@ -180,3 +180,101 @@ export const IconEyeOff = (p: P) => (
     <path d="M10 10a2.8 2.8 0 0 0 4 4" />
   </S>
 );
+
+export function CategoryIcon({ slug, ...p }: P & { slug: string }) {
+  switch (slug) {
+    case 'crush':
+      return (
+        <S {...p}>
+          <path d="M12 20s-7-4.1-7-8.8A4.1 4.1 0 0 1 12 8.5a4.1 4.1 0 0 1 7 2.7C19 15.9 12 20 12 20Z" />
+          <path d="M18.5 3.5v3M17 5h3" />
+        </S>
+      );
+    case 'love-relationships':
+      return (
+        <S {...p}>
+          <path d="M8.5 18.5S3 15 3 10.7a3.2 3.2 0 0 1 5.5-2.1 3.2 3.2 0 0 1 5.5 2.1c0 4.3-5.5 7.8-5.5 7.8Z" />
+          <path d="M15.8 14.5c2.7-1.7 5.2-3.8 5.2-6.3a2.6 2.6 0 0 0-4.4-1.8" />
+        </S>
+      );
+    case 'sex':
+      return (
+        <S {...p}>
+          <path d="M12 3s5 4 5 9a5 5 0 0 1-10 0c0-2 1-3.5 2-5 .5 1.5 1.5 2.5 2.5 3 .8-2.5.5-5 .5-7Z" />
+        </S>
+      );
+    case 'friendship':
+      return (
+        <S {...p}>
+          <circle cx="9" cy="8.5" r="3" />
+          <path d="M3.5 19c.7-2.8 2.7-4.3 5.5-4.3s4.8 1.5 5.5 4.3" />
+          <circle cx="16.5" cy="9.5" r="2.3" />
+          <path d="M16 14.8c2 .3 3.7 1.5 4.5 3.7" />
+        </S>
+      );
+    case 'school':
+      return (
+        <S {...p}>
+          <path d="m2.5 9.5 9.5-4 9.5 4-9.5 4-9.5-4Z" />
+          <path d="M6.5 11.3V16c0 1.6 2.5 2.8 5.5 2.8s5.5-1.2 5.5-2.8v-4.7" />
+          <path d="M21.5 10v5" />
+        </S>
+      );
+    case 'career':
+      return (
+        <S {...p}>
+          <rect x="3.5" y="7" width="17" height="12" rx="2.5" />
+          <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" />
+          <path d="M3.5 12h17" />
+        </S>
+      );
+    case 'personal':
+      return (
+        <S {...p}>
+          <path d="M12 20v-9" />
+          <path d="M12 12c-4.5 0-7-2.5-7-6.5 4.5 0 7 2.5 7 6.5Z" />
+          <path d="M12 14c4.5 0 7-2.5 7-6.5-4.5 0-7 2.5-7 6.5Z" />
+        </S>
+      );
+    case 'family':
+      return (
+        <S {...p}>
+          <path d="M4 10.5 12 4l8 6.5" />
+          <path d="M6 9.5V20h12V9.5" />
+          <path d="M10 20v-5.5h4V20" />
+        </S>
+      );
+    case 'money':
+      return (
+        <S {...p}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 1.9 0 2.4 5 1.3 5 3.9 0 1.2-1.1 2.2-2.6 2.2-1.2 0-2.2-.5-2.7-1.4" />
+          <path d="M12 6.5v1.3M12 16.2v1.3" />
+        </S>
+      );
+    case 'faith':
+      return (
+        <S {...p}>
+          <path d="M12 3v18M7.5 8.5h9" />
+          <circle cx="12" cy="8.5" r="2.2" />
+        </S>
+      );
+    case 'funny':
+      return (
+        <S {...p}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M8 13.8a4.3 4.3 0 0 0 8 0H8Z" />
+          <path d="M9 9.5h.01M15 9.5h.01" strokeWidth="2.6" />
+        </S>
+      );
+    case 'other':
+    default:
+      return (
+        <S {...p}>
+          <path d="M12 4 4.5 8 12 12l7.5-4L12 4Z" />
+          <path d="m4.5 12 7.5 4 7.5-4" />
+          <path d="m4.5 16 7.5 4 7.5-4" />
+        </S>
+      );
+  }
+}

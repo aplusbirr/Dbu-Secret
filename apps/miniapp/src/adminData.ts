@@ -184,7 +184,7 @@ export const broadcastTemplates: BroadcastTemplate[] = [
     labelEn: 'Finals hours',
     labelAm: 'የፈተና ሰዓት',
     textEn: 'Finals week update: DBU Secret stays open 24/7. Moderators review overnight submissions first thing at 07:00.',
-    textAm: 'የፈተና ሳምንት ማሳሰቢያ፡ DBU ምስጢሮች 24/7 ክፍት ነው። በሌሊት የሚላኩ ኑዛዜዎች ጠዋት 1፡00 ላይ ይገመገማሉ።',
+    textAm: 'የፈተና ሳምንት ማሳሰቢያ፡ DBU ምስጢሮች 24/7 ክፍት ነው። በሌሊት የሚላኩ ምስጢሮች ጠዋት 1፡00 ላይ ይገመገማሉ።',
     pinned: true,
     silent: false,
   },

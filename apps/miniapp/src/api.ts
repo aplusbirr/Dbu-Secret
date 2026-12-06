@@ -406,10 +406,7 @@ export async function editConfession(
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: JSON.stringify(input),
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not update confession (${res.status}).`);
-  }
+  if (!res.ok) throw await problem(res, `Could not update confession (${res.status}).`);
 }
 
 export async function deleteConfession(confessionId: string): Promise<void> {
@@ -417,10 +414,7 @@ export async function deleteConfession(confessionId: string): Promise<void> {
     method: 'DELETE',
     headers: authHeaders(),
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Could not delete confession (${res.status}).`);
-  }
+  if (!res.ok) throw await problem(res, `Could not delete confession (${res.status}).`);
 }
 
 export interface ReactionResult {

@@ -64,6 +64,10 @@ export default defineConfig({
     hmr: process.env.DISABLE_HMR !== 'true',
     proxy: {
       '/api': 'http://localhost:4000',
+      '/admin': {
+        target: 'http://localhost:5173',
+        ws: true,
+      },
     },
   },
 });

@@ -20,7 +20,7 @@ export type AvatarPatternId = 'glow' | 'rings' | 'grid' | 'waves' | 'rays' | 'st
 
 export type AvatarFrameId = 'squircle' | 'circle' | 'ring' | 'prism';
 
-export type AvatarCategory = 'wild' | 'celestial' | 'campus' | 'nature';
+export type AvatarCategory = 'people' | 'heritage' | 'wild' | 'celestial' | 'campus' | 'nature';
 
 export interface AvatarCharacter {
   emoji: string;
@@ -91,6 +91,24 @@ export const AVATAR_FRAMES: AvatarFrame[] = [
 ];
 
 export const AVATAR_CHARACTERS: AvatarCharacter[] = [
+  // Students & Moods (10)
+  { emoji: '👩🏽', label: 'Girl', am: 'ሴት', category: 'people' },
+  { emoji: '👩🏾', label: 'Braids', am: 'ሹሩባ', category: 'people' },
+  { emoji: '👩🏽‍🎓', label: 'Campus Girl', am: 'ተማሪ ሴት', category: 'people' },
+  { emoji: '👨🏽', label: 'Boy', am: 'ወንድ', category: 'people' },
+  { emoji: '👨🏾', label: 'Cool Guy', am: 'ወጣት', category: 'people' },
+  { emoji: '👨🏽‍🎓', label: 'Campus Boy', am: 'ተማሪ ወንድ', category: 'people' },
+  { emoji: '😈', label: 'Devil', am: 'ተንኮለኛ', category: 'people' },
+  { emoji: '😇', label: 'Angel', am: 'ንጹሕ', category: 'people' },
+  { emoji: '🥷', label: 'Stealth', am: 'ድብቅ', category: 'people' },
+  { emoji: '👻', label: 'Ghost', am: 'መንፈስ', category: 'people' },
+  // Ethiopian & Orthodox Heritage (6)
+  { emoji: '✝️', label: 'Meskel Cross', am: 'መስቀል', category: 'heritage' },
+  { emoji: '⛪', label: 'Church', am: 'ቤተ ክርስቲያን', category: 'heritage' },
+  { emoji: '🫖', label: 'Jebena', am: 'ጀበና', category: 'heritage' },
+  { emoji: '🥁', label: 'Kebero', am: 'ከበሮ', category: 'heritage' },
+  { emoji: '📜', label: 'Brana', am: 'ብራና', category: 'heritage' },
+  { emoji: '👑', label: 'Crown', am: 'ዘውድ', category: 'heritage' },
   // Wild (16)
   { emoji: '🦊', label: 'Fox', am: 'ቀበሮ', category: 'wild' },
   { emoji: '🦉', label: 'Owl', am: 'ጉጉት', category: 'wild' },
@@ -158,6 +176,10 @@ export function patternById(id: AvatarPatternId): AvatarPattern {
 
 export function frameById(id: AvatarFrameId): AvatarFrame {
   return AVATAR_FRAMES.find((frame) => frame.id === id) ?? AVATAR_FRAMES[0]!;
+}
+
+export function characterByEmoji(emoji: string): AvatarCharacter {
+  return AVATAR_CHARACTERS.find((item) => item.emoji === emoji) ?? AVATAR_CHARACTERS[0]!;
 }
 
 function isThemeId(value: unknown): value is AvatarThemeId {

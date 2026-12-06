@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './styles.css';
 import './refresh.css';
 import { Feed } from './components/Feed';
 import { TabBar, type Tab } from './components/TabBar';
+import { UserAvatar } from './components/UserAvatar';
 import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
@@ -105,6 +106,35 @@ export default function App() {
   const [feedNonce, setFeedNonce] = useState(0);
   const toastTimer = useRef<number | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const desktopNavRef = useRef<HTMLElement>(null);
+  const desktopTabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({
+    feed: null,
+    explore: null,
+    profile: null,
+  });
+  const [navPill, setNavPill] = useState<{ x: number; w: number; ready: boolean }>({
+    x: 0,
+    w: 0,
+    ready: false,
+  });
+
+  useLayoutEffect(() => {
+    const syncNavPill = () => {
+      const nav = desktopNavRef.current;
+      const active = desktopTabRefs.current[tab];
+      if (!nav || !active || active.offsetWidth === 0) return;
+      setNavPill({ x: active.offsetLeft, w: active.offsetWidth, ready: true });
+    };
+    syncNavPill();
+    window.addEventListener('resize', syncNavPill);
+    const nav = desktopNavRef.current;
+    const observer = typeof ResizeObserver !== 'undefined' && nav ? new ResizeObserver(syncNavPill) : null;
+    if (observer && nav) observer.observe(nav);
+    return () => {
+      window.removeEventListener('resize', syncNavPill);
+      observer?.disconnect();
+    };
+  }, [tab, lang]);
 
   useEffect(() => {
     const cleanup = initTelegram();
@@ -161,13 +191,13 @@ export default function App() {
     setComposing(true);
   };
 
-  // Staff only: moderators are listed in VITE_ADMIN_IDS. Outside Telegram the
-  // panel is visible so the flow can be reviewed in a normal browser.
+  // Staff only: moderators are listed in VITE_ADMIN_IDS inside Telegram.
+  // Browser visitors use the dedicated /admin console directly.
   const adminIds = (import.meta.env.VITE_ADMIN_IDS ?? '')
     .split(',')
     .map((id) => id.trim())
     .filter(Boolean);
-  const isAdmin = !inTelegram || adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
+  const isAdmin = inTelegram && adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
   const initialPrivacyView = new URLSearchParams(window.location.search).get('view');
   const initialPrivacyTab = initialPrivacyView === 'privacy'
     ? 'identity'
@@ -195,8 +225,20 @@ export default function App() {
             </span>
           </a>
 
-          <nav className="desktop-nav" aria-label={lang === 'am' ? 'ዋና መዳሰሻ' : 'Primary navigation'}>
+          <nav ref={desktopNavRef} className="desktop-nav" aria-label={lang === 'am' ? 'ዋና መዳሰሻ' : 'Primary navigation'}>
+            <span
+              className="desktop-nav-indicator"
+              aria-hidden="true"
+              data-ready={navPill.ready || undefined}
+              style={{
+                width: `${navPill.w}px`,
+                transform: `translate3d(${navPill.x}px, 0, 0)`,
+              }}
+            />
             <button
+              ref={(el) => {
+                desktopTabRefs.current.feed = el;
+              }}
               type="button"
               className="desktop-nav-btn"
               data-active={tab === 'feed'}
@@ -207,6 +249,9 @@ export default function App() {
               <span>{lang === 'am' ? 'ዜና' : 'Feed'}</span>
             </button>
             <button
+              ref={(el) => {
+                desktopTabRefs.current.explore = el;
+              }}
               type="button"
               className="desktop-nav-btn"
               data-active={tab === 'explore'}
@@ -217,13 +262,22 @@ export default function App() {
               <span>{lang === 'am' ? 'ምድብ' : 'Browse'}</span>
             </button>
             <button
+              ref={(el) => {
+                desktopTabRefs.current.profile = el;
+              }}
               type="button"
               className="desktop-nav-btn"
               data-active={tab === 'profile'}
               aria-current={tab === 'profile' ? 'page' : undefined}
               onClick={() => changeTab('profile')}
             >
-              <IconUser width={16} height={16} />
+              {myLook ? (
+                <span className="desktop-nav-avatar" aria-hidden="true">
+                  <UserAvatar look={myLook} size="xs" />
+                </span>
+              ) : (
+                <IconUser width={16} height={16} />
+              )}
               <span>{lang === 'am' ? 'እኔ' : 'You'}</span>
             </button>
             <button
@@ -319,6 +373,7 @@ export default function App() {
           {tab === 'profile' && (
             <Profile
               lang={lang}
+              refreshKey={feedNonce}
               onLang={setLang}
               onToast={showToast}
               onCompose={() => openCompose()}
@@ -342,6 +397,11 @@ export default function App() {
             setComposing(false);
             setComposeCategory(null);
           }}
+          onBackToFeed={() => {
+            setComposing(false);
+            setComposeCategory(null);
+            changeTab('feed');
+          }}
           onSent={() => {
             setFeedNonce((n) => n + 1);
           }}
@@ -351,6 +411,7 @@ export default function App() {
       {adminOpen && (
         <Admin
           lang={lang}
+          theme={theme}
           onClose={() => setAdminOpen(false)}
           onToast={showToast}
           onFeedChange={() => setFeedNonce((n) => n + 1)}

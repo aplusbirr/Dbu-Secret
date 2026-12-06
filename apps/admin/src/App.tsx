@@ -804,11 +804,18 @@ function TelegramAccountPanel({
 }
 
 export default function App() {
+  const initialParams = new URLSearchParams(window.location.search);
+  const paramTheme = initialParams.get('theme');
+  const paramLang = initialParams.get('lang');
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light',
-  );
-  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem(LANG_KEY) === 'am' ? 'am' : 'en'));
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (paramTheme === 'dark' || paramTheme === 'light') return paramTheme;
+    return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+  });
+  const [lang, setLang] = useState<Lang>(() => {
+    if (paramLang === 'am' || paramLang === 'en') return paramLang;
+    return localStorage.getItem(LANG_KEY) === 'am' ? 'am' : 'en';
+  });
   /* Memoized handlers read the current language from here, so their toasts follow a language switch. */
   const langRef = useRef<Lang>(lang);
   langRef.current = lang;
@@ -919,7 +926,6 @@ export default function App() {
   const toastTimerRef = useRef<number | undefined>(undefined);
   const notifBoxRef = useRef<HTMLDivElement>(null);
   const broadcastAbortRef = useRef<AbortController | null>(null);
-  const initialParams = new URLSearchParams(window.location.search);
   const pendingReviewIdRef = useRef<string | null>(initialParams.get('review'));
   const pendingReviewActionRef = useRef<'publish' | 'reject' | null>(
     initialParams.get('reviewAction') === 'publish' || initialParams.get('reviewAction') === 'reject'

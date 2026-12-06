@@ -43,6 +43,7 @@ import {
 
 interface Props {
   lang: 'en' | 'am';
+  refreshKey?: number;
   onLang: (lang: 'en' | 'am') => void;
   onToast: (message: string) => void;
   onCompose: () => void;
@@ -51,7 +52,7 @@ interface Props {
   initialPrivacyTab?: 'identity' | 'rules' | null;
 }
 
-export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin, initialPrivacyTab = null }: Props) {
+export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAdmin, onOpenAdmin, initialPrivacyTab = null }: Props) {
   const fallbackName = lang === 'am' ? 'አስተዋጽኦ አድራጊ' : 'Anonymous student';
   const [alias, setAlias] = useState<string | null>(() => ensureAlias());
   const [look, setLook] = useState<AvatarLook>(() =>
@@ -142,8 +143,9 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
   }, [editingName]);
 
   useEffect(() => {
+    setMyPosts(readOwnConfessions());
     setSavedCount(readSavedIds().length);
-  }, [mineOpen]);
+  }, [mineOpen, refreshKey]);
 
   const name = alias ?? fallbackName;
   const handle = avatarHandle(name);
@@ -177,7 +179,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         activityGroup: 'እንቅስቃሴና ግብዣ',
         prefsGroup: 'ምርጫዎች',
         safetyGroup: 'ግላዊነትና ደህንነት',
-        myConfessions: 'የእኔ ኑዛዜዎች',
+        myConfessions: 'የእኔ ምስጢሮች',
         myConfessionsSub: 'ሁኔታና የአስተያየት ክሮች',
         invite: 'ጓደኞችን ጋብዝ',
         invitePaused: 'በአስተዳዳሪ ተቆሟል',
@@ -193,7 +195,7 @@ export function Profile({ lang, onLang, onToast, onCompose, isAdmin, onOpenAdmin
         rules: 'የማህበረሰብ ደንቦች',
         rulesSub: 'ምን ይታተማል፣ ምን አይታተምም',
         admin: 'የግምገማ ወረፋ',
-        adminSub: 'የተላኩ ኑዛዜዎችን ገምግም',
+        adminSub: 'የተላኩ ምስጢሮችን ገምግም',
         footer: 'DBU Secret · @dbusecretbot · ደብረ ብርሃን ዩኒቨርሲቲ',
       }
     : {
