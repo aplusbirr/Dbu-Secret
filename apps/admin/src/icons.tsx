@@ -85,7 +85,17 @@ export function MoreIcon({ size }: { size?: number }) {
   );
 }
 
-export type SectionIconName = 'overview' | 'queue' | 'reports' | 'history' | 'replies' | 'users' | 'staff' | 'broadcast' | 'buttons';
+export type SectionIconName =
+  | 'overview'
+  | 'queue'
+  | 'reports'
+  | 'history'
+  | 'replies'
+  | 'users'
+  | 'staff'
+  | 'broadcast'
+  | 'buttons'
+  | 'autopost';
 
 /* One icon per console section, used in the sidebar and the phone tab bar. */
 export function SectionIcon({ name, size = 18 }: { name: SectionIconName; size?: number }) {
@@ -160,6 +170,13 @@ export function SectionIcon({ name, size = 18 }: { name: SectionIconName; size?:
           <path d="M7 13h4" />
           <path d="M13 13h4" />
           <path d="M7 17h10" />
+        </Icon>
+      );
+    case 'autopost':
+      return (
+        <Icon size={size}>
+          <rect x="2" y="7" width="20" height="10" rx="5" />
+          <circle cx="16" cy="12" r="2.5" />
         </Icon>
       );
   }

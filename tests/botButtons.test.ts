@@ -9,10 +9,14 @@ const prismaMock = vi.hoisted(() => ({
   comment: { create: vi.fn() },
   $queryRaw: vi.fn(),
   createPublishedConfession: vi.fn(),
+  createPendingConfession: vi.fn(),
+  readAutoPublish: vi.fn(),
 }));
 vi.mock('@dbu/database', () => ({
   prisma: prismaMock,
   createPublishedConfession: prismaMock.createPublishedConfession,
+  createPendingConfession: prismaMock.createPendingConfession,
+  readAutoPublish: prismaMock.readAutoPublish,
 }));
 
 import { createBot, syncBotMenu } from '../apps/bot/src/index';
@@ -123,6 +127,9 @@ beforeEach(() => {
     confession: { id: 'confession-123456' },
     number: 42,
   });
+  prismaMock.createPendingConfession.mockResolvedValue({ confession: { id: '3f2a9c1e-0000-4000-8000-000000000001' } });
+  // Most of these tests follow a post going live; the Auto-post off cases switch it off.
+  prismaMock.readAutoPublish.mockResolvedValue(true);
   prismaMock.confession.count.mockResolvedValue(5);
   prismaMock.report.count.mockResolvedValue(2);
 });
@@ -271,7 +278,7 @@ describe('bot buttons', () => {
     await bot.handleUpdate(callbackUpdate(3, 5, 'confession:confirm:crush', DRAFT) as never);
 
     expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(1);
-    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already published');
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent');
   });
 
   it('leaves a way to start again after cancelling', async () => {
@@ -338,7 +345,7 @@ describe('bot buttons', () => {
     await newBot({ storage: shared }).handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
 
     expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(1);
-    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already published');
+    expect(last('answerCallbackQuery').payload.text).toBe('✅ Already sent');
   });
 
   it('lets Publish be tapped again when the first try failed', async () => {
@@ -515,7 +522,19 @@ describe('staff on Telegram', () => {
       [{ text: '🚩 Reports · 2', url: section('reports') }, { text: '🗂 History', url: section('history') }],
       [{ text: '💬 Replies', url: section('replies') }, { text: '👥 Users', url: section('users') }],
       [{ text: '📣 Broadcast', url: section('broadcast') }, { text: '🔘 Bot buttons', url: section('buttons') }],
-      [{ text: '🧑‍💼 Staff accounts', url: section('staff') }],
+      [{ text: '🧑‍💼 Staff accounts', url: section('staff') }, { text: '⚡ Auto-post · On', url: section('autopost') }],
+    ]);
+  });
+
+  it('shows the Auto-post state in the staff console', async () => {
+    prismaMock.readAutoPublish.mockResolvedValue(false);
+    await newBot().handleUpdate(messageUpdate(1, 1, '/admin') as never);
+
+    const staff = last('sendMessage');
+    expect(staff.payload.text).toContain('Auto-post: *Off*');
+    expect(keyboard(staff).at(-1)).toEqual([
+      { text: '🧑‍💼 Staff accounts', url: section('staff') },
+      { text: '⏸ Auto-post · Off', url: section('autopost') },
     ]);
   });
 
@@ -569,6 +588,71 @@ describe('staff on Telegram', () => {
     const confirmation = last('editMessageText');
     expect(confirmation.payload.text).toContain('#0042 is now live in the feed');
     expect(keyboard(confirmation)[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/?post=42' });
+  });
+});
+
+describe('Auto-post off', () => {
+  beforeEach(() => {
+    prismaMock.readAutoPublish.mockResolvedValue(false);
+  });
+
+  async function reviewDraft(bot: ReturnType<typeof newBot>) {
+    await bot.handleUpdate(messageUpdate(1, 1, '/submit') as never);
+    await bot.handleUpdate(messageUpdate(2, 2, DRAFT) as never);
+    await bot.handleUpdate(callbackUpdate(3, 3, 'cat:crush', DRAFT) as never);
+  }
+
+  it('asks for review on the review screen while Auto-post is off', async () => {
+    const bot = newBot();
+    await reviewDraft(bot);
+
+    expect(keyboard(last('editMessageText'))[0]).toEqual([
+      { text: '✅ Submit for review', callback_data: 'confession:confirm:crush' },
+    ]);
+  });
+
+  it('holds the confession for approval and says so', async () => {
+    const onConfessionPublished = vi.fn();
+    const onConfessionSubmitted = vi.fn();
+    const bot = newBot({ onConfessionPublished, onConfessionSubmitted });
+    await reviewDraft(bot);
+
+    await bot.handleUpdate(callbackUpdate(4, 3, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.createPendingConfession).toHaveBeenCalledWith({
+      content: DRAFT,
+      language: 'en',
+      authorId: 'user-1',
+      categoryId: 'cat-crush',
+    });
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
+    expect(onConfessionSubmitted).toHaveBeenCalledWith('3f2a9c1e-0000-4000-8000-000000000001');
+    expect(onConfessionPublished).not.toHaveBeenCalled();
+    const confirmation = last('editMessageText');
+    expect(confirmation.payload.text).toContain('Submission received');
+    expect(confirmation.payload.text).toContain('reviewed before publication');
+  });
+
+  it('names the review button when a waiting post hits the posting limit', async () => {
+    prismaMock.createPendingConfession.mockRejectedValueOnce(
+      Object.assign(new Error('Posting limit reached.'), { name: 'PostingLimitError', limit: 'burst', max: 3, minutes: 10 }),
+    );
+
+    await newBot().handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(last('sendMessage').payload.text).toContain('tap ✅ Submit for review again');
+  });
+
+  it('decides at the moment of sending, not when the review was shown', async () => {
+    prismaMock.readAutoPublish.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const bot = newBot();
+    await reviewDraft(bot);
+    expect(keyboard(last('editMessageText'))[0]?.[0]?.text).toBe('✅ Publish confession');
+
+    await bot.handleUpdate(callbackUpdate(4, 3, 'confession:confirm:crush', DRAFT) as never);
+
+    expect(prismaMock.createPendingConfession).toHaveBeenCalled();
+    expect(prismaMock.createPublishedConfession).not.toHaveBeenCalled();
   });
 });
 

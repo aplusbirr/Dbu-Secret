@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { categories, categoryBySlug, type Confession } from '../data';
 import { ensureAlias, readComments, readOwnConfessions, removeOwnConfession, updateOwnConfession, type OwnConfession } from '../storage';
 import { ensureAvatarLook, resolveThreadPersonas } from '../avatar';
 import { haptic, tgUser, useTelegramBack } from '../telegram';
 import { IconClose, IconComment, IconPencil } from './Icons';
 import { CommentsSheet } from './CommentsSheet';
-import { deleteConfession, editConfession } from '../api';
+import { deleteConfession, editConfession, fetchMyConfessionStatuses } from '../api';
+import { mergeServerStatuses } from '../ownStatus';
 
 interface Props {
   lang: 'en' | 'am';
@@ -41,6 +42,21 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
   const [youLook] = useState(() => ensureAvatarLook(tgUser?.id ? String(tgUser.id) : youName));
 
   useTelegramBack(!open, onClose);
+
+  // Posts an admin has approved (or rejected) since this device last looked: bring their status and number up to date.
+  useEffect(() => {
+    let active = true;
+    void fetchMyConfessionStatuses().then((server) => {
+      if (!active || server.length === 0) return;
+      const changes = mergeServerStatuses(readOwnConfessions(), server);
+      if (changes.length === 0) return;
+      for (const { id, patch } of changes) updateOwnConfession(id, patch);
+      setPosts(readOwnConfessions());
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const t = lang === 'am'
     ? {

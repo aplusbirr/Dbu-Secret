@@ -6,16 +6,23 @@ const state = vi.hoisted(() => ({
   aggregate: vi.fn(),
   recent: vi.fn(),
   create: vi.fn(),
+  setting: vi.fn(),
   order: [] as string[],
 }));
 
 vi.mock('@prisma/client', () => ({
   PrismaClient: class {
     $transaction = state.transaction;
+    $queryRaw = state.setting;
   },
 }));
 
-import { createPublishedConfession, nextConfessionNumber } from '../packages/database/src/index';
+import {
+  createPendingConfession,
+  createPublishedConfession,
+  nextConfessionNumber,
+  readAutoPublish,
+} from '../packages/database/src/index';
 
 /*
  * A transaction client that behaves like Prisma 5.22 against Postgres. pg_advisory_xact_lock returns
@@ -131,6 +138,54 @@ describe('posting limits', () => {
       max: 10,
       minutes: 24 * 60,
     });
+    expect(state.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Auto-post setting and waiting posts', () => {
+  it('reads Auto-post as off when nothing has been saved', async () => {
+    state.setting.mockResolvedValueOnce([]);
+
+    await expect(readAutoPublish()).resolves.toBe(false);
+    expect(state.setting.mock.calls[0]?.[0].join('')).toContain('bot_menu_settings');
+  });
+
+  it('reads Auto-post as on when the saved setting says so', async () => {
+    state.setting.mockResolvedValueOnce([{ config: { autoPublish: true } }]);
+
+    await expect(readAutoPublish()).resolves.toBe(true);
+  });
+
+  it('ignores a setting that is not exactly true', async () => {
+    state.setting.mockResolvedValueOnce([{ config: { autoPublish: 'yes' } }]);
+    await expect(readAutoPublish()).resolves.toBe(false);
+
+    state.setting.mockResolvedValueOnce([{ config: null }]);
+    await expect(readAutoPublish()).resolves.toBe(false);
+  });
+
+  it('treats an unreadable setting as off', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    state.setting.mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(readAutoPublish()).resolves.toBe(false);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('creates a waiting confession without a number, under the posting lock', async () => {
+    await createPendingConfession(NEW_POST);
+
+    expect(state.transaction).toHaveBeenCalledTimes(1);
+    expect(state.lock.mock.calls[0]?.[0].join('')).toContain('pg_advisory_xact_lock');
+    expect(state.order).toEqual(['lock', 'recent posts']);
+    expect(state.aggregate).not.toHaveBeenCalled();
+    expect(state.create).toHaveBeenCalledWith({ data: { ...NEW_POST, status: 'pending' } });
+  });
+
+  it('holds back a waiting confession past the burst limit', async () => {
+    state.recent.mockResolvedValueOnce([minutesAgo(1), minutesAgo(2), minutesAgo(3)]);
+
+    await expect(createPendingConfession(NEW_POST)).rejects.toMatchObject({ name: 'PostingLimitError', limit: 'burst' });
     expect(state.create).not.toHaveBeenCalled();
   });
 });

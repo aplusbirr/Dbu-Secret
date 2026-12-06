@@ -119,6 +119,32 @@ describe('the bot on Vercel', () => {
     await server.close();
   });
 
+  it('alerts admins about a confession the bot holds for review', async () => {
+    vi.resetModules();
+    state.createBot.mockClear();
+    state.inBackground.mockClear();
+    state.notifyAdminsNewSubmission.mockClear();
+    const { telegramRoutes: freshRoutes } = await import('../apps/api/src/routes/telegram');
+    const server = Fastify();
+    await server.register(freshRoutes, { prefix: '/api/v1/telegram' });
+
+    await server.inject({
+      method: 'POST',
+      url: '/api/v1/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'webhook-secret' },
+      payload: { update_id: 1 },
+    });
+
+    const options = state.createBot.mock.calls[0]?.[1] as { onConfessionSubmitted?: (confessionId: string) => void };
+    expect(options.onConfessionSubmitted).toBeTypeOf('function');
+    options.onConfessionSubmitted?.('c-9');
+
+    expect(state.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: 'c-9', source: 'bot' });
+    const adminAlert = state.notifyAdminsNewSubmission.mock.results[0]?.value;
+    expect(state.inBackground.mock.calls.some(([work]) => work === adminAlert)).toBe(true);
+    await server.close();
+  });
+
   it('refreshes the command list once when a server starts the bot, after Telegram has its answer', async () => {
     // A fresh copy of the route, as on a server that has not started the bot yet.
     vi.resetModules();

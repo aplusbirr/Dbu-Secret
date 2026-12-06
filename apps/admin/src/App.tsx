@@ -18,6 +18,7 @@ import {
 } from './icons';
 import { API, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
+import { AUTO_POST_COPY, AutoPostSection, autoPostLine } from './AutoPost';
 import {
   BlanksWarning,
   BotMenuPreview,
@@ -38,7 +39,7 @@ type NavGroupId = 'moderation' | 'people' | 'outreach';
 
 /** How the console's pages are grouped in the sidebar. */
 const NAV_GROUPS: { id: NavGroupId; sections: Section[] }[] = [
-  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies'] },
+  { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies', 'autopost'] },
   { id: 'people', sections: ['users', 'staff'] },
   { id: 'outreach', sections: ['broadcast', 'buttons'] },
 ];
@@ -906,6 +907,10 @@ export default function App() {
   });
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* Auto-post: null until loaded. The Queue shows it to every staff role; only admins can change it. */
+  const [autoPublish, setAutoPublish] = useState<boolean | null>(null);
+  const [autoPublishSaving, setAutoPublishSaving] = useState(false);
+  const [autoPublishError, setAutoPublishError] = useState<string | null>(null);
 
   const seenQueueRef = useRef<Set<string> | null>(null);
   const seenReportsRef = useRef<Set<string> | null>(null);
@@ -1840,6 +1845,63 @@ export default function App() {
     showToast(outreach.draftDeleted);
   };
 
+  useEffect(() => {
+    if (!token || (section !== 'queue' && section !== 'autopost')) return;
+    let active = true;
+    fetch(`${API}/staff/publishing`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          if (active) signOut();
+          return;
+        }
+        if (!res.ok || typeof body?.autoPublish !== 'boolean') {
+          throw new Error(body?.error?.message ?? `Could not load the Auto-post setting (${res.status})`);
+        }
+        if (active) {
+          setAutoPublish(body.autoPublish);
+          setAutoPublishError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) setAutoPublishError(err instanceof Error ? err.message : 'Could not load the Auto-post setting.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, section, sectionRefresh, signOut]);
+
+  /* The switch shows the server's answer: if saving fails, it keeps the previous state and the page says why. */
+  const changeAutoPublish = async (next: boolean) => {
+    if (!token || autoPublishSaving) return;
+    const t = AUTO_POST_COPY[langRef.current];
+    // Turning it on lets Telegram posts skip review, so an accidental tap must not do that.
+    if (next && !window.confirm(t.confirmOn)) return;
+    setAutoPublishSaving(true);
+    setAutoPublishError(null);
+    try {
+      const res = await fetch(`${API}/staff/publishing`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ autoPublish: next }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok || typeof body?.autoPublish !== 'boolean') {
+        throw new Error(body?.error?.message ?? `Could not save Auto-post (${res.status})`);
+      }
+      setAutoPublish(body.autoPublish);
+      showToast(body.autoPublish ? t.savedOn : t.savedOff);
+    } catch (err) {
+      setAutoPublishError(err instanceof Error ? err.message : 'Could not save Auto-post.');
+    } finally {
+      setAutoPublishSaving(false);
+    }
+  };
+
   const updateBotMenuButton = (id: BotMenuButtonId, changes: Partial<BotMenuButton>) => {
     setBotMenuConfig((current) => ({
       buttons: current.buttons.map((button) => button.id === id ? { ...button, ...changes } : button),
@@ -2123,7 +2185,7 @@ export default function App() {
         password: 'የይለፍ ቃል',
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
-        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች' },
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች', autopost: 'ራስ-ሰር ማተም' },
         sectionSubs: {
           overview: 'አሁን የእርስዎን ትኩረት የሚሹ ጉዳዮች',
           queue: 'ከመታተማቸው በፊት ኑዛዜዎችን ይገምግሙ',
@@ -2134,6 +2196,7 @@ export default function App() {
           staff: 'አወያዮች፣ አስተዳዳሪዎች እና መዳረሻቸው',
           broadcast: 'በቦቱ በኩል ለተማሪዎች መልእክት ይላኩ',
           buttons: 'የቦቱን ምናሌ ቁልፎች ያስተካክሉ',
+          autopost: 'ኑዛዜዎች ከመታየታቸው በፊት ማጽደቅ ያስፈልጋቸው እንደሆነ ይምረጡ',
         },
         navGroups: { moderation: 'ቁጥጥር', people: 'ሰዎች', outreach: 'ግንኙነት' },
         consoleName: 'የአስተዳዳሪ ማዕከል',
@@ -2157,6 +2220,7 @@ export default function App() {
         openQueue: 'ሰልፉን ክፈት',
         openReports: 'ሪፖርቶችን ክፈት',
         slaLine: (v: string) => `ረጅም ቆይታ ${v} · ግብ፦ ከ1 ሰዓት በታች`,
+        changeAutoPost: 'ቀይር',
         search: 'ጽሑፍ፣ ርዕስ ወይም ስም ፈልግ',
         allTopics: 'ሁሉም ርዕሶች',
         oldest: 'የቆዩ',
@@ -2342,7 +2406,7 @@ export default function App() {
         password: 'Password',
         signIn: 'Sign in',
         signingIn: 'Signing in…',
-        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons' },
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons', autopost: 'Auto-post' },
         sectionSubs: {
           overview: 'What needs you right now',
           queue: 'Review confessions before they go live',
@@ -2353,6 +2417,7 @@ export default function App() {
           staff: 'Moderators, admins and what they can do',
           broadcast: 'Message students through the bot',
           buttons: 'Edit the bot menu buttons',
+          autopost: 'Choose whether confessions need approval before they appear',
         },
         navGroups: { moderation: 'Moderation', people: 'People', outreach: 'Outreach' },
         consoleName: 'Admin console',
@@ -2376,6 +2441,7 @@ export default function App() {
         openQueue: 'Open moderation queue',
         openReports: 'Open reports',
         slaLine: (v: string) => `Oldest waiting ${v} · SLA target < 1h`,
+        changeAutoPost: 'Change',
         search: 'Search text, author or topic',
         allTopics: 'All topics',
         oldest: 'Oldest',
@@ -3642,6 +3708,16 @@ export default function App() {
             <p className="admin-sla" data-stale={oldestStale}>
               {copy.slaLine(oldestWaitLabel)}
             </p>
+            {autoPublish !== null && (
+              <p className="admin-autopost-line" data-on={autoPublish}>
+                <span>{autoPostLine(autoPublish, lang)}</span>
+                {canOpenSection('autopost') && (
+                  <button type="button" className="admin-autopost-change" onClick={() => setSection('autopost')}>
+                    {copy.changeAutoPost}
+                  </button>
+                )}
+              </p>
+            )}
 
             <div className="admin-seg" role="tablist">
               {(['queue', 'reported'] as QueueFilter[]).map((key) => (
@@ -3907,6 +3983,24 @@ export default function App() {
               )}
             </section>
           </>
+        )}
+
+        {section === 'autopost' && canManageUsers && (
+          <section className="admin-card">
+            <div className="admin-card-head">
+              <div>
+                <h2>{copy.sections.autopost}</h2>
+                <span>{copy.sectionSubs.autopost}</span>
+              </div>
+            </div>
+            <AutoPostSection
+              lang={lang}
+              autoPublish={autoPublish}
+              saving={autoPublishSaving}
+              error={autoPublishError}
+              onChange={(next) => void changeAutoPublish(next)}
+            />
+          </section>
         )}
 
         {section === 'replies' && canManageUsers && token && (

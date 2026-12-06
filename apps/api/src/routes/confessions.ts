@@ -1,5 +1,5 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
-import { createPublishedConfession, prisma, Prisma } from '@dbu/database';
+import { createPendingConfession, createPublishedConfession, prisma, Prisma, readAutoPublish } from '@dbu/database';
 import { commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
@@ -18,7 +18,15 @@ import {
   verifyUploadToken,
   type MediaMime,
 } from '../media.js';
-import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
+import {
+  notifyAdminsNewReport,
+  notifyAdminsNewSubmission,
+  notifyComment,
+  notifyCommentPosted,
+  notifyNewConfessionToUsers,
+  notifyPublished,
+  notifyReceived,
+} from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
@@ -262,6 +270,30 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     return value;
   });
 
+  // The composer words its button by this: Publish while Auto-post is on, Send for review while it is off.
+  app.get('/settings', async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    return { autoPublish: await readAutoPublish() };
+  });
+
+  // "My confessions" keeps its list on the device; this tells it what happened to each post since.
+  app.get('/mine', async (req, reply) => {
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    }
+    reply.header('cache-control', 'no-store');
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
+    if (!user) return { items: [] };
+    const items = await prisma.confession.findMany({
+      where: { authorId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, status: true, confessionNumber: true },
+    });
+    return { items };
+  });
+
   app.get('/:id/media', async (req, reply) => {
     const { id } = req.params as { id: string };
     const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
@@ -381,6 +413,20 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
           select: { id: true, status: true, createdAt: true },
         });
         inBackground(notifyAdminsNewSubmission({ confessionId: confession.id, source: 'web' }));
+        return reply.status(201).send({
+          id: confession.id,
+          status: confession.status,
+          confessionNumber: null,
+          createdAt: confession.createdAt,
+        });
+      }
+
+      if (!(await readAutoPublish())) {
+        // Auto-post is off in the staff console: the post waits for an admin's approval. Approving it
+        // numbers it, tells the author and alerts subscribers (routes/moderation.ts).
+        const { confession } = await createPendingConfession(fields);
+        inBackground(notifyReceived({ telegramId: user.telegramId, language: user.language }));
+        inBackground(notifyAdminsNewSubmission({ confessionId: confession.id, source: 'miniapp' }));
         return reply.status(201).send({
           id: confession.id,
           status: confession.status,

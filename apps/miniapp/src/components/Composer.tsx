@@ -8,7 +8,13 @@ import {
   writeAdultOk,
   writeComposerDraft,
 } from '../storage';
-import { prepareAttachment, submitConfession, type CreatedConfession, type PreparedAttachment } from '../api';
+import {
+  fetchPublishingSettings,
+  prepareAttachment,
+  submitConfession,
+  type CreatedConfession,
+  type PreparedAttachment,
+} from '../api';
 import { postingLimitMessage } from '../postingLimit';
 import { haptic, inTelegram, setClosingConfirmation, useTelegramBack, webApp } from '../telegram';
 import { IconCheck, IconClose, IconLock, IconSend } from './Icons';
@@ -36,6 +42,8 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<{ status: CreatedConfession['status'] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* Off until the server says it is on, so the button never promises instant publishing by mistake. */
+  const [autoPublish, setAutoPublish] = useState(false);
   const [areaHeight, setAreaHeight] = useState(112);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
@@ -57,6 +65,16 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     return () => URL.revokeObjectURL(url);
   }, [attachment]);
 
+  useEffect(() => {
+    let active = true;
+    void fetchPublishingSettings().then((settings) => {
+      if (active) setAutoPublish(settings.autoPublish);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function selectAttachment(file?: File) {
     if (!file || sending) return;
     const problem = validateAttachment(file);
@@ -75,8 +93,9 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
     percent !== null
       ? lang === 'am' ? `ፋይሉ በመላክ ላይ… ${percent}%` : `Uploading ${percent}%…`
       : lang === 'am' ? 'በመላክ ላይ…' : 'Sending…';
-  // Only a verified Telegram account publishes at once; a browser post waits for an admin.
-  const sendLabel = inTelegram
+  // A verified Telegram account publishes at once only while Auto-post is on; otherwise, and from a browser,
+  // an admin approves the confession first.
+  const sendLabel = inTelegram && autoPublish
     ? lang === 'am' ? 'ምስጢርን አትም' : 'Publish anonymously'
     : lang === 'am' ? 'ለግምገማ ላክ' : 'Send for review';
 
@@ -224,13 +243,22 @@ export function Composer({ lang, initialCategory = null, onClose, onSent }: Prop
                     : 'Your confession is live now. Admins may remove it if it is reported for breaking the rules.'}
                 </p>
               </>
+            ) : inTelegram ? (
+              <>
+                <h2>{lang === 'am' ? 'ለግምገማ ተልኳል' : 'Sent for review'}</h2>
+                <p>
+                  {lang === 'am'
+                    ? 'አስተዳዳሪ ከመታተሙ በፊት ይመለከተዋል። ሲታተም ቦቱ መልእክት ይልክልዎታል።'
+                    : 'An admin will check it before it appears. The bot will message you when it is published.'}
+                </p>
+              </>
             ) : (
               <>
                 <h2>{lang === 'am' ? 'ለግምገማ ተልኳል' : 'Sent for review'}</h2>
                 <p>
                   {lang === 'am'
-                    ? 'ከአሳሽ የተላኩ ምስጢሮች ከመታተማቸው በፊት በአስተዳዳሪ ይገመገማሉ። በቴሌግራም ከከፈቱት የሚልኩት ምስጢር ወዲያውኑ ይታተማል።'
-                    : 'Confessions sent from a browser are checked by an admin before they appear. Open the app in Telegram to publish instantly.'}
+                    ? `ከአሳሽ የተላኩ ምስጢሮች ከመታተማቸው በፊት በአስተዳዳሪ ይገመገማሉ።${autoPublish ? ' በቴሌግራም ከከፈቱት የሚልኩት ምስጢር ወዲያውኑ ይታተማል።' : ''}`
+                    : `Confessions sent from a browser are checked by an admin before they appear.${autoPublish ? ' Open the app in Telegram to publish instantly.' : ''}`}
                 </p>
               </>
             )}

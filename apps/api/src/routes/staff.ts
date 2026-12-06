@@ -1,7 +1,7 @@
 import { FastifyPluginAsync } from 'fastify';
 import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { prisma } from '@dbu/database';
+import { prisma, PUBLISHING_SETTING_ID, readAutoPublish } from '@dbu/database';
 import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
@@ -450,6 +450,39 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       });
     });
     return { ok: true, config: result.config };
+  });
+
+  // Auto-post: every moderator sees whether new confessions skip the queue; only admins change it.
+  app.get('/publishing', async (req, reply) => {
+    if (!(await activeAdmin(req, reply))) return reply;
+    return { autoPublish: await readAutoPublish() };
+  });
+
+  app.put('/publishing', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const autoPublish = (req.body as { autoPublish?: unknown } | null)?.autoPublish;
+    if (typeof autoPublish !== 'boolean') {
+      return reply.status(400).send(errorShape('validation_error', 'Choose on or off.'));
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO bot_menu_settings (id, config, updated_at)
+        VALUES (${PUBLISHING_SETTING_ID}, ${JSON.stringify({ autoPublish })}::jsonb, NOW())
+        ON CONFLICT (id) DO UPDATE
+        SET config = EXCLUDED.config, updated_at = NOW()
+      `;
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: autoPublish ? 'auto_publish_on' : 'auto_publish_off',
+          entity: 'publishing',
+          entityId: PUBLISHING_SETTING_ID,
+        },
+      });
+    });
+    return { ok: true, autoPublish };
   });
 
   app.get('/admins', async (req, reply) => {

@@ -1,7 +1,7 @@
 import { Telegraf, Markup, session, Context } from 'telegraf';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPublishedConfession, prisma } from '@dbu/database';
+import { createPendingConfession, createPublishedConfession, prisma, readAutoPublish } from '@dbu/database';
 import {
   DEFAULT_BOT_MENU_CONFIG,
   anonymousNameFor,
@@ -73,7 +73,7 @@ function tr(lang: Lang) {
       ``,
       `Your public display name is *${name}*. Your Telegram profile details are not shown with a published confession.`,
       ``,
-      `New confessions publish automatically. Admins may remove posts that are reported for breaking the rules. Use the menu below to submit, explore the feed, or learn about privacy.`,
+      `Admins check confessions and remove anything that breaks the rules. Use the menu below to submit, explore the feed, or learn about privacy.`,
     ].join('\n'),
     submitPrompt: `✍️ Please send your confession as a single message (at least ${MIN_LEN} characters).\n\nSend /cancel at any time to stop.`,
     tooShort: `Please provide at least ${MIN_LEN} characters. You can try again or send /cancel to stop.`,
@@ -91,12 +91,14 @@ function tr(lang: Lang) {
     replyCancelled: `Reply cancelled.`,
     commentNotice: (tag: string, comment: string) => `💬 <b>New comment on your confession ${tag}</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *Published* — ${tag} is now live in the feed.\n\nYour Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
-    postingLimit: (limit: PostingLimit) => {
+    received: (ref: string) => `✅ *Submission received* — reference *${ref}*\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll send you an update when a decision is made. Your Telegram profile details will not appear with a published confession.`,
+    /** `button` is the review's send button as it shows now: Publish, or Submit for review. */
+    postingLimit: (limit: PostingLimit, button: string) => {
       const hours = limit.minutes / 60;
       const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? '' : 's'}` : `${limit.minutes} minutes`;
       return limit.limit === 'burst'
-        ? `⏳ You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap ✅ Publish confession again. Your draft is kept.`
-        : `⏳ You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap ✅ Publish confession again later.`;
+        ? `⏳ You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap ${button} again. Your draft is kept.`
+        : `⏳ You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap ${button} again later.`;
     },
     notAllowed: `We’re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
     cancelled: `Submission cancelled. Nothing was sent.`,
@@ -104,7 +106,7 @@ function tr(lang: Lang) {
     privacy: [
       `*Privacy and anonymity*`,
       `· Your Telegram profile details are not displayed with published confessions.`,
-      `· Confessions publish automatically. Admins review reports and may remove posts that break the rules.`,
+      `· Admins check confessions and remove anything that breaks the rules.`,
       `· Please avoid including names or other details that could identify you or someone else.`,
     ].join('\n'),
     help: [
@@ -143,6 +145,7 @@ function tr(lang: Lang) {
       back: '◀️ Back',
       menu: '🏠 Menu',
       submit: '✅ Publish confession',
+      submitForReview: '✅ Submit for review',
       changeCategory: '🏷️ Change category',
       editText: '✏️ Edit text',
       cancel: '✖️ Cancel',
@@ -160,7 +163,7 @@ function tr(lang: Lang) {
     },
     toasts: {
       sending: '⏳ Sending…',
-      alreadySent: '✅ Already published',
+      alreadySent: '✅ Already sent',
       alertsOff: '🔕 New-confession messages turned off',
       alertsOn: '🔔 New-confession messages turned on',
     },
@@ -181,7 +184,7 @@ function tr(lang: Lang) {
       ``,
       `በይፋ የሚታይ ስምዎ *${name}* ነው። ምስጢር ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
       ``,
-      `አዲስ ምስጢሮች በራስ-ሰር ይታተማሉ። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ። ለማቅረብ፣ ዜናውን ለማንበብ ወይም ስለ ግላዊነት ለማወቅ ከታች ያለውን ምናሌ ይጠቀሙ።`,
+      `አስተዳዳሪዎች ምስጢሮችን ይመለከታሉ፤ ህግ የሚጥሱትን ያስወግዳሉ። ለማቅረብ፣ ዜናውን ለማንበብ ወይም ስለ ግላዊነት ለማወቅ ከታች ያለውን ምናሌ ይጠቀሙ።`,
     ].join('\n'),
     submitPrompt: `✍️ እባክዎ ምስጢርዎን በአንድ መልእክት ይላኩ (ቢያንስ ${MIN_LEN} ቁምፊዎች)።\n\nለማቋረጥ በማንኛውም ጊዜ /cancel ይላኩ።`,
     tooShort: `እባክዎ ቢያንስ ${MIN_LEN} ቁምፊዎች ያሉትን ጽሑፍ ያስገቡ። እንደገና ይሞክሩ ወይም ለማቋረጥ /cancel ይላኩ።`,
@@ -199,12 +202,13 @@ function tr(lang: Lang) {
     replyCancelled: `ምላሹ ተሰርዟል።`,
     commentNotice: (tag: string, comment: string) => `💬 <b>በምስጢርዎ ${tag} ላይ አዲስ አስተያየት</b>\n\n<i>“${comment}”</i>`,
     published: (tag: string) => `✅ *ታትሟል* — ${tag} አሁን በዜናው ውስጥ ይታያል።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።`,
-    postingLimit: (limit: PostingLimit) => {
+    received: (ref: string) => `✅ *ማቅረቢያዎ ደርሶናል* — ማጣቀሻ *${ref}*\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል፤ ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደርስ በዚህ ቦት እናሳውቅዎታለን። የቴሌግራም የመገለጫ መረጃዎ በታተመው ምስጢር ላይ አይታይም።`,
+    postingLimit: (limit: PostingLimit, button: string) => {
       const hours = limit.minutes / 60;
       const span = Number.isInteger(hours) ? `${hours} ሰዓት` : `${limit.minutes} ደቂቃ`;
       return limit.limit === 'burst'
-        ? `⏳ በ${span} ውስጥ ${limit.max} ምስጢሮችን አትመዋል። ጥቂት ደቂቃዎች ጠብቀው «✅ ምስጢርን አትም»ን እንደገና ይንኩ። ረቂቅዎ ተቀምጧል።`
-        : `⏳ በ${span} ውስጥ የሚፈቀደውን ${limit.max} ምስጢሮች አትመዋል። ረቂቅዎ ተቀምጧል፤ ቆየት ብለው «✅ ምስጢርን አትም»ን እንደገና ይንኩ።`;
+        ? `⏳ በ${span} ውስጥ ${limit.max} ምስጢሮችን ልከዋል። ጥቂት ደቂቃዎች ጠብቀው «${button}»ን እንደገና ይንኩ። ረቂቅዎ ተቀምጧል።`
+        : `⏳ በ${span} ውስጥ የሚፈቀደውን ${limit.max} ምስጢሮች ልከዋል። ረቂቅዎ ተቀምጧል፤ ቆየት ብለው «${button}»ን እንደገና ይንኩ።`;
     },
     notAllowed: `በአሁኑ ጊዜ ከዚህ መለያ ማቅረቢያ መቀበል አንችልም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
     cancelled: `ማቅረቢያው ተሰርዟል። ምንም አልተላከም።`,
@@ -212,7 +216,7 @@ function tr(lang: Lang) {
     privacy: [
       `*ግላዊነትና ስም-አልባነት*`,
       `· ምስጢርዎ ሲታተም የቴሌግራም የመገለጫ መረጃዎ አይታይም።`,
-      `· ምስጢሮች በራስ-ሰር ይታተማሉ። አስተዳዳሪዎች ሪፖርቶችን ይመለከታሉ፤ ህጎቹን የሚጥሱ ልጥፎችንም ሊያስወግዱ ይችላሉ።`,
+      `· አስተዳዳሪዎች ምስጢሮችን ይመለከታሉ፤ ህግ የሚጥሱትን ያስወግዳሉ።`,
       `· እርስዎን ወይም ሌላ ሰውን ሊለዩ የሚችሉ ስሞችንና ዝርዝሮችን ከማስገባት ይቆጠቡ።`,
     ].join('\n'),
     help: [
@@ -250,6 +254,7 @@ function tr(lang: Lang) {
       back: '◀️ ተመለስ',
       menu: '🏠 ምናሌ',
       submit: '✅ ምስጢርን አትም',
+      submitForReview: '✅ ለግምገማ አቅርብ',
       changeCategory: '🏷️ ምድብ ቀይር',
       editText: '✏️ ጽሑፉን አስተካክል',
       cancel: '✖️ ሰርዝ',
@@ -267,7 +272,7 @@ function tr(lang: Lang) {
     },
     toasts: {
       sending: '⏳ በመላክ ላይ…',
-      alreadySent: '✅ አስቀድሞ ታትሟል',
+      alreadySent: '✅ አስቀድሞ ተልኳል',
       alertsOff: '🔕 የአዲስ ምስጢር ማሳወቂያዎች ጠፍተዋል',
       alertsOn: '🔔 የአዲስ ምስጢር ማሳወቂያዎች በርተዋል',
     },
@@ -308,9 +313,10 @@ function adminConsoleUrl(params: Record<string, string> = {}): string {
 
 /** Every console section as a button, with the live counts that need attention. */
 async function staffConsole(openedFromMenu: boolean) {
-  const [waiting, openReports] = await Promise.all([
+  const [waiting, openReports, autoPublish] = await Promise.all([
     prisma.confession.count({ where: { status: { in: ['pending', 'under_review', 'revision_requested'] } } }),
     prisma.report.count({ where: { status: 'open' } }),
+    readAutoPublish(),
   ]);
   const open = (label: string, section: string) => Markup.button.url(label, adminConsoleUrl({ section }));
   const text = [
@@ -318,6 +324,9 @@ async function staffConsole(openedFromMenu: boolean) {
     '',
     `⏳ *${waiting}* waiting for review`,
     `🚩 *${openReports}* open ${openReports === 1 ? 'report' : 'reports'}`,
+    autoPublish
+      ? '⚡ Auto-post: *On* (Telegram posts go live at once)'
+      : '⏸ Auto-post: *Off* (every confession waits for approval)',
     '',
     'Choose a section to open it. Sign in first if the console asks.',
   ].join('\n');
@@ -326,7 +335,7 @@ async function staffConsole(openedFromMenu: boolean) {
     [open(openReports > 0 ? `🚩 Reports · ${openReports}` : '🚩 Reports', 'reports'), open('🗂 History', 'history')],
     [open('💬 Replies', 'replies'), open('👥 Users', 'users')],
     [open('📣 Broadcast', 'broadcast'), open('🔘 Bot buttons', 'buttons')],
-    [open('🧑‍💼 Staff accounts', 'staff')],
+    [open('🧑‍💼 Staff accounts', 'staff'), open(autoPublish ? '⚡ Auto-post · On' : '⏸ Auto-post · Off', 'autopost')],
     ...(openedFromMenu ? [[Markup.button.callback(tr('en').buttons.back, 'menu')]] : []),
   ]);
   return { text, keyboard };
@@ -410,7 +419,8 @@ function restartKeyboard(lang: Lang) {
   ]]);
 }
 
-function submittedKeyboard(lang: Lang, number: number) {
+/** After sending: open the post (or the app, while it waits for review without a number) or write another. */
+function submittedKeyboard(lang: Lang, number: number | null) {
   const b = tr(lang).buttons;
   return Markup.inlineKeyboard([
     [Markup.button.webApp(b.open, miniAppPostUrl(number))],
@@ -494,13 +504,14 @@ async function categoriesKeyboard(lang: Lang) {
   return Markup.inlineKeyboard(rows);
 }
 
-function reviewKeyboard(lang: Lang, slug: string) {
+function reviewKeyboard(lang: Lang, slug: string, autoPublish: boolean) {
   const b = tr(lang).buttons;
   // The button carries its category so Submit still works after a restart clears the session.
   // Telegram caps callback data at 64 bytes; an unusually long slug falls back to the session.
   const confirm = `confession:confirm:${slug}`;
   return Markup.inlineKeyboard([
-    [Markup.button.callback(b.submit, Buffer.byteLength(confirm) <= 64 ? confirm : 'confession:confirm')],
+    // Named for what happens now; the send itself checks Auto-post again, in case an admin changed it.
+    [Markup.button.callback(autoPublish ? b.submit : b.submitForReview, Buffer.byteLength(confirm) <= 64 ? confirm : 'confession:confirm')],
     [
       Markup.button.callback(b.changeCategory, 'confession:category'),
       Markup.button.callback(b.editText, 'confession:edit'),
@@ -572,6 +583,8 @@ export interface BotOptions {
    */
   storage?: BotStorage<SessionData>;
   onConfessionPublished?: (confession: PublishedBotConfession) => void | Promise<void>;
+  /** Called with each confession that waits for an admin's approval (Auto-post is off). */
+  onConfessionSubmitted?: (confessionId: string) => void | Promise<void>;
 }
 
 export type PublishedBotConfession = {
@@ -716,23 +729,37 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return false;
     }
 
-    let created: Awaited<ReturnType<typeof createPublishedConfession>>;
+    const fields = { content, language: lang, authorId: user.id, categoryId: category?.id ?? null };
+    // Read now, not when the review was shown: an admin may have switched Auto-post since.
+    const autoPublish = await readAutoPublish();
+    let created: { confession: { id: string }; number: number | null };
     try {
-      created = await createPublishedConfession({
-        content,
-        language: lang,
-        authorId: user.id,
-        categoryId: category?.id ?? null,
-      });
+      created = autoPublish
+        ? await createPublishedConfession(fields)
+        : { ...(await createPendingConfession(fields)), number: null };
     } catch (error) {
       const limit = postingLimitOf(error);
       if (!limit) throw error;
-      // The review keeps its Publish button and the draft stays, so a later tap can still publish it.
-      await ctx.reply(tr(lang).postingLimit(limit));
+      // The review keeps its button and the draft stays, so a later tap can still send it.
+      const b = tr(lang).buttons;
+      await ctx.reply(tr(lang).postingLimit(limit, autoPublish ? b.submit : b.submitForReview));
       return false;
     }
     const { confession, number } = created;
     ctx.session.submit = undefined;
+
+    if (number === null) {
+      // Auto-post is off: admins get the full alert, and the author hears back once one of them decides.
+      if (options.onConfessionSubmitted) {
+        try {
+          await options.onConfessionSubmitted(confession.id);
+        } catch (error) {
+          console.warn(`[bot] Could not alert admins about a confession waiting for review: ${(error as Error).message}`);
+        }
+      }
+      await show(ctx, tr(lang).received(confession.id.slice(0, 8).toUpperCase()), submittedKeyboard(lang, null), true);
+      return true;
+    }
 
     if (options.onConfessionPublished) {
       try {
@@ -936,7 +963,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       ...(wasShortened ? ['', copy.shortenedPreview] : []),
     ].join('\n');
     // The picker becomes the review, so old category buttons can't be tapped again.
-    await show(ctx, reviewMessage, reviewKeyboard(lang, category?.slug ?? 'skip'));
+    await show(ctx, reviewMessage, reviewKeyboard(lang, category?.slug ?? 'skip', await readAutoPublish()));
   });
 
   bot.action(/^reply:(.+)$/, async (ctx) => {

@@ -253,7 +253,7 @@ export function addOwnConfession(entry: OwnConfession): void {
 
 export function updateOwnConfession(
   id: string,
-  patch: Partial<Pick<OwnConfession, 'content' | 'status' | 'category' | 'categoryAm' | 'categorySlug'>>,
+  patch: Partial<Pick<OwnConfession, 'content' | 'status' | 'number' | 'category' | 'categoryAm' | 'categorySlug'>>,
 ): void {
   const list = readOwnConfessions();
   let changed = false;

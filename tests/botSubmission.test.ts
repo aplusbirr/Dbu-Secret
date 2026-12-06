@@ -23,6 +23,9 @@ const prismaMock = vi.hoisted(() => ({
 vi.mock('@dbu/database', () => ({
   prisma: prismaMock,
   createPublishedConfession: prismaMock.createPublishedConfession,
+  createPendingConfession: vi.fn(),
+  // These tests follow a confession going live, which happens while Auto-post is on.
+  readAutoPublish: async () => true,
 }));
 
 import { createBot, notifyPollingSubscribers } from '../apps/bot/src/index';

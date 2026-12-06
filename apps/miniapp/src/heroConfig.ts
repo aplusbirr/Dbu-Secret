@@ -80,7 +80,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'The whole library is up with you.',
       body: 'Take a two-minute break between chapters. Vent about exams, laugh, or cheer someone on anonymously.',
       cta: 'Share a study confession',
-      assure: 'Posts go live instantly · zero names attached.',
+      assure: 'Admins remove harmful posts · zero names attached.',
     },
     am: {
       eyebrow: 'DBU የፈተና ሳምንት · @dbusecretbot',
@@ -88,7 +88,7 @@ export const HERO_PRESETS: HeroPreset[] = [
       emphasis: 'ቤተ-መጻሕፍቱ ከአንተ ጋር ነቅቷል።',
       body: 'በንባብ መካከል ለሁለት ደቂቃ እረፍ። ስለ ፈተና ተናገር፣ ሳቅ ወይም ሌሎችን በስም-አልባ አበረታታ።',
       cta: 'የጥናት ታሪክ ላክ',
-      assure: 'ወዲያውኑ ይታተማል · ስም አይታተምም።',
+      assure: 'አስተዳዳሪዎች ጎጂ ልጥፎችን ያስወግዳሉ · ስም አይታተምም።',
     },
   },
   {

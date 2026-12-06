@@ -23,6 +23,9 @@ const notifyMock = vi.hoisted(() => ({
 vi.mock('@dbu/database', () => ({
   prisma: prismaMock,
   createPublishedConfession: prismaMock.createPublishedConfession,
+  createPendingConfession: vi.fn(),
+  // These tests cover a Telegram post going live, which happens while Auto-post is on.
+  readAutoPublish: async () => true,
   Prisma: { join: (values: unknown[]) => values },
 }));
 vi.mock('../apps/api/src/env.js', () => ({

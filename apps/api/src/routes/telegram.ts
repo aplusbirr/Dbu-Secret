@@ -17,6 +17,10 @@ function getBot() {
         inBackground(notifyNewConfessionToUsers(confession));
         inBackground(notifyAdminsNewSubmission({ confessionId: confession.confessionId, source: 'bot' }));
       },
+      // Auto-post is off: the confession waits in the queue, so only the admins hear about it, with Approve and Reject.
+      onConfessionSubmitted: (confessionId) => {
+        inBackground(notifyAdminsNewSubmission({ confessionId, source: 'bot' }));
+      },
     });
     // Each server that starts the bot refreshes its command list, so Telegram's menu always matches
     // the code that is live (a bot run on a computer does this at launch). It runs after Telegram has its answer.

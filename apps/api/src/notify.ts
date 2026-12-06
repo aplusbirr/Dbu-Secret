@@ -76,10 +76,11 @@ export async function notifyReceived(input: {
   telegramId: bigint;
   language: string | null;
 }): Promise<boolean> {
+  // Sent while Auto-post is off: the confession waits in the queue until an admin decides.
   const text =
     lang(input.language) === 'am'
-      ? '✅ <b>ምስጢርዎ ታትሟል</b>\n\nወዲያውኑ በዜናው ውስጥ ይገኛል። ህጎቹን የሚጥሱ ልጥፎችን አስተዳዳሪዎች ከሪፖርት በኋላ ሊያስወግዱ ይችላሉ።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም။'
-      : '✅ <b>Your confession is live</b>\n\nIt has been published in the feed. Admins may remove posts reported for breaking the rules.\n\nYour Telegram profile details are not shown publicly.';
+      ? '✅ <b>ማቅረቢያዎ ደርሶናል</b>\n\nምስጢርዎ ለግምገማ ወደ ሰልፉ ተጨምሯል። ከመታተሙ በፊት ቡድናችን ይገመግመዋል። ውሳኔ ሲደረግ በዚህ ቦት እናሳውቅዎታለን።\n\nየቴሌግራም የመገለጫ መረጃዎ በይፋ አይታይም።'
+      : '✅ <b>Submission received</b>\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We’ll message you here when a decision is made.\n\nYour Telegram profile details are not shown publicly.';
   return deliver(input.telegramId, text);
 }
 

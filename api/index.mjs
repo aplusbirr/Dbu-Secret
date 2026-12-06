@@ -28,23 +28,42 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 var src_exports = {};
 __export(src_exports, {
   POSTING_LIMITS: () => POSTING_LIMITS,
+  PUBLISHING_SETTING_ID: () => PUBLISHING_SETTING_ID,
   PostingLimitError: () => PostingLimitError,
+  createPendingConfession: () => createPendingConfession,
   createPublishedConfession: () => createPublishedConfession,
   nextConfessionNumber: () => nextConfessionNumber,
-  prisma: () => prisma
+  prisma: () => prisma,
+  readAutoPublish: () => readAutoPublish
 });
 __reExport(src_exports, client_star);
 import { PrismaClient } from "@prisma/client";
 import * as client_star from "@prisma/client";
 var prisma = new PrismaClient();
 var CONFESSION_NUMBER_LOCK = 0x4442555345435245n;
-async function nextConfessionNumber(tx) {
+async function takePostingLock(tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CONFESSION_NUMBER_LOCK})`;
+}
+async function nextConfessionNumber(tx) {
+  await takePostingLock(tx);
   const latest = await tx.confession.aggregate({
     where: { confessionNumber: { not: null } },
     _max: { confessionNumber: true }
   });
   return (latest._max.confessionNumber ?? 0) + 1;
+}
+var PUBLISHING_SETTING_ID = "publishing";
+async function readAutoPublish() {
+  try {
+    const rows = await prisma.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${PUBLISHING_SETTING_ID} LIMIT 1
+    `;
+    const config = rows[0]?.config;
+    return config?.autoPublish === true;
+  } catch (error) {
+    console.warn(`[database] Could not read the Auto-post setting; treating it as off: ${error.message}`);
+    return false;
+  }
 }
 var POSTING_LIMITS = {
   burst: { max: 3, minutes: 10 },
@@ -82,6 +101,14 @@ async function createPublishedConfession(input) {
       data: { ...input, status: "published", confessionNumber: number }
     });
     return { confession, number };
+  });
+}
+async function createPendingConfession(input) {
+  return prisma.$transaction(async (tx) => {
+    await takePostingLock(tx);
+    if (input.authorId) await checkPostingLimits(tx, input.authorId);
+    const confession = await tx.confession.create({ data: { ...input, status: "pending" } });
+    return { confession };
   });
 }
 
@@ -1415,6 +1442,10 @@ async function deliver(telegramId, html, button, callbackButton) {
     return false;
   }
 }
+async function notifyReceived(input) {
+  const text = lang(input.language) === "am" ? "\u2705 <b>\u121B\u1245\u1228\u1262\u12EB\u12CE \u12F0\u122D\u1236\u1293\u120D</b>\n\n\u121D\u1235\u1322\u122D\u12CE \u1208\u130D\u121D\u1308\u121B \u12C8\u12F0 \u1230\u120D\u1349 \u1270\u1328\u121D\u122F\u120D\u1362 \u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1261\u12F5\u1293\u127D\u1295 \u12ED\u1308\u1218\u130D\u1218\u12CB\u120D\u1362 \u12CD\u1233\u1294 \u1232\u12F0\u1228\u130D \u1260\u12DA\u1205 \u1266\u1275 \u12A5\u1293\u1233\u12CD\u1245\u12CE\u1273\u1208\u1295\u1362\n\n\u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362" : "\u2705 <b>Submission received</b>\n\nYour confession has been added to the moderation queue and will be reviewed before publication. We\u2019ll message you here when a decision is made.\n\nYour Telegram profile details are not shown publicly.";
+  return deliver(input.telegramId, text);
+}
 async function notifyComment(input) {
   const isAm = lang(input.language) === "am";
   const quote2 = `<i>\u201C${escapeHtml2(preview(input.body))}\u201D</i>`;
@@ -1431,6 +1462,15 @@ A comment has been added to your confession ${tag(input.number)}:
 ${quote2}
 
 Open the Mini App to view the full discussion.`;
+  return deliver(input.telegramId, text, {
+    label: isAm ? "\u{1F4AC} \u12CD\u12ED\u12ED\u1271\u1295 \u12ED\u12AD\u1348\u1271" : "\u{1F4AC} Open discussion",
+    url: miniAppPostUrl(input.number),
+    webApp: true
+  });
+}
+async function notifyCommentPosted(input) {
+  const isAm = lang(input.language) === "am";
+  const text = isAm ? `\u2705 \u1260 ${tag(input.number)} \u121D\u1235\u1322\u122D \u120B\u12ED \u12E8\u133B\u1349\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1273\u1275\u121F\u120D\u1362` : `\u2705 Your comment on confession ${tag(input.number)} has been posted.`;
   return deliver(input.telegramId, text, {
     label: isAm ? "\u{1F4AC} \u12CD\u12ED\u12ED\u1271\u1295 \u12ED\u12AD\u1348\u1271" : "\u{1F4AC} Open discussion",
     url: miniAppPostUrl(input.number),
@@ -1756,6 +1796,26 @@ var confessionRoutes = async (app) => {
     topicCountsCache = { value, expires: Date.now() + TOPIC_COUNTS_TTL_MS };
     return value;
   });
+  app.get("/settings", async (_req, reply) => {
+    reply.header("cache-control", "no-store");
+    return { autoPublish: await readAutoPublish() };
+  });
+  app.get("/mine", async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) {
+      return reply.status(401).send(errorShape("unauthorized", "Reload the app and try again."));
+    }
+    reply.header("cache-control", "no-store");
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { id: true } });
+    if (!user) return { items: [] };
+    const items = await prisma.confession.findMany({
+      where: { authorId: user.id },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: { id: true, status: true, confessionNumber: true }
+    });
+    return { items };
+  });
   app.get("/:id/media", async (req, reply) => {
     const { id } = req.params;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
@@ -1855,6 +1915,17 @@ var confessionRoutes = async (app) => {
           select: { id: true, status: true, createdAt: true }
         });
         inBackground(notifyAdminsNewSubmission({ confessionId: confession2.id, source: "web" }));
+        return reply.status(201).send({
+          id: confession2.id,
+          status: confession2.status,
+          confessionNumber: null,
+          createdAt: confession2.createdAt
+        });
+      }
+      if (!await readAutoPublish()) {
+        const { confession: confession2 } = await createPendingConfession(fields);
+        inBackground(notifyReceived({ telegramId: user.telegramId, language: user.language }));
+        inBackground(notifyAdminsNewSubmission({ confessionId: confession2.id, source: "miniapp" }));
         return reply.status(201).send({
           id: confession2.id,
           status: confession2.status,
@@ -2120,6 +2191,13 @@ var confessionRoutes = async (app) => {
       data: { confessionId: id, authorId: user.id, content: parsed.data.content },
       select: { id: true, content: true, createdAt: true }
     });
+    if (identity.isTelegram) {
+      inBackground(notifyCommentPosted({
+        telegramId: identity.telegramId,
+        language: identity.language,
+        number: confession.confessionNumber
+      }));
+    }
     if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
       inBackground(notifyComment({
         telegramId: confession.author.telegramId,
@@ -2897,7 +2975,7 @@ function tr(lang2) {
       ``,
       `Your public display name is *${name}*. Your Telegram profile details are not shown with a published confession.`,
       ``,
-      `New confessions publish automatically. Admins may remove posts that are reported for breaking the rules. Use the menu below to submit, explore the feed, or learn about privacy.`
+      `Admins check confessions and remove anything that breaks the rules. Use the menu below to submit, explore the feed, or learn about privacy.`
     ].join("\n"),
     submitPrompt: `\u270D\uFE0F Please send your confession as a single message (at least ${MIN_LEN} characters).
 
@@ -2925,10 +3003,14 @@ Send /cancel to stop.`,
     published: (tag2) => `\u2705 *Published* \u2014 ${tag2} is now live in the feed.
 
 Your Telegram profile details are not shown publicly. Admins may remove posts that break the community rules.`,
-    postingLimit: (limit) => {
+    received: (ref) => `\u2705 *Submission received* \u2014 reference *${ref}*
+
+Your confession has been added to the moderation queue and will be reviewed before publication. We\u2019ll send you an update when a decision is made. Your Telegram profile details will not appear with a published confession.`,
+    /** `button` is the review's send button as it shows now: Publish, or Submit for review. */
+    postingLimit: (limit, button) => {
       const hours = limit.minutes / 60;
       const span = Number.isInteger(hours) ? `${hours} hour${hours === 1 ? "" : "s"}` : `${limit.minutes} minutes`;
-      return limit.limit === "burst" ? `\u23F3 You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap \u2705 Publish confession again. Your draft is kept.` : `\u23F3 You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap \u2705 Publish confession again later.`;
+      return limit.limit === "burst" ? `\u23F3 You've posted ${limit.max} confessions in the last ${span}. Please wait a few minutes, then tap ${button} again. Your draft is kept.` : `\u23F3 You've posted ${limit.max} confessions in the last ${span}, the most allowed. Your draft is kept, so you can tap ${button} again later.`;
     },
     notAllowed: `We\u2019re unable to accept a submission from this account at the moment. If you believe this is an error, please contact the moderation team.`,
     cancelled: `Submission cancelled. Nothing was sent.`,
@@ -2938,7 +3020,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
     privacy: [
       `*Privacy and anonymity*`,
       `\xB7 Your Telegram profile details are not displayed with published confessions.`,
-      `\xB7 Confessions publish automatically. Admins review reports and may remove posts that break the rules.`,
+      `\xB7 Admins check confessions and remove anything that breaks the rules.`,
       `\xB7 Please avoid including names or other details that could identify you or someone else.`
     ].join("\n"),
     help: [
@@ -2975,6 +3057,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
       back: "\u25C0\uFE0F Back",
       menu: "\u{1F3E0} Menu",
       submit: "\u2705 Publish confession",
+      submitForReview: "\u2705 Submit for review",
       changeCategory: "\u{1F3F7}\uFE0F Change category",
       editText: "\u270F\uFE0F Edit text",
       cancel: "\u2716\uFE0F Cancel",
@@ -2992,7 +3075,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 Sending\u2026",
-      alreadySent: "\u2705 Already published",
+      alreadySent: "\u2705 Already sent",
       alertsOff: "\u{1F515} New-confession messages turned off",
       alertsOn: "\u{1F514} New-confession messages turned on"
     },
@@ -3013,7 +3096,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
       ``,
       `\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE *${name}* \u1290\u12CD\u1362 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
       ``,
-      `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122E\u127D \u1260\u122B\u1235-\u1230\u122D \u12ED\u1273\u1270\u121B\u1209\u1362 \u1205\u130E\u1279\u1295 \u12E8\u121A\u1325\u1231 \u120D\u1325\u134E\u127D\u1295 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u12A8\u122A\u1356\u122D\u1275 \u1260\u128B\u120B \u120A\u12EB\u1235\u12C8\u130D\u12F1 \u12ED\u127D\u120B\u1209\u1362 \u1208\u121B\u1245\u1228\u1265\u1363 \u12DC\u1293\u12CD\u1295 \u1208\u121B\u1295\u1260\u1265 \u12C8\u12ED\u121D \u1235\u1208 \u130D\u120B\u12CA\u1290\u1275 \u1208\u121B\u12C8\u1245 \u12A8\u1273\u127D \u12EB\u1208\u12CD\u1295 \u121D\u1293\u120C \u12ED\u1320\u1240\u1219\u1362`
+      `\u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u121D\u1235\u1322\u122E\u127D\u1295 \u12ED\u1218\u1208\u12A8\u1273\u1209\u1364 \u1205\u130D \u12E8\u121A\u1325\u1231\u1275\u1295 \u12EB\u1235\u12C8\u130D\u12F3\u1209\u1362 \u1208\u121B\u1245\u1228\u1265\u1363 \u12DC\u1293\u12CD\u1295 \u1208\u121B\u1295\u1260\u1265 \u12C8\u12ED\u121D \u1235\u1208 \u130D\u120B\u12CA\u1290\u1275 \u1208\u121B\u12C8\u1245 \u12A8\u1273\u127D \u12EB\u1208\u12CD\u1295 \u121D\u1293\u120C \u12ED\u1320\u1240\u1219\u1362`
     ].join("\n"),
     submitPrompt: `\u270D\uFE0F \u12A5\u1263\u12AD\u12CE \u121D\u1235\u1322\u122D\u12CE\u1295 \u1260\u12A0\u1295\u12F5 \u1218\u120D\u12A5\u12AD\u1275 \u12ED\u120B\u12A9 (\u1262\u12EB\u1295\u1235 ${MIN_LEN} \u1241\u121D\u134A\u12CE\u127D)\u1362
 
@@ -3041,10 +3124,13 @@ It is used to identify your posts in the app; your Telegram profile details are 
     published: (tag2) => `\u2705 *\u1273\u1275\u121F\u120D* \u2014 ${tag2} \u12A0\u1201\u1295 \u1260\u12DC\u1293\u12CD \u12CD\u1235\u1325 \u12ED\u1273\u12EB\u120D\u1362
 
 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u12ED\u134B \u12A0\u12ED\u1273\u12ED\u121D\u1362 \u1205\u130E\u1279\u1295 \u12E8\u121A\u1325\u1231 \u120D\u1325\u134E\u127D\u1295 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u12A8\u122A\u1356\u122D\u1275 \u1260\u128B\u120B \u120A\u12EB\u1235\u12C8\u130D\u12F1 \u12ED\u127D\u120B\u1209\u1362`,
-    postingLimit: (limit) => {
+    received: (ref) => `\u2705 *\u121B\u1245\u1228\u1262\u12EB\u12CE \u12F0\u122D\u1236\u1293\u120D* \u2014 \u121B\u1323\u1240\u123B *${ref}*
+
+\u121D\u1235\u1322\u122D\u12CE \u1208\u130D\u121D\u1308\u121B \u12C8\u12F0 \u1230\u120D\u1349 \u1270\u1328\u121D\u122F\u120D\u1364 \u12A8\u1218\u1273\u1270\u1219 \u1260\u134A\u1275 \u1261\u12F5\u1293\u127D\u1295 \u12ED\u1308\u1218\u130D\u1218\u12CB\u120D\u1362 \u12CD\u1233\u1294 \u1232\u12F0\u122D\u1235 \u1260\u12DA\u1205 \u1266\u1275 \u12A5\u1293\u1233\u12CD\u1245\u12CE\u1273\u1208\u1295\u1362 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u1260\u1273\u1270\u1218\u12CD \u121D\u1235\u1322\u122D \u120B\u12ED \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
+    postingLimit: (limit, button) => {
       const hours = limit.minutes / 60;
       const span = Number.isInteger(hours) ? `${hours} \u1230\u12D3\u1275` : `${limit.minutes} \u12F0\u1242\u1243`;
-      return limit.limit === "burst" ? `\u23F3 \u1260${span} \u12CD\u1235\u1325 ${limit.max} \u121D\u1235\u1322\u122E\u127D\u1295 \u12A0\u1275\u1218\u12CB\u120D\u1362 \u1325\u1242\u1275 \u12F0\u1242\u1243\u12CE\u127D \u1320\u1265\u1240\u12CD \xAB\u2705 \u121D\u1235\u1322\u122D\u1295 \u12A0\u1275\u121D\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1362` : `\u23F3 \u1260${span} \u12CD\u1235\u1325 \u12E8\u121A\u1348\u1240\u12F0\u12CD\u1295 ${limit.max} \u121D\u1235\u1322\u122E\u127D \u12A0\u1275\u1218\u12CB\u120D\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1364 \u1246\u12E8\u1275 \u1265\u1208\u12CD \xAB\u2705 \u121D\u1235\u1322\u122D\u1295 \u12A0\u1275\u121D\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362`;
+      return limit.limit === "burst" ? `\u23F3 \u1260${span} \u12CD\u1235\u1325 ${limit.max} \u121D\u1235\u1322\u122E\u127D\u1295 \u120D\u12A8\u12CB\u120D\u1362 \u1325\u1242\u1275 \u12F0\u1242\u1243\u12CE\u127D \u1320\u1265\u1240\u12CD \xAB${button}\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1362` : `\u23F3 \u1260${span} \u12CD\u1235\u1325 \u12E8\u121A\u1348\u1240\u12F0\u12CD\u1295 ${limit.max} \u121D\u1235\u1322\u122E\u127D \u120D\u12A8\u12CB\u120D\u1362 \u1228\u1242\u1245\u12CE \u1270\u1240\u121D\u1327\u120D\u1364 \u1246\u12E8\u1275 \u1265\u1208\u12CD \xAB${button}\xBB\u1295 \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u1295\u12A9\u1362`;
     },
     notAllowed: `\u1260\u12A0\u1201\u1291 \u130A\u12DC \u12A8\u12DA\u1205 \u1218\u1208\u12EB \u121B\u1245\u1228\u1262\u12EB \u1218\u1240\u1260\u120D \u12A0\u1295\u127D\u120D\u121D\u1362 \u12ED\u1205 \u1235\u1205\u1270\u1275 \u12A5\u1295\u12F0\u1206\u1290 \u12AB\u1218\u1291 \u12A5\u1263\u12AD\u12CE \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u1290\u130B\u130D\u1229\u1362`,
     cancelled: `\u121B\u1245\u1228\u1262\u12EB\u12CD \u1270\u1230\u122D\u12DF\u120D\u1362 \u121D\u1295\u121D \u12A0\u120D\u1270\u120B\u12A8\u121D\u1362`,
@@ -3054,7 +3140,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
     privacy: [
       `*\u130D\u120B\u12CA\u1290\u1275\u1293 \u1235\u121D-\u12A0\u120D\u1263\u1290\u1275*`,
       `\xB7 \u121D\u1235\u1322\u122D\u12CE \u1232\u1273\u1270\u121D \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u12ED\u1273\u12ED\u121D\u1362`,
-      `\xB7 \u121D\u1235\u1322\u122E\u127D \u1260\u122B\u1235-\u1230\u122D \u12ED\u1273\u1270\u121B\u1209\u1362 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u122A\u1356\u122D\u1276\u127D\u1295 \u12ED\u1218\u1208\u12A8\u1273\u1209\u1364 \u1205\u130E\u1279\u1295 \u12E8\u121A\u1325\u1231 \u120D\u1325\u134E\u127D\u1295\u121D \u120A\u12EB\u1235\u12C8\u130D\u12F1 \u12ED\u127D\u120B\u1209\u1362`,
+      `\xB7 \u12A0\u1235\u1270\u12F3\u12F3\u122A\u12CE\u127D \u121D\u1235\u1322\u122E\u127D\u1295 \u12ED\u1218\u1208\u12A8\u1273\u1209\u1364 \u1205\u130D \u12E8\u121A\u1325\u1231\u1275\u1295 \u12EB\u1235\u12C8\u130D\u12F3\u1209\u1362`,
       `\xB7 \u12A5\u122D\u1235\u12CE\u1295 \u12C8\u12ED\u121D \u120C\u120B \u1230\u12CD\u1295 \u120A\u1208\u12E9 \u12E8\u121A\u127D\u1209 \u1235\u121E\u127D\u1295\u1293 \u12DD\u122D\u12DD\u122E\u127D\u1295 \u12A8\u121B\u1235\u1308\u1263\u1275 \u12ED\u1246\u1320\u1261\u1362`
     ].join("\n"),
     help: [
@@ -3090,6 +3176,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
       back: "\u25C0\uFE0F \u1270\u1218\u1208\u1235",
       menu: "\u{1F3E0} \u121D\u1293\u120C",
       submit: "\u2705 \u121D\u1235\u1322\u122D\u1295 \u12A0\u1275\u121D",
+      submitForReview: "\u2705 \u1208\u130D\u121D\u1308\u121B \u12A0\u1245\u122D\u1265",
       changeCategory: "\u{1F3F7}\uFE0F \u121D\u12F5\u1265 \u1240\u12ED\u122D",
       editText: "\u270F\uFE0F \u133D\u1211\u1349\u1295 \u12A0\u1235\u1270\u12AB\u12AD\u120D",
       cancel: "\u2716\uFE0F \u1230\u122D\u12DD",
@@ -3107,7 +3194,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 \u1260\u1218\u120B\u12AD \u120B\u12ED\u2026",
-      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1273\u1275\u121F\u120D",
+      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1270\u120D\u12B3\u120D",
       alertsOff: "\u{1F515} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1320\u134D\u1270\u12CB\u120D",
       alertsOn: "\u{1F514} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1260\u122D\u1270\u12CB\u120D"
     },
@@ -3138,9 +3225,10 @@ function adminConsoleUrl(params = {}) {
   return url.toString();
 }
 async function staffConsole(openedFromMenu) {
-  const [waiting, openReports] = await Promise.all([
+  const [waiting, openReports, autoPublish] = await Promise.all([
     prisma.confession.count({ where: { status: { in: ["pending", "under_review", "revision_requested"] } } }),
-    prisma.report.count({ where: { status: "open" } })
+    prisma.report.count({ where: { status: "open" } }),
+    readAutoPublish()
   ]);
   const open2 = (label, section) => Markup.button.url(label, adminConsoleUrl({ section }));
   const text = [
@@ -3148,6 +3236,7 @@ async function staffConsole(openedFromMenu) {
     "",
     `\u23F3 *${waiting}* waiting for review`,
     `\u{1F6A9} *${openReports}* open ${openReports === 1 ? "report" : "reports"}`,
+    autoPublish ? "\u26A1 Auto-post: *On* (Telegram posts go live at once)" : "\u23F8 Auto-post: *Off* (every confession waits for approval)",
     "",
     "Choose a section to open it. Sign in first if the console asks."
   ].join("\n");
@@ -3156,7 +3245,7 @@ async function staffConsole(openedFromMenu) {
     [open2(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "reports"), open2("\u{1F5C2} History", "history")],
     [open2("\u{1F4AC} Replies", "replies"), open2("\u{1F465} Users", "users")],
     [open2("\u{1F4E3} Broadcast", "broadcast"), open2("\u{1F518} Bot buttons", "buttons")],
-    [open2("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff")],
+    [open2("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff"), open2(autoPublish ? "\u26A1 Auto-post \xB7 On" : "\u23F8 Auto-post \xB7 Off", "autopost")],
     ...openedFromMenu ? [[Markup.button.callback(tr("en").buttons.back, "menu")]] : []
   ]);
   return { text, keyboard: keyboard3 };
@@ -3295,11 +3384,12 @@ async function categoriesKeyboard(lang2) {
   rows.push([Markup.button.callback(b.skip, "cat:skip"), Markup.button.callback(b.cancel, "confession:cancel")]);
   return Markup.inlineKeyboard(rows);
 }
-function reviewKeyboard(lang2, slug) {
+function reviewKeyboard(lang2, slug, autoPublish) {
   const b = tr(lang2).buttons;
   const confirm = `confession:confirm:${slug}`;
   return Markup.inlineKeyboard([
-    [Markup.button.callback(b.submit, Buffer.byteLength(confirm) <= 64 ? confirm : "confession:confirm")],
+    // Named for what happens now; the send itself checks Auto-post again, in case an admin changed it.
+    [Markup.button.callback(autoPublish ? b.submit : b.submitForReview, Buffer.byteLength(confirm) <= 64 ? confirm : "confession:confirm")],
     [
       Markup.button.callback(b.changeCategory, "confession:category"),
       Markup.button.callback(b.editText, "confession:edit")
@@ -3457,22 +3547,31 @@ function createBot(token, options = {}) {
       await show(ctx, tr(lang2).sessionExpired, restartKeyboard(lang2));
       return false;
     }
+    const fields = { content, language: lang2, authorId: user.id, categoryId: category?.id ?? null };
+    const autoPublish = await readAutoPublish();
     let created;
     try {
-      created = await createPublishedConfession({
-        content,
-        language: lang2,
-        authorId: user.id,
-        categoryId: category?.id ?? null
-      });
+      created = autoPublish ? await createPublishedConfession(fields) : { ...await createPendingConfession(fields), number: null };
     } catch (error) {
       const limit = postingLimitOf2(error);
       if (!limit) throw error;
-      await ctx.reply(tr(lang2).postingLimit(limit));
+      const b = tr(lang2).buttons;
+      await ctx.reply(tr(lang2).postingLimit(limit, autoPublish ? b.submit : b.submitForReview));
       return false;
     }
     const { confession, number } = created;
     ctx.session.submit = void 0;
+    if (number === null) {
+      if (options.onConfessionSubmitted) {
+        try {
+          await options.onConfessionSubmitted(confession.id);
+        } catch (error) {
+          console.warn(`[bot] Could not alert admins about a confession waiting for review: ${error.message}`);
+        }
+      }
+      await show(ctx, tr(lang2).received(confession.id.slice(0, 8).toUpperCase()), submittedKeyboard(lang2, null), true);
+      return true;
+    }
     if (options.onConfessionPublished) {
       try {
         await options.onConfessionPublished({
@@ -3641,7 +3740,7 @@ function createBot(token, options = {}) {
       preview2,
       ...wasShortened ? ["", copy.shortenedPreview] : []
     ].join("\n");
-    await show(ctx, reviewMessage, reviewKeyboard(lang2, category?.slug ?? "skip"));
+    await show(ctx, reviewMessage, reviewKeyboard(lang2, category?.slug ?? "skip", await readAutoPublish()));
   });
   bot.action(/^reply:(.+)$/, async (ctx) => {
     const confessionId = ctx.match[1];
@@ -3865,6 +3964,10 @@ function getBot() {
       onConfessionPublished: (confession) => {
         inBackground(notifyNewConfessionToUsers(confession));
         inBackground(notifyAdminsNewSubmission({ confessionId: confession.confessionId, source: "bot" }));
+      },
+      // Auto-post is off: the confession waits in the queue, so only the admins hear about it, with Approve and Reject.
+      onConfessionSubmitted: (confessionId) => {
+        inBackground(notifyAdminsNewSubmission({ confessionId, source: "bot" }));
       }
     });
     inBackground(syncBotMenu(botInstance.telegram));
@@ -4367,6 +4470,35 @@ var staffRoutes = async (app) => {
       });
     });
     return { ok: true, config: result.config };
+  });
+  app.get("/publishing", async (req, reply) => {
+    if (!await activeAdmin(req, reply)) return reply;
+    return { autoPublish: await readAutoPublish() };
+  });
+  app.put("/publishing", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const autoPublish = req.body?.autoPublish;
+    if (typeof autoPublish !== "boolean") {
+      return reply.status(400).send(errorShape4("validation_error", "Choose on or off."));
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO bot_menu_settings (id, config, updated_at)
+        VALUES (${PUBLISHING_SETTING_ID}, ${JSON.stringify({ autoPublish })}::jsonb, NOW())
+        ON CONFLICT (id) DO UPDATE
+        SET config = EXCLUDED.config, updated_at = NOW()
+      `;
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: autoPublish ? "auto_publish_on" : "auto_publish_off",
+          entity: "publishing",
+          entityId: PUBLISHING_SETTING_ID
+        }
+      });
+    });
+    return { ok: true, autoPublish };
   });
   app.get("/admins", async (req, reply) => {
     const actor = await activeAdmin(req, reply, true);

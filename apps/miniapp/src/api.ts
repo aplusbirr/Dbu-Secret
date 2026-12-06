@@ -1,6 +1,7 @@
 import { demoComments, demoFeed, emptyReactions, type CommentItem, type Confession, type ReactionKind, type Reactions } from './data';
 import { ensureAnonymousId, readHiddenConfessionIds, readOwnConfessions } from './storage';
 import { webApp } from './telegram';
+import type { ServerStatus } from './ownStatus';
 import { readAttachment } from './media';
 
 export interface FeedPage {
@@ -302,6 +303,45 @@ export async function prepareAttachment(file: File, onProgress?: (fraction: numb
   if (!slot || slot.mode !== 'direct') return { media: await readAttachment(file) };
   await putFile(slot, file, onProgress);
   return { upload: { id: slot.id, token: slot.token } };
+}
+
+/**
+ * Whether confessions sent in Telegram go live at once. Anything but a clear "on" reads as off, so the app
+ * never promises instant publishing that the server has not confirmed.
+ */
+export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean }> {
+  try {
+    const res = await fetch(`${API}/confessions/settings`, { cache: 'no-store' });
+    if (!res.ok) return { autoPublish: false };
+    const body = await res.json().catch(() => null);
+    return { autoPublish: body?.autoPublish === true };
+  } catch {
+    return { autoPublish: false };
+  }
+}
+
+function isServerStatus(row: unknown): row is ServerStatus {
+  const item = row as Partial<ServerStatus> | null;
+  return (
+    typeof item?.id === 'string' &&
+    typeof item.status === 'string' &&
+    (item.confessionNumber === null || Number.isSafeInteger(item.confessionNumber))
+  );
+}
+
+/** Where each confession this account sent stands on the server, so My confessions can show approvals. Empty when it can't tell. */
+export async function fetchMyConfessionStatuses(): Promise<ServerStatus[]> {
+  try {
+    const res = await fetch(`${API}/confessions/mine`, { headers: authHeaders(), cache: 'no-store' });
+    if (!res.ok) return [];
+    const body = await res.json().catch(() => null);
+    if (!Array.isArray(body?.items)) return [];
+    return (body.items as unknown[])
+      .filter(isServerStatus)
+      .map(({ id, status, confessionNumber }) => ({ id, status, confessionNumber }));
+  } catch {
+    return [];
+  }
 }
 
 export interface CreatedConfession {

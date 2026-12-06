@@ -10,7 +10,7 @@ vi.mock('../apps/api/src/env.js', () => ({
 }));
 vi.mock('../apps/api/src/media.js', () => ({ readMedia: vi.fn(async () => null) }));
 
-import { notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished } from '../apps/api/src/notify';
+import { notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished, notifyReceived } from '../apps/api/src/notify';
 
 describe('published confession Telegram notifications', () => {
   const fetchMock = vi.fn();
@@ -59,6 +59,14 @@ describe('published confession Telegram notifications', () => {
       .toBe('https://dbu-secret-bot.vercel.app/?post=12');
     expect(payloads[2].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=13');
+  });
+
+  it('tells the author their confession waits for review', async () => {
+    await notifyReceived({ telegramId: 123n, language: 'en' });
+
+    const payload = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string);
+    expect(payload.text).toContain('Submission received');
+    expect(payload.text).toContain('reviewed before publication');
   });
 
   it('points to the app for a media-only confession whose file it cannot send, without an empty quote', async () => {
