@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { failureNote, loadComments, postComment, setCommentLike } from '../apps/miniapp/src/api';
+import { COMMENT_MAX_LENGTH } from '@dbu/types';
+import { COMMENT_MAX, failureNote, loadComments, postComment, setCommentLike } from '../apps/miniapp/src/api';
 
 function respond(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
@@ -8,6 +9,22 @@ function respond(body: unknown, status = 200) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** One comment as the server sends it. */
+function raw(id: string) {
+  return {
+    id,
+    content: 'Hi',
+    createdAt: '2026-12-06T09:00:00.000Z',
+    authorAlias: 'Bold River',
+    mine: false,
+    asConfessor: false,
+    parentId: null,
+    replyToId: null,
+    likes: 0,
+    liked: false,
+  };
+}
 
 describe('the comment client', () => {
   it('loads threads, likes and whether the viewer wrote the confession', async () => {
@@ -147,5 +164,52 @@ describe('the comment client', () => {
     const crashed = await postComment('conf-1', { content: 'Hi.' }).catch((error: unknown) => error);
     expect(failureNote(crashed, fallback)).toBe(fallback);
     expect(failureNote(new TypeError('Failed to fetch'), fallback)).toBe(fallback);
+  });
+
+  it('keeps the same length limit as the server', () => {
+    expect(COMMENT_MAX).toBe(COMMENT_MAX_LENGTH);
+  });
+
+  it('loads every page and starts live checks from the first answer', async () => {
+    const page = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(page({ items: [raw('c-1')], viewerIsAuthor: true, nextCursor: 'c-1', pollFrom: '2026-12-06T09:59:30.000Z' }))
+      .mockResolvedValueOnce(page({ items: [raw('c-2')], viewerIsAuthor: true, nextCursor: null, pollFrom: '2026-12-06T09:59:31.000Z' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await loadComments('conf-1');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/confessions/conf-1/comments',
+      '/api/v1/confessions/conf-1/comments?cursor=c-1',
+    ]);
+    expect(result.items.map((item) => item.id)).toEqual(['c-1', 'c-2']);
+    expect(result).toMatchObject({ viewerIsAuthor: true, pollFrom: '2026-12-06T09:59:30.000Z' });
+  });
+
+  it('asks only for comments since the last check', async () => {
+    const fetchMock = respond({ items: [raw('c-3')], viewerIsAuthor: false, nextCursor: null, pollFrom: '2026-12-06T10:00:05.000Z' });
+    const result = await loadComments('conf-1', '2026-12-06T09:59:30.000Z');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/confessions/conf-1/comments?since=2026-12-06T09%3A59%3A30.000Z');
+    expect(result.pollFrom).toBe('2026-12-06T10:00:05.000Z');
+  });
+
+  it('stops when the server repeats a page', async () => {
+    const fetchMock = respond({ items: [raw('c-1')], viewerIsAuthor: false, nextCursor: 'c-1', pollFrom: 'P' });
+    await loadComments('conf-1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats an older server answer as one page with no live checks', async () => {
+    const fetchMock = respond({ items: [raw('c-1')] });
+    const result = await loadComments('conf-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.pollFrom).toBeNull();
+  });
+
+  it("uses the app's own words for a refusal it knows by code", async () => {
+    respond({ error: { code: 'comment_rate_limited', message: "You're commenting very fast. Wait a moment, then send it again." } }, 429);
+    const cause = await postComment('conf-1', { content: 'Hi' }).catch((error: unknown) => error);
+    expect(failureNote(cause, 'Failed', { comment_rate_limited: 'በጣም በፍጥነት' })).toBe('በጣም በፍጥነት');
+    expect(failureNote(cause, 'Failed')).toBe("You're commenting very fast. Wait a moment, then send it again.");
   });
 });

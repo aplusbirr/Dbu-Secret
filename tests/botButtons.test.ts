@@ -6,7 +6,7 @@ const prismaMock = vi.hoisted(() => ({
   category: { findMany: vi.fn(), findUnique: vi.fn() },
   confession: { create: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
   report: { count: vi.fn() },
-  comment: { create: vi.fn() },
+  comment: { create: vi.fn(), count: vi.fn() },
   $queryRaw: vi.fn(),
   createPublishedConfession: vi.fn(),
   createPendingConfession: vi.fn(),
@@ -121,6 +121,7 @@ beforeEach(() => {
   prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', isBanned: false, language: 'en' });
   prismaMock.$queryRaw.mockResolvedValue([]);
   prismaMock.category.findMany.mockResolvedValue(CATEGORIES);
+  prismaMock.comment.count.mockResolvedValue(0);
   prismaMock.category.findUnique.mockImplementation(async ({ where }: { where: { slug: string } }) =>
     CATEGORIES.find((category) => category.slug === where.slug) ?? null);
   prismaMock.createPublishedConfession.mockResolvedValue({

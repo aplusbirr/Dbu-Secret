@@ -7,6 +7,9 @@
 
 .comment-sheet .comment-body {
   gap: 16px;
+  /* The sheet holds the reader's place itself when live comments land above (readingPosition.ts);
+     the browser's own scroll anchoring would move the list a second time. */
+  overflow-anchor: none;
 }
 
 .comment-sheet .comment-head {
@@ -225,6 +228,7 @@
 
 .cmt-action:focus-visible,
 .cmt-view-more:focus-visible,
+.cmt-more-threads:focus-visible,
 .cmt-more:focus-visible {
   outline: 2px solid var(--tg-button);
   outline-offset: 1px;
@@ -352,6 +356,25 @@
 
 .cmt-view-more:hover {
   color: var(--tg-heading);
+}
+
+/* Under the first 20 threads: the rest of a long conversation. */
+.cmt-more-threads {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--tg-heading);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cmt-more-threads:hover {
+  background: color-mix(in srgb, var(--tg-button) 9%, var(--surface-2));
 }
 
 /* ---------- delete confirmation ---------- */

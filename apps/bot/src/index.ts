@@ -9,6 +9,7 @@ import {
   type BotMenuButton,
   type BotMenuButtonId,
 } from '@dbu/shared';
+import { COMMENT_FLOOD_LIMIT, COMMENT_MAX_LENGTH } from '@dbu/types';
 import { memoryStorage, type BotStorage } from './storage.js';
 
 export { databaseStorage, memoryStorage, type BotStorage } from './storage.js';
@@ -95,6 +96,8 @@ function tr(lang: Lang) {
     replyEmpty: `Please write a comment before sending it.`,
     replyUnavailable: `This confession is no longer available for replies.`,
     replyNotAllowed: `You cannot comment right now. If you believe this is an error, please contact the moderation team.`,
+    replyTooLong: (max: string) => `Comments can be at most ${max} characters. Shorten it and send it again, or send /cancel to stop.`,
+    replyTooFast: `You're commenting very fast. Wait a moment, then send it again.`,
     replyPosted: (tag: string) => `✅ Your comment on confession ${tag} has been posted.`,
     replyToCommentPrompt: (tag: string) => `💬 Replying to a comment on confession ${tag}\n\nWrite your reply in one message. It will appear under that comment; your Telegram profile details will not be shown.\n\nSend /cancel to stop.`,
     replyToCommentPosted: (tag: string) => `✅ Your reply on confession ${tag} has been posted.`,
@@ -208,6 +211,8 @@ function tr(lang: Lang) {
     replyEmpty: `እባክዎ ከመላክዎ በፊት አስተያየት ይጻፉ።`,
     replyUnavailable: `ለዚህ ምስጢር አስተያየት መስጠት አይቻልም።`,
     replyNotAllowed: `በአሁኑ ጊዜ አስተያየት መስጠት አይችሉም። ይህ ስህተት እንደሆነ ካመኑ እባክዎ የግምገማ ቡድኑን ያነጋግሩ።`,
+    replyTooLong: (max: string) => `አስተያየት ቢበዛ ${max} ቁምፊዎች ሊኖሩት ይችላል። አሳጥረው እንደገና ይላኩ፣ ወይም ለማቋረጥ /cancel ይላኩ።`,
+    replyTooFast: `በጣም በፍጥነት አስተያየት እየሰጡ ነው። ትንሽ ቆይተው እንደገና ይላኩ።`,
     replyPosted: (tag: string) => `✅ በ ${tag} ምስጢር ላይ የጻፉት አስተያየት ታትሟል።`,
     replyToCommentPrompt: (tag: string) => `💬 በምስጢር ${tag} ላይ ላለ አስተያየት ምላሽ እየሰጡ ነው።\n\nምላሽዎን በአንድ መልእክት ይጻፉ። ከዚያ አስተያየት ስር ይታያል፤ የቴሌግራም የመገለጫ መረጃዎ አይታይም።\n\nለማቋረጥ /cancel ይላኩ።`,
     replyToCommentPosted: (tag: string) => `✅ በምስጢር ${tag} ላይ የጻፉት ምላሽ ታትሟል።`,
@@ -1112,6 +1117,14 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         );
         return;
       }
+      // Too long: the reply stays open, so a shorter version can be sent straight away.
+      if (content.length > COMMENT_MAX_LENGTH) {
+        await ctx.reply(
+          tr(replyState.language).replyTooLong(COMMENT_MAX_LENGTH.toLocaleString('en-US')),
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment),
+        );
+        return;
+      }
 
       const confession = await prisma.confession.findUnique({
         where: { id: replyState.confessionId },
@@ -1137,6 +1150,17 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       if (user.isBanned) {
         ctx.session.reply = undefined;
         await ctx.reply(tr(replyState.language).replyNotAllowed);
+        return;
+      }
+      // The same hidden flood guard as the app: at most 15 comments a minute, counted across the app and the bot.
+      const recent = await prisma.comment.count({
+        where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } },
+      });
+      if (recent >= COMMENT_FLOOD_LIMIT.count) {
+        await ctx.reply(
+          tr(replyState.language).replyTooFast,
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment),
+        );
         return;
       }
 

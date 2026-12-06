@@ -4,7 +4,7 @@ import { Telegram } from 'telegraf';
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn() },
-  comment: { create: vi.fn(), findFirst: vi.fn() },
+  comment: { create: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
   $queryRaw: vi.fn(),
   createPublishedConfession: vi.fn(),
   createPendingConfession: vi.fn(),
@@ -89,6 +89,7 @@ beforeEach(() => {
     confession: { confessionNumber: 7 },
   });
   prismaMock.comment.create.mockResolvedValue({ id: 'new-reply' });
+  prismaMock.comment.count.mockResolvedValue(0);
 });
 
 afterEach(() => {
@@ -228,5 +229,50 @@ describe('a top-level comment from Telegram', () => {
       data: expect.objectContaining({ asConfessor: true, parentId: null }),
     }));
     expect(sent().some((call) => call.payload.chat_id === '5555')).toBe(false);
+  });
+});
+
+describe('reply limits', () => {
+  it('refuses a reply over 2,000 characters and keeps the reply open', async () => {
+    const shared = memoryStorage();
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, `rc:${COMMENT}`) as never);
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(2, 6, 'x'.repeat(2001)) as never);
+
+    expect(prismaMock.comment.create).not.toHaveBeenCalled();
+    const refusal = sent().at(-1)!;
+    expect(refusal.payload.text).toBe('Comments can be at most 2,000 characters. Shorten it and send it again, or send /cancel to stop.');
+    expect(refusal.payload.reply_markup).toMatchObject({ force_reply: true });
+
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(3, 7, 'Shorter now.') as never);
+    expect(prismaMock.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ content: 'Shorter now.', replyToId: COMMENT }),
+    }));
+  });
+
+  it('accepts a reply of exactly 2,000 characters', async () => {
+    const shared = memoryStorage();
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, `rc:${COMMENT}`) as never);
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(2, 6, 'x'.repeat(2000)) as never);
+    expect(prismaMock.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ content: 'x'.repeat(2000) }),
+    }));
+  });
+
+  it('refuses a 16th comment within a minute and keeps the reply open', async () => {
+    prismaMock.comment.count.mockResolvedValueOnce(15);
+    const shared = memoryStorage();
+    await newBot({ storage: shared }).handleUpdate(callbackUpdate(1, 5, `rc:${COMMENT}`) as never);
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(2, 6, 'One more.') as never);
+
+    expect(prismaMock.comment.count).toHaveBeenCalledWith({
+      where: { authorId: 'user-1', createdAt: { gte: expect.any(Date) } },
+    });
+    expect(prismaMock.comment.create).not.toHaveBeenCalled();
+    const refusal = sent().at(-1)!;
+    expect(refusal.payload.text).toBe("You're commenting very fast. Wait a moment, then send it again.");
+    expect(refusal.payload.reply_markup).toMatchObject({ force_reply: true });
+
+    await newBot({ storage: shared }).handleUpdate(messageUpdate(3, 7, 'One more.') as never);
+    expect(prismaMock.comment.create).toHaveBeenCalledTimes(1);
   });
 });

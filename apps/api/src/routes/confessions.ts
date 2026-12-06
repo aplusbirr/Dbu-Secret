@@ -1,6 +1,7 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { createPendingConfession, createPublishedConfession, prisma, Prisma, readAutoPublish } from '@dbu/database';
-import { commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
+import { commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
+import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
 import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
@@ -102,6 +103,11 @@ const VISIBLE_COMMENT = {
   status: 'published',
   OR: [{ parentId: null }, { parent: { status: 'published' } }],
 };
+
+/** Comments per page of a confession's comment list. */
+const COMMENT_PAGE = 200;
+/** A live check asks again for the last 30 s, so a comment saved slowly (or under a skewed clock) is never missed. */
+const POLL_OVERLAP_MS = 30_000;
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
@@ -615,6 +621,12 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/:id/comments', async (req, reply) => {
     const { id } = req.params as { id: string };
+    // `cursor` goes on after a comment; `since` asks only for comments written since a time (a live check).
+    const query = commentListQuerySchema.safeParse(req.query ?? {});
+    if (!query.success) {
+      return reply.status(400).send(errorShape('validation_error', query.error.issues[0]?.message ?? 'Invalid input'));
+    }
+    const { cursor, since } = query.data;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true, authorId: true } });
     if (!confession || (confession.status !== 'published' && !(await isAdmin(req)))) {
       return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
@@ -627,10 +639,14 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
           select: { id: true },
         })
       : null;
-    const items = await prisma.comment.findMany({
-      where: { confessionId: id, ...VISIBLE_COMMENT },
-      orderBy: { createdAt: 'asc' },
-      take: 200,
+    // Read before the query: the next live check starts from here, less the overlap.
+    const asOf = Date.now();
+    const rows = await prisma.comment.findMany({
+      where: { confessionId: id, ...VISIBLE_COMMENT, ...(since ? { createdAt: { gte: new Date(since) } } : {}) },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      // One more than a page tells whether another page follows.
+      take: COMMENT_PAGE + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: {
         id: true,
         content: true,
@@ -644,6 +660,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         ...(viewer ? { likes: { where: { userId: viewer.id }, select: { userId: true } } } : {}),
       },
     });
+    const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
         const { author, _count, likes, asConfessor, parentId, replyToId, ...publicItem } = item as typeof item & {
@@ -662,6 +679,10 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         };
       })),
       viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id),
+      // Where the next page starts, or null on the last page.
+      nextCursor: rows.length > COMMENT_PAGE ? items[COMMENT_PAGE - 1]?.id ?? null : null,
+      // Where the next live check starts: the server's clock, never the phone's.
+      pollFrom: new Date(asOf - POLL_OVERLAP_MS).toISOString(),
     };
   });
 
@@ -791,6 +812,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     });
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot comment right now.'));
+    }
+    // A hidden flood guard: real people never reach it, and a script can't bury a post. Edits and likes don't count.
+    const recent = await prisma.comment.count({
+      where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } },
+    });
+    if (recent >= COMMENT_FLOOD_LIMIT.count) {
+      return reply.status(429).send(errorShape('comment_rate_limited', "You're commenting very fast. Wait a moment, then send it again."));
     }
     const asConfessor = parsed.data.asConfessor === true;
     if (asConfessor && confession.authorId !== user.id) {

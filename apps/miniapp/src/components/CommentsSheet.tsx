@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { CommentItem, Confession } from '../data';
 import {
+  COMMENT_MAX,
   deleteRemoteComment,
   demoThread,
   editComment,
@@ -27,7 +28,21 @@ import {
   subscribeAvatarLook,
   type AvatarLook,
 } from '../avatar';
-import { REPLIES_SHOWN, buildThreads, displayLikes, foldReplies, threadOf, type ThreadSort } from '../commentThread';
+import {
+  REPLIES_SHOWN,
+  THREADS_SHOWN,
+  displayLikes,
+  foldReplies,
+  growWindow,
+  mergeArrivals,
+  orderThreads,
+  rankThreads,
+  revealThread,
+  threadOf,
+  type ThreadSort,
+} from '../commentThread';
+import { startCommentPoll } from '../commentPoll';
+import { holdReadingPosition } from '../readingPosition';
 import {
   IconCamera,
   IconCheck,
@@ -45,8 +60,6 @@ import { CommentRow } from './CommentRow';
 import { UserAvatar } from './UserAvatar';
 import { haptic, tgUser, useTelegramBack } from '../telegram';
 import '../comments.css';
-
-const MAX_COMMENT = 600;
 
 async function compressPhoto(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -104,14 +117,18 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
   const [viewerIsAuthor, setViewerIsAuthor] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState<ThreadSort>('relevant');
-  /* Likes as they stood when the list loaded (or the sort changed): "Most relevant" keeps its order
-     while people like comments, instead of jumping under their thumb. */
-  const [rankLikes, setRankLikes] = useState<Record<string, number>>({});
+  /* The "Most relevant" order as it stood when the list loaded (or the sort changed): it holds still while
+     people like and reply, instead of jumping under their thumb. */
+  const [ranking, setRanking] = useState<Record<string, number>>({});
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>(() => readCommentLikes());
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menuId, setMenuId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [contextExpanded, setContextExpanded] = useState(false);
+  /* How many threads show before "View more comments". It grows so nothing on screen slips behind the button. */
+  const [shown, setShown] = useState(THREADS_SHOWN);
+  /* Comments that just arrived live, marked for a moment. */
+  const [freshIds, setFreshIds] = useState<Record<string, true>>({});
 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -142,6 +159,17 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
   const likesInFlight = useRef(new Set<string>());
   const focusedRef = useRef<string | null>(null);
   const focusTimers = useRef<number[]>([]);
+  /* The list as last changed. Async work (sending, deleting, live checks) changes this, never a stale render's copy. */
+  const itemsRef = useRef<CommentItem[]>([]);
+  const sortRef = useRef<ThreadSort>('relevant');
+  const rankRef = useRef<Record<string, number>>({});
+  const listRef = useRef<HTMLDivElement>(null);
+  /* Where the next live check starts, by the server's clock (null: no live checks). */
+  const pollFromRef = useRef<string | null>(null);
+  /* Undoes how far a live change pushed the comment someone was reading; run once the change is on screen. */
+  const restoreRef = useRef<(() => void) | null>(null);
+  /* Comments deleted here: a live check already on its way must not bring them back. */
+  const removedRef = useRef(new Set<string>());
 
   const num = confession.number > 0 ? `#${String(confession.number).padStart(4, '0')}` : lang === 'am' ? 'በግምገማ ላይ' : 'In review';
   const [youName] = useState(() => ensureAlias());
@@ -198,6 +226,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         sortOldest: 'ቀደምት',
         viewMore: (n: number) => `ተጨማሪ ${n} ምላሾችን ይመልከቱ`,
         hideReplies: 'ምላሾችን ደብቅ',
+        moreComments: 'ተጨማሪ አስተያየቶችን ይመልከቱ',
+        tooFast: 'በጣም በፍጥነት አስተያየት እየሰጡ ነው። ትንሽ ቆይተው እንደገና ይላኩ።',
         more: 'ተጨማሪ አማራጮች',
         commentAs: 'የሚለጥፉበት ስም',
         edit: 'አርትዕ',
@@ -253,6 +283,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         sortOldest: 'Oldest',
         viewMore: (n: number) => `View ${n} more ${n === 1 ? 'reply' : 'replies'}`,
         hideReplies: 'Hide replies',
+        moreComments: 'View more comments',
+        tooFast: "You're commenting very fast. Wait a moment, then send it again.",
         more: 'More options',
         commentAs: 'Comment as',
         edit: 'Edit',
@@ -286,20 +318,66 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     return name ? `@${name}` : null;
   };
 
-  const threads = useMemo(() => {
-    const ranked = sort === 'relevant'
-      // A comment posted after the ranking (the viewer's own) goes first, where they can see it.
-      ? items.map((item) => ({ ...item, likes: rankLikes[item.id] ?? Number.MAX_SAFE_INTEGER }))
-      : items;
-    const byId = new Map(items.map((item) => [item.id, item]));
-    return buildThreads(ranked, sort).map(({ comment, replies }) => ({
-      comment: byId.get(comment.id) ?? comment,
-      replies: replies.map((reply) => byId.get(reply.id) ?? reply),
-    }));
-  }, [items, sort, rankLikes]);
+  // A comment posted after the ranking (the viewer's own, or one that arrived live) goes first, where it is seen.
+  const threads = useMemo(() => orderThreads(items, sort, ranking), [items, sort, ranking]);
 
-  const rankNow = (list: CommentItem[]) =>
-    setRankLikes(Object.fromEntries(list.map((item) => [item.id, displayLikes(item, source, Boolean(likedMap[item.id])).likes])));
+  /** Thread ids in display order, for a list that may be newer than this render. */
+  const threadOrder = (list: CommentItem[]) =>
+    orderThreads(list, sortRef.current, rankRef.current).map((thread) => thread.comment.id);
+
+  const rankNow = (list: CommentItem[]) => {
+    const ranks = rankThreads(list, (item) => displayLikes(item, source, Boolean(likedMap[item.id])).likes);
+    rankRef.current = ranks;
+    setRanking(ranks);
+  };
+
+  /** Shows a freshly loaded list as it is: the card's count and the thread window stay as they were. */
+  const showList = (list: CommentItem[]) => {
+    itemsRef.current = list;
+    setItems(list);
+  };
+
+  /**
+   * Applies a change to the latest list, so a send, a delete and a live check can't undo each other. Every thread that
+   * was on screen stays there, and the card's count follows the list.
+   */
+  const commitItems = (change: (prev: CommentItem[]) => CommentItem[]) => {
+    const prev = itemsRef.current;
+    const next = change(prev);
+    if (next === prev) return;
+    itemsRef.current = next;
+    setItems(next);
+    const before = threadOrder(prev);
+    const after = threadOrder(next);
+    setShown((n) => growWindow(n, before, after));
+    if (next.length !== prev.length) onCount(next.length);
+  };
+
+  /** Comments a live check found: new ones join the list where the sort puts them, marked for a moment. */
+  const receive = (incoming: CommentItem[]) => {
+    const { added } = mergeArrivals(itemsRef.current, incoming, removedRef.current);
+    if (added.length === 0) return;
+    // Measured before the change, so comments landing above don't push what someone is reading.
+    restoreRef.current = holdReadingPosition(listRef.current);
+    commitItems((prev) => mergeArrivals(prev, added).items);
+    const fresh = added.filter((item) => !item.mine).map((item) => item.id);
+    if (fresh.length === 0) return;
+    setFreshIds((prev) => ({ ...prev, ...Object.fromEntries(fresh.map((id) => [id, true as const])) }));
+    focusTimers.current.push(
+      window.setTimeout(() => {
+        setFreshIds((prev) => {
+          const next = { ...prev };
+          for (const id of fresh) delete next[id];
+          return next;
+        });
+      }, 2600),
+    );
+  };
+
+  useLayoutEffect(() => {
+    restoreRef.current?.();
+    restoreRef.current = null;
+  }, [items]);
 
   useEffect(() => {
     let alive = true;
@@ -307,17 +385,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
 
     if (demo) {
       const local = [...demoThread(confession.id), ...readComments(confession.id)];
-      setItems(local);
+      showList(local);
       rankNow(local);
       setLoading(false);
       return;
     }
 
     setLoading(true);
+    pollFromRef.current = null;
     loadComments(confession.id)
       .then((result) => {
         if (!alive) return;
-        setItems(result.items);
+        showList(result.items);
+        pollFromRef.current = result.pollFrom;
         rankNow(result.items);
         setViewerIsAuthor(result.viewerIsAuthor);
         // On their own confession, the confessor answers as "Author" unless they switch.
@@ -325,7 +405,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       })
       .catch(() => {
         if (!alive) return;
-        setItems([]);
+        showList([]);
         setNote(t.loadFailed);
       })
       .finally(() => alive && setLoading(false));
@@ -334,6 +414,28 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       alive = false;
     };
   }, [confession.id, demo, lang]);
+
+  // While the comments are open and the app is on screen, new comments and replies arrive on their own.
+  useEffect(() => {
+    const from = pollFromRef.current;
+    if (demo || loading || !from) return;
+    const poll = startCommentPoll({
+      pollFrom: from,
+      load: (since) => loadComments(confession.id, since),
+      onItems: receive,
+      everyMs: 5000,
+      visible: () => document.visibilityState === 'visible',
+    });
+    // Back on screen: check at once instead of waiting for the next tick.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') poll.poke();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      poll.stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [confession.id, demo, loading]);
 
   useEffect(() => {
     if (!recording) {
@@ -360,6 +462,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     focusedRef.current = focusCommentId;
     const top = threadOf(items, focusCommentId);
     if (!top) return;
+    setShown((n) => revealThread(n, threadOrder(items), top));
     setExpanded((prev) => ({ ...prev, [top]: true }));
     focusTimers.current.push(
       window.setTimeout(() => {
@@ -383,11 +486,13 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
   }, [menuId]);
 
   const patchItem = (id: string, patch: Partial<CommentItem>) =>
-    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    commitItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
 
   const changeSort = (next: ThreadSort) => {
+    sortRef.current = next;
     setSort(next);
-    rankNow(items);
+    rankNow(itemsRef.current);
+    setShown(THREADS_SHOWN);
     haptic('tap');
   };
 
@@ -460,10 +565,9 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       if (item.isLocal) deleteComment(confession.id, item.id);
       else if (source === 'live' && item.mine) await deleteRemoteComment(confession.id, item.id);
       else return;
+      removedRef.current.add(item.id);
       // A top-level comment takes its thread with it.
-      const next = items.filter((c) => c.id !== item.id && c.parentId !== item.id);
-      setItems(next);
-      onCount(next.length);
+      commitItems((prev) => prev.filter((c) => c.id !== item.id && c.parentId !== item.id));
       setConfirmDeleteId(null);
       if (replyTo && (replyTo.id === item.id || replyTo.parentId === item.id)) setReplyTo(null);
       haptic('tap');
@@ -588,7 +692,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         : voice
           ? ({ kind: 'voice', url: voice.url, duration: voice.seconds } as const)
           : undefined;
-    if ((!content && !media) || sending || content.length > MAX_COMMENT) return;
+    if ((!content && !media) || sending || content.length > COMMENT_MAX) return;
     setSending(true);
     setNote(null);
     const target = replyTo;
@@ -617,9 +721,10 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         appendComment(confession.id, local);
         saved = { ...local, createdAt: t.justNow, mine: !postAsAuthor, isLocal: true, likes: 0 };
       }
-      const next = [...items, saved];
-      setItems(next);
-      onCount(next.length);
+      // A live check may have brought this comment already; it still shows once.
+      commitItems((prev) => mergeArrivals(prev, [saved]).items);
+      const threadId = saved.parentId ?? saved.id;
+      setShown((n) => revealThread(n, threadOrder(itemsRef.current), threadId));
       if (saved.parentId) setExpanded((prev) => ({ ...prev, [saved.parentId!]: true }));
       setDraft('');
       setPhoto(null);
@@ -632,7 +737,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     } catch (cause) {
       // Nothing was posted: the draft and the reply stay, so sending again is one tap. The server's reason
       // (a removed comment, a ban) is shown, so nobody retries something that cannot work.
-      setNote(failureNote(cause, t.failed));
+      setNote(failureNote(cause, t.failed, { comment_rate_limited: t.tooFast }));
       haptic('error');
     } finally {
       setSending(false);
@@ -733,7 +838,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         likes={likes}
         liked={liked}
         nested={nested}
-        highlighted={highlightId === item.id}
+        highlighted={highlightId === item.id || freshIds[item.id] === true}
         canReply={!editing}
         onLike={() => void toggleLike(item)}
         onReply={() => startReply(item)}
@@ -768,7 +873,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
           <div className="comment-edit-box">
             <textarea
               value={editDraft}
-              maxLength={MAX_COMMENT}
+              maxLength={COMMENT_MAX}
               rows={2}
               autoFocus
               onChange={(e) => setEditDraft(e.target.value)}
@@ -881,7 +986,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
           )}
         </header>
 
-        <div className="sheet-body comment-body">
+        <div className="sheet-body comment-body" ref={listRef}>
           <section className="comment-post-pin" aria-label={num}>
             <div className="comment-post-meta">
               <span className="card-num">{num}</span>
@@ -922,7 +1027,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
             </div>
           )}
 
-          {!loading && threads.map(({ comment, replies }) => {
+          {!loading && threads.slice(0, shown).map(({ comment, replies }) => {
             const open = expanded[comment.id] === true;
             const { shown, hidden } = foldReplies(replies, open);
             return (
@@ -954,6 +1059,16 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
               </div>
             );
           })}
+
+          {!loading && threads.length > shown && (
+            <button
+              type="button"
+              className="cmt-more-threads"
+              onClick={() => setShown((n) => n + THREADS_SHOWN)}
+            >
+              {t.moreComments}
+            </button>
+          )}
         </div>
 
         <footer className="comment-foot">
@@ -1011,8 +1126,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
               )}
 
               {draft.length > 0 && (
-                <span className="comment-char-count" data-limit={draft.length >= MAX_COMMENT - 40}>
-                  {draft.length} / {MAX_COMMENT}
+                <span className="comment-char-count" data-limit={draft.length >= COMMENT_MAX - 40}>
+                  {draft.length} / {COMMENT_MAX}
                 </span>
               )}
             </div>
@@ -1086,7 +1201,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
             <textarea
               ref={textareaRef}
               rows={1}
-              maxLength={MAX_COMMENT}
+              maxLength={COMMENT_MAX}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {

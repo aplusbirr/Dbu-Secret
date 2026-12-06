@@ -72,3 +72,9 @@ export interface Paginated<T> {
   page: number;
   pageSize: number;
 }
+
+/** The longest comment, in JavaScript string length, everywhere comments are written. */
+export const COMMENT_MAX_LENGTH = 2000;
+
+/** At most `count` comments per account in any `windowMs`, all statuses and confessions together. */
+export const COMMENT_FLOOD_LIMIT = { count: 15, windowMs: 60_000 } as const;

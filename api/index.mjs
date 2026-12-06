@@ -134,6 +134,8 @@ var CATEGORY_SLUGS = [
   "other"
 ];
 var LANGUAGES = ["en", "am"];
+var COMMENT_MAX_LENGTH = 2e3;
+var COMMENT_FLOOD_LIMIT = { count: 15, windowMs: 6e4 };
 
 // packages/validation/src/index.ts
 var confessionContentSchema = z.string().trim().min(10, { message: "A confession must be at least 10 characters." }).max(1e4, { message: "A confession must be 10,000 characters or fewer." });
@@ -190,11 +192,17 @@ var reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS)
 });
 var commentSchema = z.object({
-  content: z.string().trim().min(1, { message: "Write something first." }).max(600, { message: "Comments must be 600 characters or fewer." }),
+  content: z.string().trim().min(1, { message: "Write something first." }).max(COMMENT_MAX_LENGTH, { message: "Comments must be 2,000 characters or fewer." }),
   /** The comment this one answers. A reply to a reply joins the same thread. */
   replyToId: z.string().uuid({ message: "That comment is not available." }).optional(),
   /** Post as "Author" (only the confessor may). */
   asConfessor: z.boolean().optional()
+});
+var commentListQuerySchema = z.object({
+  /** Go on after this comment (the previous page's last). */
+  cursor: z.string().uuid({ message: "That comment is not available." }).optional(),
+  /** Only comments written at or after this time (a live check). */
+  since: z.string().datetime({ message: "That time is not valid." }).optional()
 });
 
 // apps/api/src/staffAuth.ts
@@ -1760,6 +1768,8 @@ var VISIBLE_COMMENT = {
   status: "published",
   OR: [{ parentId: null }, { parent: { status: "published" } }]
 };
+var COMMENT_PAGE = 200;
+var POLL_OVERLAP_MS = 3e4;
 function errorShape(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
@@ -2164,6 +2174,11 @@ var confessionRoutes = async (app) => {
   });
   app.get("/:id/comments", async (req, reply) => {
     const { id } = req.params;
+    const query = commentListQuerySchema.safeParse(req.query ?? {});
+    if (!query.success) {
+      return reply.status(400).send(errorShape("validation_error", query.error.issues[0]?.message ?? "Invalid input"));
+    }
+    const { cursor, since } = query.data;
     const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true, authorId: true } });
     if (!confession || confession.status !== "published" && !await isAdmin(req)) {
       return reply.status(404).send(errorShape("not_found", "That confession is not available."));
@@ -2173,10 +2188,13 @@ var confessionRoutes = async (app) => {
       where: { telegramId: identity.telegramId },
       select: { id: true }
     }) : null;
-    const items = await prisma.comment.findMany({
-      where: { confessionId: id, ...VISIBLE_COMMENT },
-      orderBy: { createdAt: "asc" },
-      take: 200,
+    const asOf = Date.now();
+    const rows = await prisma.comment.findMany({
+      where: { confessionId: id, ...VISIBLE_COMMENT, ...since ? { createdAt: { gte: new Date(since) } } : {} },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      // One more than a page tells whether another page follows.
+      take: COMMENT_PAGE + 1,
+      ...cursor ? { cursor: { id: cursor }, skip: 1 } : {},
       select: {
         id: true,
         content: true,
@@ -2190,6 +2208,7 @@ var confessionRoutes = async (app) => {
         ...viewer ? { likes: { where: { userId: viewer.id }, select: { userId: true } } } : {}
       }
     });
+    const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
         const { author, _count, likes, asConfessor, parentId, replyToId, ...publicItem } = item;
@@ -2205,7 +2224,11 @@ var confessionRoutes = async (app) => {
           liked: Boolean(likes?.length)
         };
       })),
-      viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id)
+      viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id),
+      // Where the next page starts, or null on the last page.
+      nextCursor: rows.length > COMMENT_PAGE ? items[COMMENT_PAGE - 1]?.id ?? null : null,
+      // Where the next live check starts: the server's clock, never the phone's.
+      pollFrom: new Date(asOf - POLL_OVERLAP_MS).toISOString()
     };
   });
   app.patch("/:id/comments/:commentId", async (req, reply) => {
@@ -2325,6 +2348,12 @@ var confessionRoutes = async (app) => {
     });
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot comment right now."));
+    }
+    const recent = await prisma.comment.count({
+      where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } }
+    });
+    if (recent >= COMMENT_FLOOD_LIMIT.count) {
+      return reply.status(429).send(errorShape("comment_rate_limited", "You're commenting very fast. Wait a moment, then send it again."));
     }
     const asConfessor = parsed.data.asConfessor === true;
     if (asConfessor && confession.authorId !== user.id) {
@@ -3164,6 +3193,8 @@ Send /cancel to stop.`,
     replyEmpty: `Please write a comment before sending it.`,
     replyUnavailable: `This confession is no longer available for replies.`,
     replyNotAllowed: `You cannot comment right now. If you believe this is an error, please contact the moderation team.`,
+    replyTooLong: (max) => `Comments can be at most ${max} characters. Shorten it and send it again, or send /cancel to stop.`,
+    replyTooFast: `You're commenting very fast. Wait a moment, then send it again.`,
     replyPosted: (tag2) => `\u2705 Your comment on confession ${tag2} has been posted.`,
     replyToCommentPrompt: (tag2) => `\u{1F4AC} Replying to a comment on confession ${tag2}
 
@@ -3291,6 +3322,8 @@ It is used to identify your posts in the app; your Telegram profile details are 
     replyEmpty: `\u12A5\u1263\u12AD\u12CE \u12A8\u1218\u120B\u12AD\u12CE \u1260\u134A\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u12ED\u133B\u1349\u1362`,
     replyUnavailable: `\u1208\u12DA\u1205 \u121D\u1235\u1322\u122D \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1218\u1235\u1320\u1275 \u12A0\u12ED\u127B\u120D\u121D\u1362`,
     replyNotAllowed: `\u1260\u12A0\u1201\u1291 \u130A\u12DC \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1218\u1235\u1320\u1275 \u12A0\u12ED\u127D\u1209\u121D\u1362 \u12ED\u1205 \u1235\u1205\u1270\u1275 \u12A5\u1295\u12F0\u1206\u1290 \u12AB\u1218\u1291 \u12A5\u1263\u12AD\u12CE \u12E8\u130D\u121D\u1308\u121B \u1261\u12F5\u1291\u1295 \u12EB\u1290\u130B\u130D\u1229\u1362`,
+    replyTooLong: (max) => `\u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1262\u1260\u12DB ${max} \u1241\u121D\u134A\u12CE\u127D \u120A\u1296\u1229\u1275 \u12ED\u127D\u120B\u120D\u1362 \u12A0\u1233\u1325\u1228\u12CD \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u120B\u12A9\u1363 \u12C8\u12ED\u121D \u1208\u121B\u124B\u1228\u1325 /cancel \u12ED\u120B\u12A9\u1362`,
+    replyTooFast: `\u1260\u1323\u121D \u1260\u134D\u1325\u1290\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u12A5\u12E8\u1230\u1321 \u1290\u12CD\u1362 \u1275\u1295\u123D \u1246\u12ED\u1270\u12CD \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u120B\u12A9\u1362`,
     replyPosted: (tag2) => `\u2705 \u1260 ${tag2} \u121D\u1235\u1322\u122D \u120B\u12ED \u12E8\u133B\u1349\u1275 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1273\u1275\u121F\u120D\u1362`,
     replyToCommentPrompt: (tag2) => `\u{1F4AC} \u1260\u121D\u1235\u1322\u122D ${tag2} \u120B\u12ED \u120B\u1208 \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u121D\u120B\u123D \u12A5\u12E8\u1230\u1321 \u1290\u12CD\u1362
 
@@ -4037,6 +4070,13 @@ function createBot(token, options = {}) {
         );
         return;
       }
+      if (content.length > COMMENT_MAX_LENGTH) {
+        await ctx.reply(
+          tr(replyState.language).replyTooLong(COMMENT_MAX_LENGTH.toLocaleString("en-US")),
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment)
+        );
+        return;
+      }
       const confession = await prisma.confession.findUnique({
         where: { id: replyState.confessionId },
         select: {
@@ -4060,6 +4100,16 @@ function createBot(token, options = {}) {
       if (user.isBanned) {
         ctx.session.reply = void 0;
         await ctx.reply(tr(replyState.language).replyNotAllowed);
+        return;
+      }
+      const recent = await prisma.comment.count({
+        where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } }
+      });
+      if (recent >= COMMENT_FLOOD_LIMIT.count) {
+        await ctx.reply(
+          tr(replyState.language).replyTooFast,
+          Markup.forceReply().placeholder(tr(replyState.language).placeholders.comment)
+        );
         return;
       }
       let parentId = null;

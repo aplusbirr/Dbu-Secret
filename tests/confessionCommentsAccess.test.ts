@@ -102,6 +102,8 @@ describe('public confession comments', () => {
         },
       ],
       viewerIsAuthor: false,
+      nextCursor: null,
+      pollFrom: expect.any(String),
     });
   });
 

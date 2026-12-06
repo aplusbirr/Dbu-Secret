@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   categorySlugSchema,
   anonymousUsernameSchema,
+  commentListQuerySchema,
   commentSchema,
   confessionContentSchema,
   editConfessionSchema,
@@ -97,11 +98,17 @@ describe('edit confession payload', () => {
 });
 
 describe('other input contracts', () => {
+  it('accepts a comment id cursor and an ISO time, and nothing else', () => {
+    expect(commentListQuerySchema.safeParse({ cursor: '22222222-2222-4222-8222-222222222222', since: '2026-12-06T09:59:30.000Z' }).success).toBe(true);
+    expect(commentListQuerySchema.safeParse({ cursor: 'abc' }).success).toBe(false);
+    expect(commentListQuerySchema.safeParse({ since: 'yesterday' }).success).toBe(false);
+  });
+
   it('rejects an empty or whitespace comment', () => {
     expect(commentSchema.safeParse({ content: '   ' }).success).toBe(false);
     expect(commentSchema.safeParse({ content: 'hi' }).success).toBe(true);
-    expect(commentSchema.safeParse({ content: 'x'.repeat(601) }).success).toBe(false);
-    expect(commentSchema.safeParse({ content: 'x'.repeat(600) }).success).toBe(true);
+    expect(commentSchema.safeParse({ content: 'x'.repeat(2001) }).success).toBe(false);
+    expect(commentSchema.safeParse({ content: 'x'.repeat(2000) }).success).toBe(true);
   });
 
   it('accepts only the five reaction kinds', () => {

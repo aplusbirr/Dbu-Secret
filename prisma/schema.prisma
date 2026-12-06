@@ -214,6 +214,8 @@ model Comment {
 
   @@index([confessionId, createdAt])
   @@index([parentId])
+  /// The flood guard counts an account's comments from the last minute on every new comment.
+  @@index([authorId, createdAt])
   @@map("comments")
 }
 

@@ -18,6 +18,7 @@ const prismaMock = vi.hoisted(() => ({
   createPublishedConfession: vi.fn(),
   comment: {
     create: vi.fn(),
+    count: vi.fn(),
   },
 }));
 vi.mock('@dbu/database', () => ({
@@ -90,6 +91,7 @@ describe('Telegram bot confession submission', () => {
       author: null,
     });
     prismaMock.comment.create.mockResolvedValue({ id: 'comment-1' });
+    prismaMock.comment.count.mockResolvedValue(0);
   });
 
   it('waits for explicit confirmation after the user selects a category', async () => {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn(), create: vi.fn() },
-  comment: { create: vi.fn() },
+  comment: { create: vi.fn(), count: vi.fn() },
   category: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
@@ -113,6 +113,7 @@ describe('Telegram messages after a submission', () => {
     notifyMock.notifyPublished.mockResolvedValue(true);
     notifyMock.notifyNewConfessionToUsers.mockResolvedValue(undefined);
     prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.comment.count.mockResolvedValue(0);
     prismaMock.$executeRaw.mockResolvedValue(1);
     prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: 2001n, language: 'en', isBanned: false });

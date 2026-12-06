@@ -440,30 +440,73 @@ function mapComment(raw: Record<string, unknown>, createdAt: string): CommentIte
 }
 
 /** A failure the server explained in words meant for the person using the app. */
-class ServerReason extends Error {}
+/** A refusal the server explained: its error code ("comment_rate_limited") and its (English) message. */
+class ServerReason extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.code = code;
+  }
+}
 
 async function problem(res: Response, fallback: string): Promise<Error> {
-  const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+  const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
   const message = body?.error?.message;
-  return message ? new ServerReason(message) : new Error(fallback);
+  return message ? new ServerReason(message, body?.error?.code ?? null) : new Error(fallback);
 }
 
 /**
- * What to tell the person when a comment or like fails: the server's reason when it gave one
- * ("That comment is not available any more."), otherwise `fallback` (no connection, a crash).
+ * What to tell the person when a comment or like fails: the app's own words for a refusal it knows by its code
+ * (`byCode`, in the reader's language), else the server's reason ("That comment is not available any more."),
+ * else `fallback` (no connection, a crash).
  */
-export function failureNote(cause: unknown, fallback: string): string {
-  return cause instanceof ServerReason ? cause.message : fallback;
+export function failureNote(cause: unknown, fallback: string, byCode: Record<string, string> = {}): string {
+  if (!(cause instanceof ServerReason)) return fallback;
+  return (cause.code ? byCode[cause.code] : undefined) ?? cause.message;
 }
 
-export async function loadComments(confessionId: string): Promise<{ items: CommentItem[]; viewerIsAuthor: boolean }> {
-  const res = await fetch(`${API}/confessions/${confessionId}/comments`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`Comments failed (${res.status})`);
-  const body = await res.json();
+/** The longest comment. The server's limit is `COMMENT_MAX_LENGTH` in @dbu/types, and a test keeps the two equal. */
+export const COMMENT_MAX = 2000;
+
+/** One page of a confession's comments, as the server sends it. */
+interface CommentPage {
+  items?: Array<Record<string, unknown>>;
+  viewerIsAuthor?: boolean;
+  nextCursor?: string | null;
+  pollFrom?: string;
+}
+
+/**
+ * Loads a confession's comments, every page of them, oldest first. With `since`, only those written at or after
+ * that time (a live check). `pollFrom` is where the next live check starts, by the server's clock; it is null when
+ * the server is too old to say, and then nothing polls.
+ */
+export async function loadComments(
+  confessionId: string,
+  since?: string,
+): Promise<{ items: CommentItem[]; viewerIsAuthor: boolean; pollFrom: string | null }> {
+  const fetchPage = async (query: string): Promise<CommentPage> => {
+    const res = await fetch(`${API}/confessions/${confessionId}/comments${query}`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`Comments failed (${res.status})`);
+    return res.json();
+  };
+  const first = await fetchPage(since ? `?since=${encodeURIComponent(since)}` : '');
+  const raws = [...(first.items ?? [])];
+  // Follow the pages to the end; a cursor seen before means a confused server, so stop there.
+  const followed = new Set<string>();
+  let cursor = first.nextCursor;
+  while (cursor && !followed.has(cursor)) {
+    followed.add(cursor);
+    const page = await fetchPage(`?cursor=${encodeURIComponent(cursor)}`);
+    raws.push(...(page.items ?? []));
+    cursor = page.nextCursor;
+  }
   return {
-    items: (body.items ?? []).map((raw: Record<string, unknown>) => mapComment(raw, relative(String(raw.createdAt ?? '')))),
+    items: raws.map((raw) => mapComment(raw, relative(String(raw.createdAt ?? '')))),
     // Whether the viewer wrote the confession, so they can answer as "Author".
-    viewerIsAuthor: body.viewerIsAuthor === true,
+    viewerIsAuthor: first.viewerIsAuthor === true,
+    pollFrom: typeof first.pollFrom === 'string' ? first.pollFrom : null,
   };
 }
 

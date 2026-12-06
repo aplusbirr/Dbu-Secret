@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CATEGORY_SLUGS, LANGUAGES } from '@dbu/types';
+import { CATEGORY_SLUGS, COMMENT_MAX_LENGTH, LANGUAGES } from '@dbu/types';
 
 export const confessionContentSchema = z
   .string()
@@ -76,11 +76,19 @@ export const reactionSchema = z.object({
 });
 
 export const commentSchema = z.object({
-  content: z.string().trim().min(1, { message: 'Write something first.' }).max(600, { message: 'Comments must be 600 characters or fewer.' }),
+  content: z.string().trim().min(1, { message: 'Write something first.' }).max(COMMENT_MAX_LENGTH, { message: 'Comments must be 2,000 characters or fewer.' }),
   /** The comment this one answers. A reply to a reply joins the same thread. */
   replyToId: z.string().uuid({ message: 'That comment is not available.' }).optional(),
   /** Post as "Author" (only the confessor may). */
   asConfessor: z.boolean().optional(),
+});
+
+/** Paging and live checks for a confession's comments. */
+export const commentListQuerySchema = z.object({
+  /** Go on after this comment (the previous page's last). */
+  cursor: z.string().uuid({ message: 'That comment is not available.' }).optional(),
+  /** Only comments written at or after this time (a live check). */
+  since: z.string().datetime({ message: 'That time is not valid.' }).optional(),
 });
 
 export type ReactionKind = (typeof REACTION_KINDS)[number];

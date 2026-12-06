@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },
-  comment: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+  comment: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), count: vi.fn(), updateMany: vi.fn() },
   $queryRaw: vi.fn(),
 }));
 
@@ -56,6 +56,7 @@ beforeEach(async () => {
   prismaMock.confession.findUnique.mockResolvedValue({ status: 'published', confessionNumber: 24, authorId: 'confessor-1' });
   prismaMock.comment.findMany.mockResolvedValue([]);
   prismaMock.comment.findFirst.mockResolvedValue(null);
+  prismaMock.comment.count.mockResolvedValue(0);
   prismaMock.comment.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
     id: 'new-comment',
     content: data.content,
@@ -142,7 +143,7 @@ describe('threaded comments', () => {
   it('tells a visitor who did not write the confession that they are not its author', async () => {
     const response = await app.inject({ method: 'GET', url: `/api/v1/confessions/${CONFESSION}/comments` });
 
-    expect(response.json()).toEqual({ items: [], viewerIsAuthor: false });
+    expect(response.json()).toEqual({ items: [], viewerIsAuthor: false, nextCursor: null, pollFrom: expect.any(String) });
   });
 
   it('hides replies whose comment was removed', async () => {
@@ -231,5 +232,118 @@ describe('threaded comments', () => {
     expect(sql).toBeDefined();
     expect(sql).toContain('parent_id IS NULL');
     expect(sql).toContain("p.status = 'published'");
+  });
+});
+
+describe('comment limits', () => {
+  it('accepts a 2,000-character comment', async () => {
+    expect((await postComment({ content: 'x'.repeat(2000) })).statusCode).toBe(201);
+  });
+
+  it('refuses a 2,001-character comment', async () => {
+    const res = await postComment({ content: 'x'.repeat(2001) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe('Comments must be 2,000 characters or fewer.');
+    expect(prismaMock.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a 16th comment within a minute and saves nothing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T10:00:00Z'));
+    prismaMock.comment.count.mockResolvedValue(15);
+    const res = await postComment({ content: 'One more thought.' });
+    vi.useRealTimers();
+    expect(res.statusCode).toBe(429);
+    expect(res.json().error).toMatchObject({
+      code: 'comment_rate_limited',
+      message: "You're commenting very fast. Wait a moment, then send it again.",
+    });
+    expect(prismaMock.comment.count).toHaveBeenCalledWith({
+      where: { authorId: 'user-2', createdAt: { gte: new Date('2026-12-06T09:59:00Z') } },
+    });
+    expect(prismaMock.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('allows the 15th comment within a minute', async () => {
+    prismaMock.comment.count.mockResolvedValue(14);
+    expect((await postComment({ content: 'Still here.' })).statusCode).toBe(201);
+  });
+
+  it('lets an edit of 2,000 characters through without counting it', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'user-2' });
+    prismaMock.comment.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.comment.count.mockResolvedValue(15);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/confessions/${CONFESSION}/comments/${TARGET}`,
+      headers: { 'x-anonymous-id': 'stable-commenter' },
+      payload: { content: 'y'.repeat(2000) },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(prismaMock.comment.count).not.toHaveBeenCalled();
+  });
+});
+
+const VISIBLE_WHERE = {
+  confessionId: CONFESSION,
+  status: 'published',
+  OR: [{ parentId: null }, { parent: { status: 'published' } }],
+};
+const row = (id: string, at = '2026-12-06T09:00:00Z') => ({
+  id,
+  content: `Comment ${id}`,
+  createdAt: new Date(at),
+  asConfessor: false,
+  parentId: null,
+  replyToId: null,
+  author: { id: 'someone', alias: 'Bold River' },
+  _count: { likes: 0 },
+});
+const getComments = (query = '') =>
+  app.inject({ method: 'GET', url: `/api/v1/confessions/${CONFESSION}/comments${query}` });
+
+describe('pages and live checks', () => {
+  it('gives an app without paging the first 200 comments and where to go on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T10:00:00Z'));
+    prismaMock.comment.findMany.mockResolvedValue(Array.from({ length: 201 }, (_, i) => row(`id-${i}`)));
+    const res = await getComments();
+    vi.useRealTimers();
+
+    expect(prismaMock.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: VISIBLE_WHERE,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 201,
+    }));
+    expect(prismaMock.comment.findMany.mock.calls[0][0]).not.toHaveProperty('cursor');
+    const body = res.json();
+    expect(body.items).toHaveLength(200);
+    expect(body.items[0]).toMatchObject({ id: 'id-0', authorAlias: 'Bold River', likes: 0, liked: false, parentId: null });
+    expect(body.nextCursor).toBe('id-199');
+    expect(body.pollFrom).toBe('2026-12-06T09:59:30.000Z');
+  });
+
+  it('goes on after a cursor', async () => {
+    await getComments(`?cursor=${TARGET}`);
+    expect(prismaMock.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      cursor: { id: TARGET },
+      skip: 1,
+      take: 201,
+    }));
+  });
+
+  it('returns only the comments since a time, with no next page when they fit', async () => {
+    prismaMock.comment.findMany.mockResolvedValue([row('new-1', '2026-12-06T09:59:50Z')]);
+    const res = await getComments('?since=2026-12-06T09:59:00.000Z');
+    expect(prismaMock.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ...VISIBLE_WHERE, createdAt: { gte: new Date('2026-12-06T09:59:00.000Z') } },
+    }));
+    expect(res.json()).toMatchObject({ nextCursor: null, items: [expect.objectContaining({ id: 'new-1' })] });
+  });
+
+  it('refuses a cursor that is not a comment id or a time that is not a time', async () => {
+    expect((await getComments('?cursor=abc')).statusCode).toBe(400);
+    expect((await getComments('?since=yesterday')).statusCode).toBe(400);
+    expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
   });
 });
