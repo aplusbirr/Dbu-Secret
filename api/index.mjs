@@ -1852,9 +1852,11 @@ var confessionRoutes = async (app) => {
     const [reactions, comments] = await Promise.all([reactionTotals(ids), commentCounts(ids)]);
     const result = {
       items: await Promise.all(rows.map(async (item) => {
-        const { author, ...publicItem } = item;
+        const { author, authorId, moderatorNote, rejectionReason, ...publicItem } = item;
         return {
           ...publicItem,
+          // Only staff get the author's account id and the moderators' notes; the console shows the notes.
+          ...admin ? { authorId, moderatorNote, rejectionReason } : {},
           authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
           media: await mediaInfo(item.id),
           reactions: reactions.get(item.id) ?? emptyTotals(),

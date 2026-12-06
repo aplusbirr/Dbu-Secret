@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   confession: { findMany: vi.fn(), count: vi.fn() },
   category: { findMany: vi.fn() },
+  // Reaction and comment totals for the listed confessions.
+  $queryRaw: vi.fn(async () => []),
 }));
+const activeAdminMock = vi.hoisted(() => vi.fn<(req: unknown) => Promise<{ id: string } | null>>(async () => null));
 
 vi.mock('@dbu/database', () => ({
   prisma: prismaMock,
@@ -31,7 +34,7 @@ vi.mock('../apps/api/src/notify.js', () => ({
   notifyReceived: vi.fn(),
 }));
 vi.mock('../apps/api/src/background.js', () => ({ inBackground: vi.fn() }));
-vi.mock('../apps/api/src/staffAuth.js', () => ({ activeAdmin: vi.fn(async () => null) }));
+vi.mock('../apps/api/src/staffAuth.js', () => ({ activeAdmin: activeAdminMock }));
 vi.mock('../apps/api/src/userAliases.js', () => ({ ensureUsername: vi.fn(async () => 'Anonymous Cedar') }));
 
 import { confessionRoutes } from '../apps/api/src/routes/confessions';
@@ -144,5 +147,45 @@ describe('confessions without a topic', () => {
       ],
     });
     expect(prismaMock.confession.count).toHaveBeenCalledWith({ where: { status: 'published', categoryId: null } });
+  });
+});
+
+describe('what the feed shows of each confession', () => {
+  const row = {
+    id: 'conf-private-1',
+    confessionNumber: 31,
+    content: 'A confession for the privacy check.',
+    status: 'published',
+    authorId: 'private-author-id',
+    moderatorNote: 'Approved after a second look.',
+    rejectionReason: null,
+    createdAt: new Date('2026-12-06T10:00:00Z'),
+    author: { id: 'private-author-id', alias: 'Amber Falcon' },
+  };
+
+  it("never gives a visitor the author's account id or the moderators' notes", async () => {
+    prismaMock.confession.findMany.mockResolvedValue([row]);
+    prismaMock.confession.count.mockResolvedValue(1);
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/confessions?category=privacy-visitor' });
+
+    expect(response.statusCode).toBe(200);
+    const [item] = response.json().items;
+    expect(item).toMatchObject({ id: 'conf-private-1', confessionNumber: 31, authorAlias: 'Amber Falcon' });
+    expect(item).not.toHaveProperty('authorId');
+    expect(item).not.toHaveProperty('moderatorNote');
+    expect(item).not.toHaveProperty('rejectionReason');
+    expect(item).not.toHaveProperty('author');
+  });
+
+  it('still gives staff the moderation notes the console shows', async () => {
+    activeAdminMock.mockResolvedValueOnce({ id: 'admin-1' });
+    prismaMock.confession.findMany.mockResolvedValue([row]);
+    prismaMock.confession.count.mockResolvedValue(1);
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/confessions?category=privacy-staff' });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items[0]).toMatchObject({ moderatorNote: 'Approved after a second look.', rejectionReason: null });
   });
 });
