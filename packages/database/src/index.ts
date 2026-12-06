@@ -7,8 +7,10 @@ export * from '@prisma/client';
 
 const CONFESSION_NUMBER_LOCK = 0x4442555345435245n;
 
+/** The next free confession number. Holds a lock until the transaction ends, so two posts never share one. */
 export async function nextConfessionNumber(tx: Prisma.TransactionClient): Promise<number> {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${CONFESSION_NUMBER_LOCK})`;
+  // $executeRaw, not $queryRaw: the lock function returns `void`, a column Prisma cannot read.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CONFESSION_NUMBER_LOCK})`;
   const latest = await tx.confession.aggregate({
     where: { confessionNumber: { not: null } },
     _max: { confessionNumber: true },

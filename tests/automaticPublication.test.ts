@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   lock: vi.fn(),
   aggregate: vi.fn(),
   create: vi.fn(),
+  order: [] as string[],
 }));
 
 vi.mock('@prisma/client', () => ({
@@ -13,20 +14,41 @@ vi.mock('@prisma/client', () => ({
   },
 }));
 
-import { createPublishedConfession } from '../packages/database/src/index';
+import { createPublishedConfession, nextConfessionNumber } from '../packages/database/src/index';
+
+/*
+ * A transaction client that behaves like Prisma 5.22 against Postgres. pg_advisory_xact_lock returns
+ * `void`, and Prisma cannot read a void column, so $queryRaw on it fails at runtime (checked against
+ * the real database). $executeRaw runs the same statement and only reports a row count.
+ */
+function transactionClient() {
+  return {
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      if (sql.join('').includes('pg_advisory_xact_lock')) {
+        throw new Error("Raw query failed. Code: `N/A`. Message: `Failed to deserialize column of type 'void'.`");
+      }
+      return [];
+    },
+    $executeRaw: state.lock,
+    confession: {
+      aggregate: state.aggregate,
+      create: state.create,
+    },
+  };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.transaction.mockImplementation(async (run: (tx: unknown) => Promise<unknown>) =>
-    run({
-      $queryRaw: state.lock,
-      confession: {
-        aggregate: state.aggregate,
-        create: state.create,
-      },
-    }));
-  state.lock.mockResolvedValue([]);
-  state.aggregate.mockResolvedValue({ _max: { confessionNumber: 8 } });
+  state.order.length = 0;
+  state.transaction.mockImplementation(async (run: (tx: unknown) => Promise<unknown>) => run(transactionClient()));
+  state.lock.mockImplementation(async () => {
+    state.order.push('lock');
+    return 1;
+  });
+  state.aggregate.mockImplementation(async () => {
+    state.order.push('highest number');
+    return { _max: { confessionNumber: 8 } };
+  });
   state.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => data);
 });
 
@@ -54,5 +76,17 @@ describe('automatic confession publication', () => {
     });
     expect(result.number).toBe(9);
     expect(result.confession.status).toBe('published');
+  });
+});
+
+describe('confession numbers', () => {
+  it('takes the numbering lock before reading the highest number', async () => {
+    await expect(nextConfessionNumber(transactionClient() as never)).resolves.toBe(9);
+    expect(state.order).toEqual(['lock', 'highest number']);
+  });
+
+  it('starts at 1 when no confession has a number yet', async () => {
+    state.aggregate.mockResolvedValueOnce({ _max: { confessionNumber: null } });
+    await expect(nextConfessionNumber(transactionClient() as never)).resolves.toBe(1);
   });
 });
