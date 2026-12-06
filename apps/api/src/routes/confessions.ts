@@ -18,7 +18,7 @@ import {
   verifyUploadToken,
   type MediaMime,
 } from '../media.js';
-import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
+import { notifyAdminsNewReport, notifyAdminsNewSubmission, notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished } from '../notify.js';
 import { inBackground } from '../background.js';
 import { activeAdmin } from '../staffAuth.js';
 import { ensureUsername } from '../userAliases.js';
@@ -683,6 +683,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       data: { confessionId: id, authorId: user.id, content: parsed.data.content },
       select: { id: true, content: true, createdAt: true },
     });
+    if (identity.isTelegram) {
+      inBackground(notifyCommentPosted({
+        telegramId: identity.telegramId,
+        language: identity.language,
+        number: confession.confessionNumber,
+      }));
+    }
     // The confessor hears about replies; the reply uses the author's public alias.
     if (identity.isTelegram && confession.author && confession.author.id !== user.id && confession.author.telegramId > 0n) {
       inBackground(notifyComment({

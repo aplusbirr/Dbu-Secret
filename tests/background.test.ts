@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn(), create: vi.fn() },
+  comment: { create: vi.fn() },
   category: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
@@ -13,6 +14,7 @@ const notifyMock = vi.hoisted(() => ({
   notifyAdminsNewSubmission: vi.fn(),
   notifyAdminsNewReport: vi.fn(async () => undefined),
   notifyComment: vi.fn(async () => undefined),
+  notifyCommentPosted: vi.fn(async () => true),
   notifyReceived: vi.fn(),
   notifyNewConfessionToUsers: vi.fn(),
   notifyPublished: vi.fn(),
@@ -102,6 +104,7 @@ describe('Telegram messages after a submission', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     notifyMock.notifyAdminsNewSubmission.mockResolvedValue(undefined);
+    notifyMock.notifyCommentPosted.mockResolvedValue(true);
     notifyMock.notifyPublished.mockResolvedValue(true);
     notifyMock.notifyNewConfessionToUsers.mockResolvedValue(undefined);
     prismaMock.$queryRaw.mockResolvedValue([]);
@@ -179,6 +182,45 @@ describe('Telegram messages after a submission', () => {
     expect(notifyMock.notifyNewConfessionToUsers).not.toHaveBeenCalled();
     expect(notifyMock.notifyPublished).not.toHaveBeenCalled();
     expect(notifyMock.notifyAdminsNewSubmission).toHaveBeenCalledWith({ confessionId: expect.any(String), source: 'web' });
+  });
+
+  it('notifies the commenter in Telegram and the confession owner after a Mini App reply', async () => {
+    const waitUntil = simulateVercel();
+    prismaMock.confession.findUnique.mockResolvedValue({
+      status: 'published',
+      confessionNumber: 24,
+      author: { id: 'confessor-1', telegramId: 3002n, language: 'am' },
+    });
+    prismaMock.comment.create.mockResolvedValue({
+      id: 'comment-1',
+      content: 'A helpful reply.',
+      createdAt: new Date('2026-12-05T10:00:00Z'),
+    });
+    const server = Fastify();
+    await server.register(confessionRoutes, { prefix: '/api/v1/confessions' });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/v1/confessions/confession-1/comments',
+      headers: { 'x-telegram-init-data': 'tg:2001' },
+      payload: { content: 'A helpful reply.' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(notifyMock.notifyCommentPosted).toHaveBeenCalledWith({
+      telegramId: 2001n,
+      language: 'en',
+      number: 24,
+    });
+    expect(notifyMock.notifyComment).toHaveBeenCalledWith({
+      telegramId: 3002n,
+      language: 'am',
+      number: 24,
+      body: 'A helpful reply.',
+    });
+    expect(waitUntil).toHaveBeenCalledTimes(2);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    await server.close();
   });
 
   it('explains a burst of posts with a 429 the app can show', async () => {

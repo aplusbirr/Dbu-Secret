@@ -10,7 +10,7 @@ vi.mock('../apps/api/src/env.js', () => ({
 }));
 vi.mock('../apps/api/src/media.js', () => ({ readMedia: vi.fn(async () => null) }));
 
-import { notifyComment, notifyNewConfessionToUsers, notifyPublished } from '../apps/api/src/notify';
+import { notifyComment, notifyCommentPosted, notifyNewConfessionToUsers, notifyPublished } from '../apps/api/src/notify';
 
 describe('published confession Telegram notifications', () => {
   const fetchMock = vi.fn();
@@ -46,6 +46,7 @@ describe('published confession Telegram notifications', () => {
 
   it('uses Telegram Mini App buttons for comment and publication updates', async () => {
     await notifyComment({ telegramId: 123n, language: 'en', number: 12, body: 'A helpful reply.' });
+    await notifyCommentPosted({ telegramId: 123n, language: 'en', number: 12 });
     await notifyPublished({ telegramId: 123n, language: 'en', number: 13 });
 
     const payloads = fetchMock.mock.calls.map((call) =>
@@ -53,7 +54,10 @@ describe('published confession Telegram notifications', () => {
     );
     expect(payloads[0].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=12');
+    expect(payloads[1].text).toContain('Your comment on confession #0012 has been posted.');
     expect(payloads[1].reply_markup.inline_keyboard[0][0].web_app.url)
+      .toBe('https://dbu-secret-bot.vercel.app/?post=12');
+    expect(payloads[2].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=13');
   });
 

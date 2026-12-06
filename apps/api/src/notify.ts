@@ -101,6 +101,22 @@ export async function notifyComment(input: {
   });
 }
 
+export async function notifyCommentPosted(input: {
+  telegramId: bigint;
+  language: string | null;
+  number: number | null;
+}): Promise<boolean> {
+  const isAm = lang(input.language) === 'am';
+  const text = isAm
+    ? `✅ በ ${tag(input.number)} ምስጢር ላይ የጻፉት አስተያየት ታትሟል።`
+    : `✅ Your comment on confession ${tag(input.number)} has been posted.`;
+  return deliver(input.telegramId, text, {
+    label: isAm ? '💬 ውይይቱን ይክፈቱ' : '💬 Open discussion',
+    url: miniAppPostUrl(input.number),
+    webApp: true,
+  });
+}
+
 export async function notifyPublished(input: {
   telegramId: bigint;
   language: string | null;
