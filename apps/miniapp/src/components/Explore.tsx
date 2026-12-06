@@ -78,6 +78,7 @@ const COPY_EN = {
   emptyAll: 'No confessions yet',
   emptyAllHint: 'Published confessions will show up here.',
   write: (name: string) => `Write in ${name}`,
+  writeShort: 'Write',
   allTopics: 'All topics',
   more: 'Show more',
   loadingMore: 'Loading…',
@@ -125,6 +126,7 @@ const COPY_AM: typeof COPY_EN = {
   emptyAll: 'እስካሁን ምስጢር የለም',
   emptyAllHint: 'የታተሙ ምስጢሮች እዚህ ይታያሉ።',
   write: () => 'በዚህ ምድብ ጻፍ',
+  writeShort: 'ጻፍ',
   allTopics: 'ሁሉም ምድቦች',
   more: 'ተጨማሪ አሳይ',
   loadingMore: 'በመጫን ላይ…',
@@ -433,23 +435,28 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
           </button>
           <div className="bx-hero-main">
             <span className="bx-hero-emoji" aria-hidden="true">{activeTopic.emoji}</span>
-            <div>
-              <h1 className="bx-hero-title" id="bx-hero-title">
-                {topicLabel}
-                {activeTopic.mature && <span className="bx-badge-18">18+</span>}
-              </h1>
-              {counts && (
-                <p className="bx-hero-count">{confessionCount(counts.counts[activeTopic.slug] ?? 0, lang)}</p>
+            <div className="bx-hero-text">
+              <h1 className="bx-hero-title" id="bx-hero-title">{topicLabel}</h1>
+              {(counts || activeTopic.mature) && (
+                <p className="bx-hero-count">
+                  {activeTopic.mature && <span className="bx-badge-18">18+</span>}
+                  {counts && confessionCount(counts.counts[activeTopic.slug] ?? 0, lang)}
+                </p>
               )}
             </div>
+            {onCompose && (
+              <button
+                type="button"
+                className="bx-write"
+                aria-label={t.write(topicLabel)}
+                onClick={() => onCompose(activeTopic.slug)}
+              >
+                <IconPencil width={15} height={15} />
+                {t.writeShort}
+              </button>
+            )}
           </div>
           {activeTopic.mature && <p className="bx-hero-note">{t.matureNote}</p>}
-          {onCompose && (
-            <button type="button" className="bx-write" onClick={() => onCompose(activeTopic.slug)}>
-              <IconPencil width={16} height={16} />
-              {t.write(topicLabel)}
-            </button>
-          )}
         </section>
       ) : (
         <header className="bx-head">
@@ -705,25 +712,33 @@ function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
 
 /** A small picture of the attachment: the photo itself, or a video's first frame. */
 function Thumb({ media, hidden }: { media: NonNullable<Confession['media']>; hidden: boolean }) {
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const isVideo = media.type === 'video';
   return (
-    <span className="bx-thumb" data-hidden={hidden || undefined} aria-hidden="true">
-      {!failed && (isVideo ? (
+    <span className="bx-thumb" data-state={state} data-hidden={hidden || undefined} aria-hidden="true">
+      {/* A photo fades in over this icon; if it cannot load, the icon stays. */}
+      {!isVideo && <IconCamera className="bx-thumb-icon" width={20} height={20} />}
+      {state !== 'failed' && (isVideo ? (
         <video
           src={`${media.url}#t=0.001`}
           preload="metadata"
           muted
           playsInline
           tabIndex={-1}
-          onError={() => setFailed(true)}
+          onLoadedData={() => setState('ready')}
+          onError={() => setState('failed')}
         />
       ) : (
-        <img src={media.url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img
+          src={media.url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setState('ready')}
+          onError={() => setState('failed')}
+        />
       ))}
-      {isVideo ? (
-        <span className="bx-thumb-play"><IconPlay width={14} height={14} /></span>
-      ) : failed && <IconCamera width={20} height={20} />}
+      {isVideo && <span className="bx-thumb-play"><IconPlay width={14} height={14} /></span>}
     </span>
   );
 }
