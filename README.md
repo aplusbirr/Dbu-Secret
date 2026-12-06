@@ -26,13 +26,13 @@ npm run dev:api               # API on :4000 (run alongside for the dashboard da
 
 The staff console is available at `http://localhost:5173/admin/` while the admin workspace dev server is running.
 
-## Status (Phase 1 skeleton)
+## Platform Overview
 
-- Monorepo, base configs, Prisma schema for users / categories / confessions / admins / reports / reactions / publications / moderation_actions / audit_logs.
-- API: `/health`, `/api/v1/auth/login`, confession list + moderation queue + open reports + analytics summary (JWT-guarded), Telegram webhook stub with secret check.
-- Bot: `/start`, `/menu`, `/submit`, `/lang_am`, `/cancel` with anonymous submissions published automatically to the app feed.
-- Mini App (`apps/miniapp`): Telegram WebApp SDK, theme-driven CSS variables, feed with category filters and reactions, composer with MainButton/BackButton and haptics, profile with language switch (EN/አማርኛ). It uses verified Telegram `initData` in Telegram, or a persistent anonymous device ID in a regular browser.
-- Admin: summary dashboard reading the analytics endpoint.
+- Monorepo with shared Prisma database schema (`users`, `categories`, `confessions`, `admins`, `reports`, `reactions`, `publications`, `moderation_actions`, `audit_logs`, `comments`, `comment_likes`, `bot_menu_settings`, `broadcast_drafts`).
+- API (`apps/api`): Fastify serverless bundle (`api/index.mjs`) with `/health`, staff JWT auth (`/api/v1/auth/*`), confessions/media/reactions/comments (`/api/v1/confessions/*`), moderation & broadcast drafts (`/api/v1/moderation/*`), reports, analytics, staff management, profile aliases, and Telegram webhook (`/api/v1/telegram/webhook`).
+- Bot (`apps/bot`): `/start`, `/menu`, `/submit`, `/lang_am`, `/cancel`, `/admin`, inline moderation shortcuts, anonymous reply prompts, and publication/comment notifications.
+- Mini App (`apps/miniapp`): Telegram WebApp SDK, English/Amharic UI, light/dark themes, feed & browse search, icon-rich confession composer with image/video upload, live comment threads, 3D custom vector Avatar Studio (58 characters including students & Ethiopian heritage), referrals, and embedded `/admin/` Staff Console for authorized Telegram admins.
+- Admin Console (`apps/admin` at `/admin/`): Role-based staff dashboard (`Overview`, `Queue`, `Reports`, `History`, `Replies`, `Auto-post`, `Cleanup`, `Users`, `Staff`, `Broadcast`, and `Bot buttons`).
 
 ### Mini App media attachments
 

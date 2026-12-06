@@ -46,7 +46,7 @@ const copy = {
       ['Do not spam', 'Admins remove spam and posts that break the rules.'],
       ['Report, do not retaliate', 'Use Report on the post. Moderators review every report within the hour.'],
     ],
-    staff: 'Moderators only see what you write.',
+    staff: 'Moderators only see your confession text and track record — never your Telegram identity.',
     staffAdmins:
       'To keep the community safe, admins can see the Telegram name and @username behind a profile, look up the account, and message you through the bot. Lookups are logged, and none of this is shown to other students.',
     close: 'Close',
@@ -65,7 +65,7 @@ const copy = {
       'የቴሌግራም ስምዎ፣ ተጠቃሚ ስምዎና ስልክ ቁጥርዎ',
       'የቴሌግራም የመገለጫ ፎቶዎና እውነተኛ ስምዎ',
       'የሚያነቡት ምድብና ሰዓት',
-      'ማን እንደሚሳሳት ወይም እንደሚያሳውቅ',
+      'ማን ምላሽ እንደሰጠ ወይም እንዳሳወቀ',
     ],
     shownItems: [
       'ስም-አልባ ስምዎ፣ ለምሳሌ @quiet.cedar.204',
@@ -91,7 +91,7 @@ const copy = {
       ['ስፓም አይላኩ', 'አስተዳዳሪዎች ስፓምንና ህግ የሚጥሱ ልጥፎችን ያስወግዳሉ።'],
       ['ያሳውቁ፣ አትመልሱ', 'በልጥፉ ላይ "አሳውቅ" ይጠቀሙ። አስተዳዳሪዎች በአንድ ሰዓት ውስጥ ይገመግማሉ።'],
     ],
-    staff: 'ገምጋሚዎች የሚያዩት የጻፉትን ብቻ ነው።',
+    staff: 'አወያዮች የሚያዩት የጻፉትንና የልጥፍ ታሪክ ብቻ ነው — የቴሌግራም ማንነትዎን በፍጹም አያዩም።',
     staffAdmins:
       'ማህበረሰቡን ለመጠበቅ አስተዳዳሪዎች ከመገለጫው ጀርባ ያለውን የቴሌግራም ስምና @የተጠቃሚ ስም ማየት፣ መለያውን መፈለግና በቦቱ በኩል መልእክት መላክ ይችላሉ። ፍለጋዎች ይመዘገባሉ፤ ይህ ለሌሎች ተማሪዎች አይታይም።',
     close: 'ዝጋ',
