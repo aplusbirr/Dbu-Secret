@@ -108,6 +108,7 @@ function startBuiltApi(copy) {
     cwd: copy,
     capture: true,
     env: {
+      VERCEL: '1',
       DATABASE_URL: placeholderDb,
       JWT_SECRET: 'placeholder-secret-for-the-deploy-check',
       MEDIA_STORAGE: 'disk',
