@@ -41,6 +41,11 @@ export const submitConfessionSchema = z.object({
   }
 });
 
+export const editConfessionSchema = z.object({
+  content: z.string().trim().max(10000, { message: 'A confession must be 10,000 characters or fewer.' }),
+  categorySlug: categorySlugSchema.nullable(),
+});
+
 export const reviewDecisionSchema = z.object({
   decision: z.enum(['approve', 'reject', 'request_revision']),
   moderatorNote: z.string().trim().max(1000).optional(),
@@ -71,7 +76,7 @@ export const reactionSchema = z.object({
 });
 
 export const commentSchema = z.object({
-  content: z.string().trim().min(1, { message: 'Write something first.' }),
+  content: z.string().trim().min(1, { message: 'Write something first.' }).max(600, { message: 'Comments must be 600 characters or fewer.' }),
 });
 
 export type ReactionKind = (typeof REACTION_KINDS)[number];

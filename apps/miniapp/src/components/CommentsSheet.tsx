@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CommentItem, Confession } from '../data';
-import { demoThread, loadComments, postComment } from '../api';
+import { deleteRemoteComment, demoThread, editComment, loadComments, postComment, reportComment } from '../api';
 import {
   appendComment,
   deleteComment,
@@ -9,7 +9,7 @@ import {
   readCommentLikes,
   readComments,
   toggleCommentLike,
-  updateComment,
+  updateComment as updateLocalComment,
 } from '../storage';
 import {
   confessionAuthorPersona,
@@ -32,7 +32,7 @@ import {
   IconTrash,
 } from './Icons';
 import { UserAvatar } from './UserAvatar';
-import { haptic, tgUser, useTelegramBack } from '../telegram';
+import { haptic, inTelegram, tgUser, useTelegramBack } from '../telegram';
 
 const MAX_COMMENT = 600;
 
@@ -100,6 +100,12 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [commentMutationId, setCommentMutationId] = useState<string | null>(null);
+  const [reportingId, setReportingId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('other');
+  const [reporting, setReporting] = useState(false);
+  const [reportedCommentIds, setReportedCommentIds] = useState<Record<string, boolean>>({});
+  const [reportNote, setReportNote] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -128,6 +134,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         placeholder: 'አስተያየትዎን ይጻፉ…',
         send: 'ላክ',
         failed: 'አልተላከም። እንደገና ይሞክሩ።',
+        loadFailed: 'አስተያየቶችን መጫን አልተቻለም።',
+        report: 'ሪፖርት',
+        sendReport: 'ሪፖርት ላክ',
+        reportSent: 'ሪፖርቱ ተልኳል።',
+        reportCancel: 'ተው',
+        reportReasons: [
+          ['harassment', 'ትንኮሳ'],
+          ['hate_speech', 'ጥላቻ ንግግር'],
+          ['privacy_violation', 'የግል መረጃ'],
+          ['impersonation', 'ማስመሰል'],
+          ['self_harm', 'ራስን መጉዳት'],
+          ['other', 'ሌላ'],
+        ],
         local: 'በዚህ መሣሪያ ላይ ተቀምጧል',
         reply: 'መልስ',
         replying: 'ለ',
@@ -168,6 +187,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
         placeholder: 'Write a thoughtful reply, no names…',
         send: 'Send',
         failed: 'Could not send. Try again.',
+        loadFailed: 'Could not load live comments.',
+        report: 'Report',
+        sendReport: 'Send report',
+        reportSent: 'Report submitted.',
+        reportCancel: 'Cancel',
+        reportReasons: [
+          ['harassment', 'Harassment'],
+          ['hate_speech', 'Hate speech'],
+          ['privacy_violation', 'Privacy violation'],
+          ['impersonation', 'Impersonation'],
+          ['self_harm', 'Self-harm concern'],
+          ['other', 'Other'],
+        ],
         local: 'Saved on this device',
         reply: 'Reply',
         replying: 'Replying to',
@@ -246,15 +278,16 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
       })
       .catch(() => {
         if (!alive) return;
-        setItems([...demoThread(confession.id), ...local]);
-        setSource('local');
+        setItems([...(inTelegram ? [] : demoThread(confession.id)), ...local]);
+        setSource(inTelegram ? 'live' : 'local');
+        if (inTelegram) setNote(t.loadFailed);
       })
       .finally(() => alive && setLoading(false));
 
     return () => {
       alive = false;
     };
-  }, [confession.id, demo]);
+  }, [confession.id, demo, lang]);
 
   useEffect(() => {
     if (!recording) {
@@ -295,24 +328,71 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     haptic('tap');
   };
 
-  const commitEdit = (item: CommentItem) => {
+  const commitEdit = async (item: CommentItem) => {
     const nextContent = editDraft.trim();
-    if (!nextContent) return;
-    updateComment(confession.id, item.id, nextContent);
-    setItems((prev) => prev.map((c) => (c.id === item.id ? { ...c, content: nextContent } : c)));
-    setEditingId(null);
-    setEditDraft('');
-    haptic('success');
+    if (!nextContent || commentMutationId) return;
+    setCommentMutationId(item.id);
+    setNote(null);
+    try {
+      if (item.isLocal) updateLocalComment(confession.id, item.id, nextContent);
+      else if (source === 'live' && item.mine) await editComment(confession.id, item.id, nextContent);
+      else return;
+      setItems((prev) => prev.map((c) => (c.id === item.id ? { ...c, content: nextContent } : c)));
+      setEditingId(null);
+      setEditDraft('');
+      haptic('success');
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : t.failed);
+      haptic('error');
+    } finally {
+      setCommentMutationId(null);
+    }
   };
 
-  const confirmDelete = (item: CommentItem) => {
-    deleteComment(confession.id, item.id);
-    const next = items.filter((c) => c.id !== item.id && c.parentId !== item.id);
-    setItems(next);
-    onCount(next.length);
-    setConfirmDeleteId(null);
-    if (replyTo?.id === item.id) setReplyTo(null);
-    haptic('tap');
+  const confirmDelete = async (item: CommentItem) => {
+    if (commentMutationId) return;
+    setCommentMutationId(item.id);
+    setNote(null);
+    try {
+      if (item.isLocal) deleteComment(confession.id, item.id);
+      else if (source === 'live' && item.mine) await deleteRemoteComment(confession.id, item.id);
+      else return;
+      const next = items.filter((c) => c.id !== item.id && c.parentId !== item.id);
+      setItems(next);
+      onCount(next.length);
+      setConfirmDeleteId(null);
+      if (replyTo?.id === item.id) setReplyTo(null);
+      haptic('tap');
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : t.failed);
+      haptic('error');
+    } finally {
+      setCommentMutationId(null);
+    }
+  };
+
+  const submitCommentReport = async (item: CommentItem) => {
+    if (reporting) return;
+    setReporting(true);
+    setNote(null);
+    try {
+      await reportComment({
+        confessionId: confession.id,
+        commentId: item.id,
+        reason: reportReason,
+        note: reportNote.trim() || undefined,
+      });
+      setReportedCommentIds((current) => ({ ...current, [item.id]: true }));
+      setReportingId(null);
+      setReportNote('');
+      setNote(t.reportSent);
+      haptic('success');
+    } catch (cause) {
+      setNote(cause instanceof Error ? cause.message : t.failed);
+      haptic('error');
+    } finally {
+      setReporting(false);
+    }
   };
 
   const pickPhoto = async (file: File | undefined) => {
@@ -418,7 +498,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     try {
       if (source === 'local' || media) throw new Error('local');
       const saved = await postComment(confession.id, content);
-      const next = [...items, { ...saved, ...identity, isLocal: true, likes: 0 }];
+      const next = [...items, { ...saved, mine: true, likes: 0 }];
       setItems(next);
       onCount(next.length);
       haptic('success');
@@ -483,6 +563,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
     const likesTotal = likeCountOf(item);
     const editing = editingId === item.id;
     const deleting = confirmDeleteId === item.id;
+    const canManage = item.isLocal === true || (source === 'live' && item.mine === true);
 
     const persona = personas.get(item.id) ?? (isConfessor ? confessorPersona : { name: authorOf(item), look: youLook });
 
@@ -550,7 +631,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
                 <button
                   type="button"
                   className="comment-edit-save"
-                  disabled={!editDraft.trim()}
+                  disabled={!editDraft.trim() || commentMutationId === item.id}
                   onClick={() => commitEdit(item)}
                 >
                   <IconCheck width={13} height={13} />
@@ -576,22 +657,25 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
                 <span>{likesTotal > 0 ? likesTotal : t.like}</span>
               </button>
 
-              <button type="button" className="comment-act" onClick={() => startReply(item)}>
-                <IconReply width={13} height={13} />
-                <span>{t.reply}</span>
-              </button>
+              {source === 'local' && (
+                <button type="button" className="comment-act" onClick={() => startReply(item)}>
+                  <IconReply width={13} height={13} />
+                  <span>{t.reply}</span>
+                </button>
+              )}
 
-              {item.isLocal && item.content && !deleting && (
+              {canManage && item.content && !deleting && (
                 <button type="button" className="comment-act" onClick={() => beginEdit(item)} aria-label={t.edit}>
                   <IconPencil width={12} height={12} />
                   <span>{t.edit}</span>
                 </button>
               )}
 
-              {item.isLocal && !deleting && (
+              {canManage && !deleting && (
                 <button
                   type="button"
                   className="comment-act comment-act-danger"
+                  disabled={commentMutationId === item.id}
                   onClick={() => {
                     haptic('tap');
                     setConfirmDeleteId(item.id);
@@ -603,17 +687,67 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
                 </button>
               )}
 
-              {item.isLocal && deleting && (
+              {canManage && deleting && (
                 <span className="comment-del-confirm">
-                  <button type="button" className="comment-act comment-act-danger" onClick={() => confirmDelete(item)}>
-                    {t.delConfirm}
+                  <button
+                    type="button"
+                    className="comment-act comment-act-danger"
+                    disabled={commentMutationId === item.id}
+                    onClick={() => confirmDelete(item)}
+                  >
+                    {commentMutationId === item.id ? '…' : t.delConfirm}
                   </button>
                   <button type="button" className="comment-act" onClick={() => setConfirmDeleteId(null)}>
                     {t.cancel}
                   </button>
                 </span>
               )}
+
+              {source === 'live' && !item.isLocal && !item.mine && !reportedCommentIds[item.id] && (
+                <button
+                  type="button"
+                  className="comment-act"
+                  onClick={() => {
+                    setReportingId(item.id);
+                    setReportReason('other');
+                    setReportNote('');
+                    setNote(null);
+                  }}
+                >
+                  {t.report}
+                </button>
+              )}
+              {reportedCommentIds[item.id] && <span className="comment-role">{t.reportSent}</span>}
             </div>
+          )}
+
+          {reportingId === item.id && (
+            <form
+              className="comment-report-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitCommentReport(item);
+              }}
+            >
+              <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} aria-label={t.report}>
+                {t.reportReasons.map(([reason, label]) => <option value={reason} key={reason}>{label}</option>)}
+              </select>
+              <textarea
+                value={reportNote}
+                maxLength={500}
+                onChange={(event) => setReportNote(event.target.value)}
+                placeholder={lang === 'am' ? 'ተጨማሪ ዝርዝር (አማራጭ)' : 'Add context (optional)'}
+                aria-label={lang === 'am' ? 'ተጨማሪ ዝርዝር' : 'Additional context'}
+              />
+              <div className="comment-edit-actions">
+                <button type="button" className="comment-edit-cancel" disabled={reporting} onClick={() => setReportingId(null)}>
+                  {t.reportCancel}
+                </button>
+                <button type="submit" className="comment-edit-save" disabled={reporting}>
+                  {reporting ? '…' : t.sendReport}
+                </button>
+              </div>
+            </form>
           )}
         </div>
       </div>
@@ -751,15 +885,17 @@ export function CommentsSheet({ confession, lang, onClose, onCount }: Props) {
                 <UserAvatar look={youLook} size="xs" />
                 <span className="who-label">{youName}</span>
               </button>
-              <button
-                type="button"
-                className="who-option"
-                aria-pressed={asConfessor}
-                onClick={() => setAsConfessor(true)}
-              >
-                <UserAvatar look={confessorPersona.look} size="xs" badge="author" />
-                <span className="who-label">{confessorName}</span>
-              </button>
+              {source === 'local' && (
+                <button
+                  type="button"
+                  className="who-option"
+                  aria-pressed={asConfessor}
+                  onClick={() => setAsConfessor(true)}
+                >
+                  <UserAvatar look={confessorPersona.look} size="xs" badge="author" />
+                  <span className="who-label">{confessorName}</span>
+                </button>
+              )}
             </div>
 
             {draft.length > 0 && (

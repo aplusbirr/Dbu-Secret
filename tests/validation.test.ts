@@ -4,6 +4,7 @@ import {
   anonymousUsernameSchema,
   commentSchema,
   confessionContentSchema,
+  editConfessionSchema,
   loginSchema,
   reactionSchema,
   reportSchema,
@@ -86,10 +87,21 @@ describe('submit payload', () => {
   });
 });
 
+describe('edit confession payload', () => {
+  it('requires valid bounded text and a nullable known category', () => {
+    expect(editConfessionSchema.safeParse({ content: 'Updated confession text.', categorySlug: null }).success).toBe(true);
+    expect(editConfessionSchema.safeParse({ content: 'Updated confession text.', categorySlug: 'crush' }).success).toBe(true);
+    expect(editConfessionSchema.safeParse({ content: 'x'.repeat(10001), categorySlug: null }).success).toBe(false);
+    expect(editConfessionSchema.safeParse({ content: 'Updated confession text.', categorySlug: 'unknown' }).success).toBe(false);
+  });
+});
+
 describe('other input contracts', () => {
   it('rejects an empty or whitespace comment', () => {
     expect(commentSchema.safeParse({ content: '   ' }).success).toBe(false);
     expect(commentSchema.safeParse({ content: 'hi' }).success).toBe(true);
+    expect(commentSchema.safeParse({ content: 'x'.repeat(601) }).success).toBe(false);
+    expect(commentSchema.safeParse({ content: 'x'.repeat(600) }).success).toBe(true);
   });
 
   it('accepts only the five reaction kinds', () => {

@@ -40,6 +40,20 @@ describe('verifyInitData', () => {
     const tampered = signedInitData({ id: 5, username: 'sara_1' }).replace('sara_1', 'someone_else');
     expect(verifyInitData(tampered, BOT_TOKEN)).toBeNull();
   });
+
+  it('decodes form-encoded spaces and rejects malformed or duplicated fields safely', () => {
+    const encoded = signedInitData({ id: 5, first_name: 'Mekdes Abate' }).replace('Mekdes%20Abate', 'Mekdes+Abate');
+    expect(verifyInitData(encoded, BOT_TOKEN)?.profile?.firstName).toBe('Mekdes Abate');
+    expect(verifyInitData('auth_date=%E0%A4%A&hash=invalid&user=%ZZ', BOT_TOKEN)).toBeNull();
+    expect(verifyInitData(`${signedInitData({ id: 5 })}&user=%7B%22id%22%3A6%7D`, BOT_TOKEN)).toBeNull();
+  });
+
+  it('rejects invalid Telegram user ids and unsafe auth dates', () => {
+    expect(verifyInitData(signedInitData({ id: 0 }), BOT_TOKEN)).toBeNull();
+    expect(verifyInitData(signedInitData({ id: 1.5 }), BOT_TOKEN)).toBeNull();
+    expect(verifyInitData(signedInitData({ id: Number.MAX_SAFE_INTEGER + 1 }), BOT_TOKEN)).toBeNull();
+    expect(verifyInitData(signedInitData({ id: 5 }, Math.floor(Date.now() / 1000) - 86_401), BOT_TOKEN)).toBeNull();
+  });
 });
 
 describe('telegramProfileData', () => {

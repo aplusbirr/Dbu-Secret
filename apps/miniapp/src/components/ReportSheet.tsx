@@ -76,6 +76,7 @@ const copy = {
     cancel: 'Cancel',
     submit: 'Submit report',
     submitting: 'Sending…',
+    failed: 'Could not submit the report. Check your connection and try again.',
     close: 'Close',
     doneTitle: 'Report received',
     doneCopy: (num: string, reason: string) =>
@@ -92,6 +93,7 @@ const copy = {
     cancel: 'ሰርዝ',
     submit: 'አሳውቅ',
     submitting: 'በመላክ ላይ…',
+    failed: 'ሪፖርቱን መላክ አልተቻለም። ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።',
     close: 'ዘጋ',
     doneTitle: 'ሪፖርትዎ ደርሷል',
     doneCopy: (num: string, reason: string) =>
@@ -105,6 +107,7 @@ export function ReportSheet({ confession, lang, onClose, onSubmitted }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [submittedReason, setSubmittedReason] = useState<ReportReasonOption | null>(null);
   const onSubmittedRef = useRef(onSubmitted);
   onSubmittedRef.current = onSubmitted;
@@ -140,28 +143,37 @@ export function ReportSheet({ confession, lang, onClose, onSubmitted }: Props) {
   const submit = async () => {
     if (!chosen || sending || submittedReason) return;
     setSending(true);
+    setError(null);
     const trimmed = note.trim() || undefined;
-    addUserReport({
-      id: `ur-${confession.id}-${Date.now()}`,
-      confessionId: confession.id,
-      number: confession.number,
-      category: confession.category,
-      categoryAm: confession.categoryAm,
-      content: confession.content,
-      reasonId: chosen.id,
-      reasonEn: chosen.en,
-      reasonAm: chosen.am,
-      note: trimmed,
-      createdAt: new Date().toISOString(),
-    });
-    await reportConfession({
-      confessionId: confession.id,
-      reason: chosen.id,
-      note: trimmed,
-    });
-    setSending(false);
-    haptic('success');
-    setSubmittedReason(chosen);
+    try {
+      if (!confession.id.startsWith('demo-')) {
+        await reportConfession({
+          confessionId: confession.id,
+          reason: chosen.id,
+          note: trimmed,
+        });
+      }
+      addUserReport({
+        id: `ur-${confession.id}-${Date.now()}`,
+        confessionId: confession.id,
+        number: confession.number,
+        category: confession.category,
+        categoryAm: confession.categoryAm,
+        content: confession.content,
+        reasonId: chosen.id,
+        reasonEn: chosen.en,
+        reasonAm: chosen.am,
+        note: trimmed,
+        createdAt: new Date().toISOString(),
+      });
+      haptic('success');
+      setSubmittedReason(chosen);
+    } catch {
+      setError(c.failed);
+      haptic('error');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -261,6 +273,7 @@ export function ReportSheet({ confession, lang, onClose, onSubmitted }: Props) {
             <IconShield width={14} height={14} />
             <span>{c.reassure}</span>
           </p>
+          {error && <p className="report-error" role="alert">{error}</p>}
         </div>
 
         <footer className="report-sheet-foot">

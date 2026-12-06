@@ -5,7 +5,10 @@ import { readAttachment } from './media';
 
 export interface FeedPage {
   items: Confession[];
-  source: 'live' | 'demo' | 'preview';
+  source: 'live' | 'demo' | 'preview' | 'error';
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 const API = import.meta.env.VITE_API_URL ?? '/api/v1';
@@ -114,6 +117,9 @@ function localPreviewFeed(): Confession[] {
 }
 
 const FEED_CACHE_PREFIX = 'dbu-feed-cache-v1:';
+const FEED_MEMORY_TTL_MS = 8_000;
+const feedMemory = new Map<string, { page: FeedPage; expires: number }>();
+const feedRequests = new Map<string, Promise<FeedPage>>();
 
 /** The last feed this device loaded, so the next open can show it before the network answers. */
 export function readCachedFeed(category?: string): Confession[] | null {
@@ -134,18 +140,59 @@ function writeCachedFeed(category: string | undefined, items: Confession[]) {
   }
 }
 
-export async function loadFeed(category?: string): Promise<FeedPage> {
-  const qs = new URLSearchParams({ status: 'published', pageSize: '30' });
+export async function loadFeed(
+  category?: string,
+  options: { page?: number; force?: boolean; search?: string } = {},
+): Promise<FeedPage> {
+  const page = Math.max(1, Math.floor(options.page ?? 1));
+  const pageSize = 30;
+  const search = options.search?.trim() ?? '';
+  const key = `${category ?? 'all'}:${search.toLowerCase()}:${page}`;
+  const cachedMemory = feedMemory.get(key);
+  if (!options.force && cachedMemory && cachedMemory.expires > Date.now()) return cachedMemory.page;
+  const pending = feedRequests.get(key);
+  if (pending) return pending;
+
+  const qs = new URLSearchParams({ status: 'published', page: String(page), pageSize: String(pageSize) });
   if (category) qs.set('category', category);
+  if (search) qs.set('search', search);
+  const request = (async () => {
+    try {
+      const res = await fetch(`${API}/confessions?${qs}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(String(res.status));
+      const body = await res.json();
+      const items: Confession[] = (body.items ?? []).map(mapItem).filter((c: Confession) => c.content || c.media);
+      const result = {
+        items,
+        source: 'live' as const,
+        total: Number.isSafeInteger(body.total) && body.total >= 0 ? body.total : items.length,
+        page,
+        pageSize: Number.isSafeInteger(body.pageSize) && body.pageSize > 0 ? body.pageSize : pageSize,
+      };
+      if (page === 1 && !search && items.length > 0) writeCachedFeed(category, items);
+      feedMemory.set(key, { page: result, expires: Date.now() + FEED_MEMORY_TTL_MS });
+      return result;
+    } catch {
+      const telegramClient = Boolean(webApp?.initData);
+      const preview = telegramClient
+        ? (page === 1 && !search ? readCachedFeed(category) ?? [] : [])
+        : (page === 1 ? localPreviewFeed().slice(0, pageSize) : []);
+      const result = {
+        items: preview,
+        source: telegramClient ? 'error' as const : 'preview' as const,
+        total: page === 1 ? preview.length : 0,
+        page,
+        pageSize,
+      };
+      feedMemory.set(key, { page: result, expires: Date.now() + 2_000 });
+      return result;
+    }
+  })();
+  feedRequests.set(key, request);
   try {
-    const res = await fetch(`${API}/confessions?${qs}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(String(res.status));
-    const body = await res.json();
-    const items: Confession[] = (body.items ?? []).map(mapItem).filter((c: Confession) => c.content || c.media);
-    if (items.length > 0) writeCachedFeed(category, items);
-    return { items, source: 'live' };
-  } catch {
-    return { items: localPreviewFeed(), source: webApp?.initData ? 'demo' : 'preview' };
+    return await request;
+  } finally {
+    feedRequests.delete(key);
   }
 }
 
@@ -246,6 +293,32 @@ export async function submitConfession(input: Submission): Promise<CreatedConfes
   };
 }
 
+export async function editConfession(
+  confessionId: string,
+  input: { content: string; categorySlug: string | null },
+): Promise<void> {
+  const res = await fetch(`${API}/confessions/${encodeURIComponent(confessionId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Could not update confession (${res.status}).`);
+  }
+}
+
+export async function deleteConfession(confessionId: string): Promise<void> {
+  const res = await fetch(`${API}/confessions/${encodeURIComponent(confessionId)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Could not delete confession (${res.status}).`);
+  }
+}
+
 export interface ReactionResult {
   active: boolean;
   reactions: Reactions;
@@ -272,6 +345,7 @@ export async function loadComments(confessionId: string): Promise<CommentItem[]>
     content: String(raw.content ?? ''),
     authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
     createdAt: relative(String(raw.createdAt ?? '')),
+    mine: raw.mine === true,
   }));
 }
 
@@ -297,18 +371,64 @@ export async function postComment(confessionId: string, content: string): Promis
   };
 }
 
+export async function editComment(confessionId: string, commentId: string, content: string): Promise<void> {
+  const res = await fetch(
+    `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ content }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Could not update comment (${res.status}).`);
+  }
+}
+
+export async function deleteRemoteComment(confessionId: string, commentId: string): Promise<void> {
+  const res = await fetch(
+    `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}`,
+    { method: 'DELETE', headers: authHeaders() },
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Could not delete comment (${res.status}).`);
+  }
+}
+
+export async function reportComment(input: {
+  confessionId: string;
+  commentId: string;
+  reason: string;
+  note?: string;
+}): Promise<void> {
+  const res = await fetch(
+    `${API}/confessions/${encodeURIComponent(input.confessionId)}/comments/${encodeURIComponent(input.commentId)}/report`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ reason: input.reason, note: input.note }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Could not report comment (${res.status}).`);
+  }
+}
+
 export async function reportConfession(input: {
   confessionId: string;
   reason: string;
   note?: string;
 }): Promise<void> {
-  try {
-    await fetch(`${API}/confessions/${encodeURIComponent(input.confessionId)}/report`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ reason: input.reason, note: input.note }),
-    });
-  } catch {
-    // Saved locally in storage so the report is still preserved offline/in preview.
+  const res = await fetch(`${API}/confessions/${encodeURIComponent(input.confessionId)}/report`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ reason: input.reason, note: input.note }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `Report failed (${res.status})`);
   }
 }

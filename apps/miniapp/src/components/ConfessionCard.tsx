@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { CommentItem, Confession, ReactionKind } from '../data';
 import { categories, demoComments, isMature } from '../data';
@@ -70,7 +70,7 @@ function renderHighlighted(text: string, query?: string) {
   );
 }
 
-export function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery }: Props) {
+export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery }: Props) {
   const [mine, setMine] = useState<ReactionKind | null>(() => readReaction(confession.id));
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
@@ -83,7 +83,6 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
   const [openReport, setOpenReport] = useState(false);
   const [openShare, setOpenShare] = useState(false);
   const [commentRev, setCommentRev] = useState(0);
-  const [expanded, setExpanded] = useState(false);
   const [popping, setPopping] = useState<ReactionKind | null>(null);
   const [youName] = useState(() => ensureAlias());
   const [youLook, setYouLook] = useState<AvatarLook>(() =>
@@ -91,7 +90,6 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
   );
   useEffect(() => subscribeAvatarLook(setYouLook), []);
 
-  const long = confession.content.length > 220;
   const localComments = commentRev >= 0 ? readComments(confession.id) : [];
   const thread = [...(demoComments[confession.id] ?? []), ...localComments];
   const ethiopic = /[\u1200-\u137F]/;
@@ -219,7 +217,7 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
       </div>
 
       <div className={locked ? 'mature-spoiler' : undefined}>
-        <p className="card-body" data-expanded={expanded} aria-hidden={locked || undefined}>
+        <p className="card-body" aria-hidden={locked || undefined}>
           {locked
             ? confession.content
             : confession.content
@@ -237,20 +235,6 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
             }}
           >
             <IconEye width={20} height={20} />
-          </button>
-        )}
-        {!locked && long && (
-          <button
-            type="button"
-            className="more-btn"
-            onClick={() => {
-              haptic('tap');
-              setExpanded((prev) => !prev);
-            }}
-          >
-            {expanded
-              ? (lang === 'am' ? 'አሳንስ' : 'Show less')
-              : (lang === 'am' ? 'ተጨማሪ አሳይ' : 'Read more')}
           </button>
         )}
       </div>
@@ -431,4 +415,4 @@ export function ConfessionCard({ confession, lang, onToast, onSavedChange, ancho
       )}
     </article>
   );
-}
+});

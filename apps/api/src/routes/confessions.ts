@@ -1,6 +1,6 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { prisma, Prisma } from '@dbu/database';
-import { commentSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
+import { commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { telegramProfileData, verifyInitData, type TelegramIdentity } from '../telegramAuth.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
@@ -109,14 +109,28 @@ function allowUpload(owner: string, now = Date.now()): boolean {
   return true;
 }
 
+const publicFeedCache = new Map<string, { value: unknown; expires: number }>();
+const PUBLIC_FEED_TTL_MS = 5_000;
+
 export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // Public feed for the Telegram Mini App: published confessions only,
   // unless a dashboard admin token is present.
   app.get('/', async (req, reply) => {
-    const q = req.query as { page?: string; pageSize?: string; status?: string; category?: string };
+    const q = req.query as { page?: string; pageSize?: string; status?: string; category?: string; search?: string };
     const page = Math.max(1, Number(q.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(q.pageSize ?? 25)));
+    const search = typeof q.search === 'string' ? q.search.trim().slice(0, 100) : '';
+    const numberMatch = search.match(/^#?(\d+)$/);
+    const searchNumber = numberMatch
+      ? Number.isSafeInteger(Number(numberMatch[1])) ? Number(numberMatch[1]) : -1
+      : null;
+    const searchTerms = searchNumber === null ? search.split(/\s+/).filter(Boolean).slice(0, 8) : [];
     const admin = await isAdmin(req);
+    const cacheKey = `${page}:${pageSize}:${q.category ?? 'all'}:${search.toLowerCase()}`;
+    if (!admin) {
+      const cached = publicFeedCache.get(cacheKey);
+      if (cached && cached.expires > Date.now()) return cached.value;
+    }
     // The public feed is the same for every student, so the edge can serve it for a few seconds
     // without asking the database. Staff views (other statuses) are never cached.
     if (!admin) reply.header('cache-control', 'public, s-maxage=10, stale-while-revalidate=50');
@@ -124,6 +138,19 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const where = {
       status: admin && q.status ? q.status as never : 'published' as never,
       ...(q.category ? { category: { slug: q.category } } : {}),
+      ...(searchNumber !== null
+        ? { confessionNumber: searchNumber }
+        : searchTerms.length > 0
+          ? {
+              AND: searchTerms.map((term) => ({
+                OR: [
+                  { content: { contains: term, mode: 'insensitive' as const } },
+                  { category: { is: { nameEn: { contains: term, mode: 'insensitive' as const } } } },
+                  { category: { is: { nameAm: { contains: term, mode: 'insensitive' as const } } } },
+                ],
+              })),
+            }
+          : {}),
     };
     const [items, total] = await Promise.all([
       prisma.confession.findMany({
@@ -147,7 +174,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const ids = rows.map((item: { id: string }) => item.id);
     const [reactions, comments] = await Promise.all([reactionTotals(ids), commentCounts(ids)]);
 
-    return {
+    const result = {
       items: await Promise.all(rows.map(async (item) => {
         const { author, ...publicItem } = item;
         return {
@@ -162,6 +189,11 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       page,
       pageSize,
     };
+    if (!admin) {
+      if (publicFeedCache.size >= 100) publicFeedCache.clear();
+      publicFeedCache.set(cacheKey, { value: result, expires: Date.now() + PUBLIC_FEED_TTL_MS });
+    }
+    return result;
   });
 
   app.get('/:id/media', async (req, reply) => {
@@ -289,6 +321,91 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       throw error;
     }
   });
+
+  app.patch('/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try editing your confession.'));
+    }
+
+    const parsed = editConfessionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid input'));
+    }
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { id: true },
+    });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: { authorId: true, status: true },
+    });
+    if (!confession || confession.authorId !== user.id) {
+      return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+    }
+    if (confession.status !== 'pending') {
+      return reply.status(409).send(errorShape('not_editable', 'Only confessions still awaiting review can be edited.'));
+    }
+    if (parsed.data.content.length < 10 && !(await mediaInfo(id))) {
+      return reply.status(400).send(errorShape('validation_error', 'A text-only confession must be at least 10 characters.'));
+    }
+
+    const category = parsed.data.categorySlug
+      ? await prisma.category.findUnique({ where: { slug: parsed.data.categorySlug }, select: { id: true } })
+      : null;
+    if (parsed.data.categorySlug && !category) {
+      return reply.status(400).send(errorShape('validation_error', 'Choose a valid category.'));
+    }
+    const changed = await prisma.confession.updateMany({
+      where: { id, authorId: user.id, status: 'pending' },
+      data: { content: parsed.data.content, categoryId: category?.id ?? null },
+    });
+    if (changed.count !== 1) {
+      return reply.status(409).send(errorShape('not_editable', 'This confession is no longer awaiting review.'));
+    }
+    return { id, content: parsed.data.content, categorySlug: parsed.data.categorySlug };
+  });
+
+  app.delete('/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try deleting your confession.'));
+    }
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { id: true },
+    });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: { authorId: true, status: true },
+    });
+    if (!confession || confession.authorId !== user.id) {
+      return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+    }
+    if (confession.status !== 'pending' && confession.status !== 'removed') {
+      return reply.status(409).send(errorShape('not_deletable', 'Only confessions still awaiting review can be deleted.'));
+    }
+    if (confession.status === 'pending') {
+      const changed = await prisma.confession.updateMany({
+        where: { id, authorId: user.id, status: 'pending' },
+        data: { status: 'removed' },
+      });
+      if (changed.count !== 1) {
+        return reply.status(409).send(errorShape('not_deletable', 'This confession is no longer awaiting review.'));
+      }
+    }
+
+    // Keep deletion idempotent so a retry can finish media cleanup after a transient storage error.
+    await removeMedia(id);
+    return reply.status(204).send();
+  });
+
   // Toggle one reaction of a given kind for the current Telegram user.
   app.post('/:id/reactions', async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -317,15 +434,15 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(403).send(errorShape('banned', 'You cannot react right now.'));
     }
 
-    const open = await prisma.reaction.findMany({
-      where: { confessionId: id, telegramId: identity.telegramId },
-      select: { kind: true },
-    });
-    const hadThisKind = (open as Array<{ kind: string }>).some((row: { kind: string }) => row.kind === parsed.data.kind);
-    const active = !hadThisKind;
-
+    let active = false;
     await prisma.$transaction(async (tx) => {
-      // One reaction per person per confession: switching kinds replaces the old one.
+      // Serialize toggles for this user/post pair so concurrent kinds cannot survive together.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
+      const open = await tx.reaction.findMany({
+        where: { confessionId: id, telegramId: identity.telegramId },
+        select: { kind: true },
+      });
+      active = !(open as Array<{ kind: string }>).some((row) => row.kind === parsed.data.kind);
       await tx.reaction.deleteMany({ where: { confessionId: id, telegramId: identity.telegramId } });
       if (active) {
         await tx.reaction.create({
@@ -341,8 +458,17 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
   app.get('/:id/comments', async (req, reply) => {
     const { id } = req.params as { id: string };
     const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
-    if (!confession) return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+    if (!confession || (confession.status !== 'published' && !(await isAdmin(req)))) {
+      return reply.status(404).send(errorShape('not_found', 'That confession is not available.'));
+    }
 
+    const identity = identityFrom(req as never);
+    const viewer = identity
+      ? await prisma.user.findUnique({
+          where: { telegramId: identity.telegramId },
+          select: { id: true },
+        })
+      : null;
     const items = await prisma.comment.findMany({
       where: { confessionId: id, status: 'published' },
       orderBy: { createdAt: 'asc' },
@@ -360,9 +486,60 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         return {
           ...publicItem,
           authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          mine: Boolean(viewer && author?.id === viewer.id),
         };
       })),
     };
+  });
+
+  app.patch('/:id/comments/:commentId', async (req, reply) => {
+    const { id, commentId } = req.params as { id: string; commentId: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try editing your comment.'));
+    }
+    const parsed = commentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid input'));
+    }
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { id: true },
+    });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    if (!confession || confession.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    }
+    const changed = await prisma.comment.updateMany({
+      where: { id: commentId, confessionId: id, authorId: user.id, status: 'published' },
+      data: { content: parsed.data.content },
+    });
+    if (changed.count !== 1) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    return { id: commentId, content: parsed.data.content };
+  });
+
+  app.delete('/:id/comments/:commentId', async (req, reply) => {
+    const { id, commentId } = req.params as { id: string; commentId: string };
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try deleting your comment.'));
+    }
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { id: true },
+    });
+    if (!user) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    if (!confession || confession.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    }
+    const removed = await prisma.comment.updateMany({
+      where: { id: commentId, confessionId: id, authorId: user.id, status: 'published' },
+      data: { status: 'removed' },
+    });
+    if (removed.count !== 1) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    return reply.status(204).send();
   });
 
   app.post('/:id/comments', async (req, reply) => {
@@ -414,6 +591,65 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       }));
     }
     return reply.status(201).send({ ...comment, authorAlias });
+  });
+
+  app.post('/:id/comments/:commentId/report', async (req, reply) => {
+    const { id, commentId } = req.params as { id: string; commentId: string };
+    const body = req.body as { reason?: unknown; note?: unknown } | undefined;
+    const parsed = reportSchema.safeParse({
+      confessionId: id,
+      reason: body?.reason,
+      details: body?.note,
+    });
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid report.'));
+    }
+
+    const identity = identityFrom(req as never);
+    if (!identity) {
+      return reply.status(401).send(errorShape('unauthorized', 'Open this app to report a comment.'));
+    }
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: { status: true, confessionNumber: true },
+    });
+    if (!confession || confession.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    }
+    const comment = await prisma.comment.findUnique({
+      where: { id: commentId },
+      select: { id: true, confessionId: true, content: true, status: true },
+    });
+    if (!comment || comment.confessionId !== id || comment.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    }
+
+    const user = await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: telegramProfileData(identity),
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
+      select: { id: true },
+    });
+    const details = [
+      `Comment ID: ${comment.id}`,
+      `Comment: ${comment.content}`,
+      parsed.data.details ? `Reporter note: ${parsed.data.details}` : '',
+    ].filter(Boolean).join('\n').slice(0, 1000);
+    const report = await prisma.report.create({
+      data: {
+        confessionId: id,
+        reporterId: user.id,
+        reason: parsed.data.reason,
+        details,
+      },
+      select: { id: true, status: true, createdAt: true },
+    });
+    inBackground(notifyAdminsNewReport({
+      number: confession.confessionNumber,
+      reason: parsed.data.reason,
+      details,
+    }));
+    return reply.status(201).send(report);
   });
 
   app.post('/:id/report', async (req, reply) => {

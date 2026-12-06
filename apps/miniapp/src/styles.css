@@ -689,21 +689,7 @@ button {
   letter-spacing: 0.002em;
   white-space: pre-wrap;
   word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 7;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.card-body[data-expanded='true'] {
-  display: block;
-}
-
-.more-btn {
-  margin-top: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--tg-button);
+  overflow-wrap: anywhere;
 }
 
 .act {
@@ -5227,6 +5213,20 @@ html[data-scheme='dark'] {
 .my-comment { margin: 0; font-size: 12.5px; line-height: 1.45; display: flex; gap: 7px; }
 .my-comment strong { flex: none; color: var(--tg-button); font-weight: 650; }
 .my-comment span { min-width: 0; overflow-wrap: anywhere; }
+.my-post-actions, .my-edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.my-edit-form { display: flex; flex-direction: column; gap: 8px; }
+.my-edit-form textarea, .my-edit-form select {
+  width: 100%;
+  border: 1px solid var(--tg-line);
+  border-radius: var(--radius-sm, 12px);
+  padding: 9px 10px;
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font: inherit;
+}
+.my-edit-form textarea { min-height: 100px; resize: vertical; }
+.my-delete-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--tg-hint); font-size: 12px; }
+.my-error { margin: 0; color: var(--danger, #b42318); font-size: 13px; }
 .my-open {
   align-self: flex-start;
   padding: 4px 0;
@@ -5237,6 +5237,7 @@ html[data-scheme='dark'] {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+.my-open-danger { color: var(--danger, #b42318); }
 .my-open:focus-visible { outline: 2px solid var(--tg-button); outline-offset: 2px; }
 
 @media (min-width: 640px) {
@@ -7216,6 +7217,18 @@ body,
   opacity: 0.45;
 }
 
+.comment-report-form { display: grid; gap: 7px; margin: 8px 0; }
+.comment-report-form select, .comment-report-form textarea {
+  width: 100%;
+  border: 1px solid var(--tg-line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font: inherit;
+}
+.comment-report-form textarea { min-height: 60px; resize: vertical; }
+
 .comment-photo-btn {
   display: block;
   padding: 0;
@@ -8391,6 +8404,13 @@ html.dark .report-reason-btn[data-selected='true'] .report-radio {
   color: var(--tg-button);
 }
 
+.report-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .report-sheet-foot {
   display: flex;
   align-items: center;
@@ -9337,6 +9357,100 @@ html.dark .report-reason-btn[data-selected='true'] .report-radio {
   }
 }
 
+/* Browser presentation: keep the Mini App centered and legible outside Telegram,
+   while leaving the compact, thumb-friendly layout unchanged on small screens. */
+@media (min-width: 620px) {
+  body {
+    background:
+      radial-gradient(circle at 50% -20%, var(--accent-soft), transparent 38rem),
+      var(--outer-bg);
+  }
+
+  .app[data-browser='true'] {
+    height: calc(100dvh - 32px);
+    margin: 16px auto;
+    border: 1px solid var(--tg-line);
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(28, 25, 20, 0.10);
+  }
+
+  html[data-scheme='dark'] .app[data-browser='true'],
+  html.dark .app[data-browser='true'] {
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38);
+  }
+
+  .app[data-browser='true'] .topbar {
+    border-radius: 18px 18px 0 0;
+  }
+
+  .app[data-browser='true'] .telegram-launch-banner {
+    margin: 10px 16px 0;
+    border: 1px solid var(--tg-line);
+    border-radius: 12px;
+  }
+
+  .app[data-browser='true'] .screen {
+    scrollbar-gutter: stable;
+  }
+
+  .app[data-browser='true'] .screen::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .app[data-browser='true'] .screen::-webkit-scrollbar-thumb {
+    background: var(--tg-line-strong);
+    border: 2px solid var(--tg-bg);
+    border-radius: 999px;
+  }
+
+  .app[data-browser='true'] .hero,
+  .app[data-browser='true'] .chips,
+  .app[data-browser='true'] .feed-search-wrap,
+  .app[data-browser='true'] .section-head,
+  .app[data-browser='true'] .feed {
+    margin-inline: 0;
+  }
+
+  .app[data-browser='true'] .card {
+    border-radius: 16px;
+  }
+
+  .app[data-browser='true'] .card:hover {
+    transform: translateY(-1px);
+  }
+}
+
+@media (min-width: 960px) {
+  .app[data-browser='true'] {
+    height: calc(100dvh - 40px);
+    margin: 20px auto;
+  }
+
+  .app[data-browser='true'] .topbar-inner {
+    height: 60px;
+  }
+
+  .app[data-browser='true'] .brand-title {
+    font-size: 18px;
+  }
+
+  .app[data-browser='true'] .main-container {
+    padding-top: 20px;
+  }
+
+  .app[data-browser='true'] .telegram-launch-banner {
+    margin: 12px 24px 0;
+  }
+
+  .app[data-browser='true'] .hero {
+    margin-top: 0;
+  }
+
+  .app[data-browser='true'] .feed-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
 /* ============================================================
    Feed Local Keyword Search
    ============================================================ */
@@ -9360,6 +9474,47 @@ html.dark .report-reason-btn[data-selected='true'] .report-radio {
   content: '';
   position: absolute;
   inset: -6px;
+}
+
+.feed-refresh {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--tg-line);
+  border-radius: 10px;
+  color: var(--tg-button);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.feed-refresh:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.feed-refresh:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.feed-load-more {
+  min-height: 46px;
+  margin: 4px 16px 8px;
+  border: 1px solid var(--tg-line);
+  border-radius: 12px;
+  background: var(--tg-card);
+  color: var(--tg-button);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.feed-load-more:hover:not(:disabled) {
+  border-color: var(--tg-line-strong);
+  background: var(--accent-soft);
+}
+
+.feed-load-more:disabled {
+  cursor: wait;
+  opacity: 0.7;
 }
 
 mark.feed-match {

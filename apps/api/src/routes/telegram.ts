@@ -23,8 +23,11 @@ function getBot() {
 
 export const telegramRoutes: FastifyPluginAsync = async (app) => {
   app.post('/webhook', async (req, reply) => {
+    if (!env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_BOT_TOKEN) {
+      return void reply.status(503).send({ error: { code: 'webhook_not_configured', message: 'Telegram webhook is not configured.', requestId: 'n/a' } });
+    }
     const secret = req.headers['x-telegram-bot-api-secret-token'];
-    if (env.TELEGRAM_WEBHOOK_SECRET && secret !== env.TELEGRAM_WEBHOOK_SECRET) {
+    if (secret !== env.TELEGRAM_WEBHOOK_SECRET) {
       return void reply.status(401).send({ error: { code: 'unauthorized', message: 'Bad secret', requestId: 'n/a' } });
     }
     const bot = getBot();

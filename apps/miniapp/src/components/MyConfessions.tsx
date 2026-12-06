@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { categoryBySlug, type Confession } from '../data';
-import { ensureAlias, readComments, readOwnConfessions, type OwnConfession } from '../storage';
+import { categories, categoryBySlug, type Confession } from '../data';
+import { ensureAlias, readComments, readOwnConfessions, removeOwnConfession, updateOwnConfession, type OwnConfession } from '../storage';
 import { ensureAvatarLook, resolveThreadPersonas } from '../avatar';
 import { haptic, tgUser, useTelegramBack } from '../telegram';
 import { IconClose, IconComment, IconPencil } from './Icons';
 import { CommentsSheet } from './CommentsSheet';
+import { deleteConfession, editConfession } from '../api';
 
 interface Props {
   lang: 'en' | 'am';
@@ -27,9 +28,15 @@ function numberOf(post: OwnConfession): string {
 }
 
 export function MyConfessions({ lang, onClose, onCompose }: Props) {
-  const [posts] = useState<OwnConfession[]>(() => readOwnConfessions());
+  const [posts, setPosts] = useState<OwnConfession[]>(() => readOwnConfessions());
   const [open, setOpen] = useState<OwnConfession | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState('');
+  const [editCategory, setEditCategory] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [youName] = useState(() => ensureAlias());
   const [youLook] = useState(() => ensureAvatarLook(tgUser?.id ? String(tgUser.id) : youName));
 
@@ -46,6 +53,11 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         pending: 'በግምገማ ላይ',
         published: 'ታትሟል',
         rejected: 'አልታተመም',
+        edit: 'አርትዕ',
+        save: 'አስቀምጥ',
+        cancel: 'ተው',
+        delete: 'ሰርዝ',
+        confirmDelete: 'ይህን ግምገማ ላይ ያለ ኑዛዜ ሰርዝ?',
         comments: (n: number) => (n === 0 ? 'አስተያየት የለም' : `${n} አስተያየቶች`),
         open: 'አስተያየቶችን ክፈት',
         mine: 'እርስዎ',
@@ -61,6 +73,11 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
         pending: 'In review',
         published: 'Published',
         rejected: 'Not published',
+        edit: 'Edit',
+        save: 'Save changes',
+        cancel: 'Cancel',
+        delete: 'Delete',
+        confirmDelete: 'Delete this confession that is still awaiting review?',
         comments: (n: number) => (n === 0 ? 'No comments' : n === 1 ? '1 comment' : `${n} comments`),
         open: 'Open comments',
         mine: 'You',
@@ -69,6 +86,53 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
 
   const statusLabel = (status: OwnConfession['status']) => t[status];
   const localComments = (id: string) => readComments(id);
+
+  const startEditing = (post: OwnConfession) => {
+    setEditingId(post.id);
+    setEditContent(post.content);
+    setEditCategory(post.categorySlug);
+    setDeleteId(null);
+    setError(null);
+  };
+
+  const saveEdit = async (post: OwnConfession) => {
+    if (busyId || !editingId || editingId !== post.id) return;
+    setBusyId(post.id);
+    setError(null);
+    const category = categories.find((item) => item.slug === editCategory);
+    try {
+      await editConfession(post.id, { content: editContent.trim(), categorySlug: editCategory });
+      updateOwnConfession(post.id, {
+        content: editContent.trim(),
+        category: category?.en ?? 'Other',
+        categoryAm: category?.am ?? 'ሌላ',
+        categorySlug: editCategory,
+      });
+      setPosts(readOwnConfessions());
+      setEditingId(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update confession.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDelete = async (post: OwnConfession) => {
+    if (busyId || deleteId !== post.id) return;
+    setBusyId(post.id);
+    setError(null);
+    try {
+      await deleteConfession(post.id);
+      removeOwnConfession(post.id);
+      setPosts(readOwnConfessions());
+      setDeleteId(null);
+      if (editingId === post.id) setEditingId(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete confession.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const confessionFor = (post: OwnConfession): Confession => ({
     id: post.id,
@@ -126,11 +190,41 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                     </span>
                     <span className="my-time">{relTime(post.createdAt, lang === 'am')}</span>
                   </div>
-                  <p className="my-text">
-                    {post.content || (post.hasMedia
-                      ? lang === 'am' ? '📎 ፎቶ/ቪዲዮ ተያይዟል · ግምገማ ላይ' : '📎 Photo/video attached · In review'
-                      : '')}
-                  </p>
+                  {editingId !== post.id && (
+                    <p className="my-text">
+                      {post.content || (post.hasMedia
+                        ? lang === 'am' ? '📎 ፎቶ/ቪዲዮ ተያይዟል · ግምገማ ላይ' : '📎 Photo/video attached · In review'
+                        : '')}
+                    </p>
+                  )}
+                  {editingId === post.id && (
+                    <div className="my-edit-form">
+                      <textarea
+                        value={editContent}
+                        maxLength={10000}
+                        onChange={(event) => setEditContent(event.target.value)}
+                        aria-label={lang === 'am' ? 'የኑዛዜ ጽሑፍ' : 'Confession text'}
+                      />
+                      <select
+                        value={editCategory ?? ''}
+                        onChange={(event) => setEditCategory(event.target.value || null)}
+                        aria-label={lang === 'am' ? 'ምድብ' : 'Category'}
+                      >
+                        <option value="">{lang === 'am' ? 'ሌላ' : 'Other'}</option>
+                        {categories.map((item) => (
+                          <option key={item.slug} value={item.slug}>{lang === 'am' ? item.am : item.en}</option>
+                        ))}
+                      </select>
+                      <div className="my-edit-actions">
+                        <button type="button" className="my-open" disabled={busyId === post.id} onClick={() => void saveEdit(post)}>
+                          {busyId === post.id ? '…' : t.save}
+                        </button>
+                        <button type="button" className="my-open" disabled={busyId === post.id} onClick={() => setEditingId(null)}>
+                          {t.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="my-meta">
                     <span className="my-cat">
                       {cat ? (lang === 'am' ? cat.am : cat.en) : lang === 'am' ? post.categoryAm : post.category}
@@ -157,19 +251,49 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
                     )}
                   </div>
 
-                  <button
-                    className="my-open"
-                    onClick={() => {
-                      haptic('tap');
-                      setOpen(post);
-                    }}
-                  >
-                    {t.open}
-                  </button>
+                  <div className="my-post-actions">
+                    {!post.id.startsWith('local-') && post.status === 'pending' && (
+                      <>
+                        <button type="button" className="my-open" onClick={() => startEditing(post)}>{t.edit}</button>
+                        {deleteId === post.id ? (
+                          <div className="my-delete-confirm">
+                            <span>{t.confirmDelete}</span>
+                            <button type="button" className="my-open" disabled={busyId === post.id} onClick={() => void confirmDelete(post)}>
+                              {busyId === post.id ? '…' : t.delete}
+                            </button>
+                            <button type="button" className="my-open" onClick={() => setDeleteId(null)}>{t.cancel}</button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="my-open my-open-danger"
+                            onClick={() => {
+                              setDeleteId(post.id);
+                              setEditingId(null);
+                              setError(null);
+                            }}
+                          >
+                            {t.delete}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="my-open"
+                      onClick={() => {
+                        haptic('tap');
+                        setOpen(post);
+                      }}
+                    >
+                      {t.open}
+                    </button>
+                  </div>
                 </article>
               );
             })
           )}
+          {error && <p className="my-error" role="alert">{error}</p>}
         </div>
       </div>
 

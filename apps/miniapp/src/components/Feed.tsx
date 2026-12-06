@@ -36,8 +36,11 @@ export function Feed({
 }: Props) {
   const [active, setActive] = useState<string | null>(null);
   const [items, setItems] = useState<Confession[]>([]);
-  const [source, setSource] = useState<'live' | 'demo' | 'preview' | null>(null);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [source, setSource] = useState<'live' | 'demo' | 'preview' | 'error' | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [atTop, setAtTop] = useState(true);
   const [sort, setSort] = useState<'new' | 'loved' | 'saved'>('new');
@@ -45,43 +48,72 @@ export function Feed({
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [serverSearch, setServerSearch] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastRefreshRef = useRef({ nonce, refreshKey });
+  const feedGenerationRef = useRef(0);
 
   useEffect(() => subscribeHeroConfig(setHero), []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setServerSearch(searchQuery.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
   useEffect(() => {
     setHero(readHeroConfig());
   }, [refreshKey]);
 
   useEffect(() => {
     let alive = true;
-    let timer: number | undefined;
-    const started = performance.now();
+    const generation = ++feedGenerationRef.current;
+    const force = lastRefreshRef.current.nonce !== nonce || lastRefreshRef.current.refreshKey !== refreshKey;
+    lastRefreshRef.current = { nonce, refreshKey };
+    setPage(1);
+    setLoadingMore(false);
     // A feed saved from the last visit shows straight away while the fresh one loads.
-    const cached = readCachedFeed(active ?? undefined);
+    const cached = serverSearch ? null : readCachedFeed(active ?? undefined);
     if (cached) {
       setItems(cached);
+      setTotal(cached.length);
       setSource('live');
       setLoading(false);
     } else {
       setLoading(true);
     }
-    void loadFeed(active ?? undefined).then((page) => {
-      const elapsed = performance.now() - started;
-      const wait = cached ? 0 : Math.max(0, 260 - elapsed);
-      const commit = () => {
-        if (!alive) return;
-        setItems(page.items);
-        setSource(page.source);
-        setLoading(false);
-      };
-      if (wait > 16) timer = window.setTimeout(commit, wait);
-      else commit();
+    void loadFeed(active ?? undefined, { force, page: 1, search: serverSearch }).then((result) => {
+      if (!alive || generation !== feedGenerationRef.current) return;
+      setItems(result.items);
+      setTotal(result.total);
+      setPage(result.page);
+      setSource(result.source);
+      setLoading(false);
     });
     return () => {
       alive = false;
-      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [active, nonce, refreshKey]);
+  }, [active, nonce, refreshKey, serverSearch]);
+
+  const loadMore = async () => {
+    if (loadingMore || loading || source !== 'live' || items.length >= total) return;
+    const generation = feedGenerationRef.current;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    try {
+      const result = await loadFeed(active ?? undefined, { page: nextPage, search: serverSearch });
+      if (generation !== feedGenerationRef.current) return;
+      if (result.source !== 'live') {
+        setSource(result.source);
+        return;
+      }
+      setItems((current) => {
+        const existing = new Set(current.map((item) => item.id));
+        return [...current, ...result.items.filter((item) => !existing.has(item.id))];
+      });
+      setPage(result.page);
+      setTotal(result.total);
+    } finally {
+      if (generation === feedGenerationRef.current) setLoadingMore(false);
+    }
+  };
 
   const syncSaved = () => setSavedIds(readSavedIds());
   const trimmedQuery = searchQuery.trim();
@@ -168,6 +200,27 @@ export function Feed({
     window.addEventListener('keydown', onSlash);
     return () => window.removeEventListener('keydown', onSlash);
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const refreshLatest = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const latest = await loadFeed(active ?? undefined, { force: true, search: serverSearch });
+      if (!mounted || latest.source !== 'live') return;
+      setItems((current) => {
+        const latestIds = new Set(latest.items.map((item) => item.id));
+        return [...latest.items, ...current.filter((item) => !latestIds.has(item.id))];
+      });
+      setTotal(latest.total);
+    };
+    const timer = window.setInterval(() => void refreshLatest(), 45_000);
+    document.addEventListener('visibilitychange', refreshLatest);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshLatest);
+    };
+  }, [active, serverSearch]);
 
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -314,6 +367,31 @@ export function Feed({
         </div>
       )}
 
+      {source === 'error' && !loading && (
+        <div className="state-banner" role="status">
+          <IconSparkle width={15} height={15} />
+          <span>
+            {lang === 'am'
+              ? items.length > 0
+                ? 'ከቀጥታ አገልግሎቱ ጋር መገናኘት አልተቻለም። የተቀመጡ ልጥፎች እየታዩ ነው።'
+                : 'ከቀጥታ አገልግሎቱ ጋር መገናኘት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+              : items.length > 0
+                ? 'Could not reach the live service. Showing saved posts.'
+                : 'Could not reach the live service. Please try again.'}
+          </span>
+          <button
+            type="button"
+            className="state-retry"
+            onClick={() => {
+              haptic('tap');
+              setNonce((n) => n + 1);
+            }}
+          >
+            {lang === 'am' ? 'እንደገና' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       {source === 'preview' && !loading && (
         <div className="state-banner">
           <IconSparkle width={15} height={15} />
@@ -429,6 +507,17 @@ export function Feed({
             {savedIds.length > 0 && ` (${savedIds.length})`}
           </button>
         </div>
+        <button
+          type="button"
+          className="feed-refresh"
+          onClick={() => {
+            haptic('tap');
+            setNonce((value) => value + 1);
+          }}
+          disabled={loading}
+        >
+          {lang === 'am' ? 'አድስ' : 'Refresh'}
+        </button>
       </div>
 
       <div className="feed">
@@ -536,7 +625,15 @@ export function Feed({
             />
           ))}
 
-        {!loading && ordered.length > 2 && (
+        {!loading && source === 'live' && items.length < total && (
+          <button type="button" className="feed-load-more" onClick={() => void loadMore()} disabled={loadingMore}>
+            {loadingMore
+              ? lang === 'am' ? 'በመጫን ላይ…' : 'Loading…'
+              : lang === 'am' ? 'ተጨማሪ ልጥፎችን ጫን' : 'Load more confessions'}
+          </button>
+        )}
+
+        {!loading && source === 'live' && items.length >= total && ordered.length > 2 && (
           <p className="feed-end">
             <span aria-hidden="true" />
             {lang === 'am' ? 'ሁሉንም አይተዋል' : "You're all caught up"}

@@ -6,7 +6,7 @@ import { TabBar, type Tab } from './components/TabBar';
 import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
-import { loadMyUsername } from './api';
+import { loadFeed, loadMyUsername } from './api';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
 
@@ -72,6 +72,7 @@ export default function App() {
       void loadComposer();
       void loadExplore();
       void loadProfile();
+      void loadFeed();
     };
     const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
     if (idle) idle(warm, { timeout: 4000 });
@@ -172,7 +173,7 @@ export default function App() {
       : null;
 
   return (
-    <div className="app">
+    <div className="app" data-browser={!inTelegram ? 'true' : undefined}>
       <header className="topbar" data-scrolled={scrolled || undefined}>
         <div className="topbar-inner">
           <a

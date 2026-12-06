@@ -9,7 +9,9 @@ import {
   readComments,
   readOwnConfessions,
   readReaction,
+  removeOwnConfession,
   validateAlias,
+  updateOwnConfession,
   writeAlias,
   writeReaction,
   appendComment,
@@ -187,6 +189,17 @@ describe('own confessions', () => {
 
     localStorage.setItem('dbu-mini:my-confessions', JSON.stringify([{ id: 'x' }, entry]));
     expect(readOwnConfessions()).toEqual([entry]);
+  });
+
+  it('updates and removes only the matching locally tracked confession', () => {
+    addOwnConfession(entry);
+    addOwnConfession({ ...entry, id: 'c2', content: 'Another thing I said.' });
+
+    updateOwnConfession('c1', { content: 'Updated text.' });
+    expect(readOwnConfessions().find((item) => item.id === 'c1')?.content).toBe('Updated text.');
+
+    removeOwnConfession('c1');
+    expect(readOwnConfessions().map((item) => item.id)).toEqual(['c2']);
   });
 });
 

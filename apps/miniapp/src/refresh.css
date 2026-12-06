@@ -484,12 +484,6 @@ html.dark .app .card-tags .card-cat {
   text-wrap: pretty;
 }
 
-.app .more-btn {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--tg-button);
-}
-
 .app .card-latest {
   margin-top: 12px;
   border: 1px solid var(--hairline);

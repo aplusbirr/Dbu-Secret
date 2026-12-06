@@ -253,7 +253,7 @@ export function addOwnConfession(entry: OwnConfession): void {
 
 export function updateOwnConfession(
   id: string,
-  patch: Partial<Pick<OwnConfession, 'status' | 'category' | 'categoryAm' | 'categorySlug'>>,
+  patch: Partial<Pick<OwnConfession, 'content' | 'status' | 'category' | 'categoryAm' | 'categorySlug'>>,
 ): void {
   const list = readOwnConfessions();
   let changed = false;
@@ -263,6 +263,10 @@ export function updateOwnConfession(
     return { ...item, ...patch };
   });
   if (changed) writeJson(OWN_CONFESSIONS_KEY, next);
+}
+
+export function removeOwnConfession(id: string): void {
+  writeJson(OWN_CONFESSIONS_KEY, readOwnConfessions().filter((item) => item.id !== id));
 }
 
 const SAVED_IDS_KEY = 'saved-ids';

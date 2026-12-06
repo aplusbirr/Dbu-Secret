@@ -42,12 +42,11 @@ export function telegramProfileData(identity: { telegramId: bigint; profile?: Te
   };
 }
 
-function parseInitData(initData: string): Map<string, string> {
+function parseInitData(initData: string): Map<string, string> | null {
   const params = new Map<string, string>();
-  for (const part of initData.split('&')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    params.set(part.slice(0, idx), decodeURIComponent(part.slice(idx + 1)));
+  for (const [key, value] of new URLSearchParams(initData)) {
+    if (params.has(key)) return null;
+    params.set(key, value);
   }
   return params;
 }
@@ -57,10 +56,11 @@ function parseInitData(initData: string): Map<string, string> {
  * https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
  */
 export function verifyInitData(initData: string, botToken: string, maxAgeSeconds = 86400): TelegramIdentity | null {
-  if (!initData || !botToken) return null;
+  if (!initData || initData.length > 16_384 || !botToken) return null;
   const params = parseInitData(initData);
+  if (!params) return null;
   const hash = params.get('hash');
-  if (!hash) return null;
+  if (!hash || !/^[a-f\d]{64}$/i.test(hash)) return null;
 
   const dataCheckString = [...params.entries()]
     .filter(([key]) => key !== 'hash')
@@ -77,17 +77,19 @@ export function verifyInitData(initData: string, botToken: string, maxAgeSeconds
 
   const authDate = Number(params.get('auth_date') ?? 0);
   const now = Date.now() / 1000;
-  if (!authDate || authDate > now + 300 || now - authDate > maxAgeSeconds) return null;
+  if (!Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 300 || now - authDate > maxAgeSeconds) return null;
 
   const rawUser = params.get('user');
   if (!rawUser) return null;
-  let user: InitDataUser;
+  let parsedUser: unknown;
   try {
-    user = JSON.parse(rawUser) as InitDataUser;
+    parsedUser = JSON.parse(rawUser);
   } catch {
     return null;
   }
-  if (!user.id) return null;
+  if (!parsedUser || typeof parsedUser !== 'object' || Array.isArray(parsedUser)) return null;
+  const user = parsedUser as InitDataUser;
+  if (!Number.isSafeInteger(user.id) || user.id <= 0) return null;
 
   return {
     telegramId: BigInt(user.id),
