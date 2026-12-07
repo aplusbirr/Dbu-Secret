@@ -25,7 +25,7 @@ export interface ObjectStore {
   settings: S3Settings;
 }
 
-function s3Settings(): S3Settings | null {
+export function resolveS3Settings(): S3Settings | null {
   const env = process.env;
   const own = Boolean(env.MEDIA_S3_ENDPOINT || env.MEDIA_S3_ACCESS_KEY_ID || env.MEDIA_S3_SECRET_ACCESS_KEY);
   if (env.MEDIA_STORAGE === 'disk' || (!own && env.VERCEL)) return null;
@@ -33,19 +33,22 @@ function s3Settings(): S3Settings | null {
   const accessKeyId = own ? env.MEDIA_S3_ACCESS_KEY_ID : env.AWS_ACCESS_KEY_ID;
   const secretAccessKey = own ? env.MEDIA_S3_SECRET_ACCESS_KEY : env.AWS_SECRET_ACCESS_KEY;
   if (!endpoint || !accessKeyId || !secretAccessKey) return null;
+  const isR2 = /(?:^|\.)r2\.cloudflarestorage\.com(?:[:/]|$)/i.test(endpoint);
+  const region = (own ? env.MEDIA_S3_REGION : env.AWS_REGION) || (isR2 ? 'auto' : 'us-east-2');
+  const bucket = (own ? env.MEDIA_S3_BUCKET || env.MEDIA_BUCKET : env.MEDIA_BUCKET || env.MEDIA_S3_BUCKET || env.AWS_BUCKET) || 'confession-media';
   return {
     endpoint,
     accessKeyId,
     secretAccessKey,
-    region: (own ? env.MEDIA_S3_REGION : env.AWS_REGION) || 'us-east-2',
-    bucket: env.MEDIA_BUCKET || 'confession-media',
+    region,
+    bucket,
   };
 }
 
 let current: (ObjectStore & { fingerprint: string }) | null = null;
 
 export function objectStore(): ObjectStore | null {
-  const settings = s3Settings();
+  const settings = resolveS3Settings();
   if (!settings) return null;
   const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join('\n');
   if (current?.fingerprint !== fingerprint) {

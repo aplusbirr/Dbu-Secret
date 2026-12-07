@@ -11,6 +11,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { resolveS3Settings } from './objectStorage.js';
 
 /*
  * Attachments are kept in S3-compatible object storage (the Neon
@@ -113,27 +114,10 @@ interface ObjectStore {
  * names for their own use. Locally, the AWS_* variables that Neon writes into
  * .env work unchanged. MEDIA_STORAGE=disk forces the file fallback.
  */
-function s3Settings(): S3Settings | null {
-  const env = process.env;
-  if (env.MEDIA_STORAGE === 'disk') return null;
-  const own = Boolean(env.MEDIA_S3_ENDPOINT);
-  const endpoint = own ? env.MEDIA_S3_ENDPOINT : env.AWS_ENDPOINT_URL_S3;
-  const accessKeyId = own ? env.MEDIA_S3_ACCESS_KEY_ID : env.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = own ? env.MEDIA_S3_SECRET_ACCESS_KEY : env.AWS_SECRET_ACCESS_KEY;
-  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
-  return {
-    endpoint,
-    accessKeyId,
-    secretAccessKey,
-    region: (own ? env.MEDIA_S3_REGION : env.AWS_REGION) || 'us-east-2',
-    bucket: env.MEDIA_BUCKET || 'confession-media',
-  };
-}
-
 let current: (ObjectStore & { fingerprint: string }) | null = null;
 
 function objectStore(): ObjectStore | null {
-  const settings = s3Settings();
+  const settings = resolveS3Settings();
   if (!settings) return null;
   const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join('\n');
   if (current?.fingerprint !== fingerprint) {

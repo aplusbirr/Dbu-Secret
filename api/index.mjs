@@ -450,10 +450,24 @@ function identityFrom(req) {
 import { randomUUID as randomUUID3 } from "node:crypto";
 
 // apps/api/src/media.ts
-import { createHmac as createHmac2, randomUUID, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHmac as createHmac2, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createReadStream as createReadStream2 } from "node:fs";
+import { mkdir as mkdir2, open as open2, readFile as readFile2, rename as rename2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join2, resolve as resolve2 } from "node:path";
+import {
+  DeleteObjectCommand as DeleteObjectCommand2,
+  GetObjectCommand as GetObjectCommand2,
+  HeadObjectCommand as HeadObjectCommand2,
+  PutObjectCommand as PutObjectCommand2,
+  S3Client as S3Client2
+} from "@aws-sdk/client-s3";
+import { getSignedUrl as getSignedUrl2 } from "@aws-sdk/s3-request-presigner";
+
+// apps/api/src/objectStorage.ts
 import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -462,6 +476,160 @@ import {
   S3Client
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+function resolveS3Settings() {
+  const env2 = process.env;
+  const own = Boolean(env2.MEDIA_S3_ENDPOINT || env2.MEDIA_S3_ACCESS_KEY_ID || env2.MEDIA_S3_SECRET_ACCESS_KEY);
+  if (env2.MEDIA_STORAGE === "disk" || !own && env2.VERCEL) return null;
+  const endpoint = own ? env2.MEDIA_S3_ENDPOINT : env2.AWS_ENDPOINT_URL_S3;
+  const accessKeyId = own ? env2.MEDIA_S3_ACCESS_KEY_ID : env2.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = own ? env2.MEDIA_S3_SECRET_ACCESS_KEY : env2.AWS_SECRET_ACCESS_KEY;
+  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
+  const isR2 = /(?:^|\.)r2\.cloudflarestorage\.com(?:[:/]|$)/i.test(endpoint);
+  const region = (own ? env2.MEDIA_S3_REGION : env2.AWS_REGION) || (isR2 ? "auto" : "us-east-2");
+  const bucket = (own ? env2.MEDIA_S3_BUCKET || env2.MEDIA_BUCKET : env2.MEDIA_BUCKET || env2.MEDIA_S3_BUCKET || env2.AWS_BUCKET) || "confession-media";
+  return {
+    endpoint,
+    accessKeyId,
+    secretAccessKey,
+    region,
+    bucket
+  };
+}
+var current = null;
+function objectStore() {
+  const settings = resolveS3Settings();
+  if (!settings) return null;
+  const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join("\n");
+  if (current?.fingerprint !== fingerprint) {
+    current = {
+      fingerprint,
+      settings,
+      client: new S3Client({
+        endpoint: settings.endpoint,
+        region: settings.region,
+        credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey },
+        forcePathStyle: true,
+        requestChecksumCalculation: "WHEN_REQUIRED",
+        responseChecksumValidation: "WHEN_REQUIRED"
+      })
+    };
+  }
+  return current;
+}
+function mediaDirectory() {
+  return resolve(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
+}
+function isObjectMissing(error) {
+  const e = error;
+  return e?.name === "NotFound" || e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;
+}
+var SIGNING_WINDOW_MS = 60 * 60 * 1e3;
+function signedUrlForKey(store, key) {
+  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS);
+  return getSignedUrl(
+    store.client,
+    new GetObjectCommand({ Bucket: store.settings.bucket, Key: key }),
+    { expiresIn: 2 * SIGNING_WINDOW_MS / 1e3, signingDate }
+  );
+}
+async function saveObjectBytes(key, diskPath, mime, bytes) {
+  const store = objectStore();
+  if (store) {
+    await store.client.send(
+      new PutObjectCommand({ Bucket: store.settings.bucket, Key: key, Body: bytes, ContentType: mime })
+    );
+    return;
+  }
+  await mkdir(dirname(diskPath), { recursive: true, mode: 448 });
+  const temporary = join(dirname(diskPath), `.tmp-${randomUUID()}`);
+  try {
+    await writeFile(temporary, Buffer.concat([Buffer.from(`${mime}
+`), bytes]), { mode: 384, flag: "wx" });
+    await rename(temporary, diskPath);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+async function removeObjectBytes(key, diskPath) {
+  const store = objectStore();
+  if (store) {
+    await store.client.send(new DeleteObjectCommand({ Bucket: store.settings.bucket, Key: key }));
+    return;
+  }
+  await rm(diskPath, { force: true });
+}
+async function headDiskObject(diskPath) {
+  let handle;
+  try {
+    handle = await open(diskPath, "r");
+    const header = Buffer.alloc(64);
+    await handle.read(header, 0, header.length, 0);
+    const mime = header.toString("ascii").split("\n")[0] ?? "";
+    if (!mime) return null;
+    const { size } = await handle.stat();
+    return { mime, size: size - Buffer.byteLength(`${mime}
+`) };
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+async function headStoreObject(key) {
+  const store = objectStore();
+  if (!store) return null;
+  try {
+    const head = await store.client.send(new HeadObjectCommand({ Bucket: store.settings.bucket, Key: key }));
+    return { mime: head.ContentType, size: head.ContentLength };
+  } catch (error) {
+    if (isObjectMissing(error)) return null;
+    throw error;
+  }
+}
+async function readObjectBytes(key, diskPath, mime) {
+  const store = objectStore();
+  if (store) {
+    try {
+      const object = await store.client.send(new GetObjectCommand({ Bucket: store.settings.bucket, Key: key }));
+      const body = object.Body;
+      if (!body?.transformToByteArray) return null;
+      return Buffer.from(await body.transformToByteArray());
+    } catch (error) {
+      if (isObjectMissing(error)) return null;
+      throw error;
+    }
+  }
+  try {
+    const raw = await readFile(diskPath);
+    return raw.subarray(Buffer.byteLength(`${mime}
+`));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+async function streamDiskObject(diskPath, mime, size, req, reply) {
+  const offset = Buffer.byteLength(`${mime}
+`);
+  let start = 0;
+  let end = size - 1;
+  const range = req.headers.range;
+  reply.header("Accept-Ranges", "bytes").header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, no-store").type(mime);
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match || !match[1] && !match[2]) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    if (start > end || start >= size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+      return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    }
+    reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
+  }
+  return reply.header("Content-Length", end - start + 1).send(createReadStream(diskPath, { start: offset + start, end: offset + end }));
+}
+
+// apps/api/src/media.ts
 var MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 var MB = 1024 * 1024;
 var MEDIA_LIMITS = { image: 10 * MB, video: 20 * MB };
@@ -513,33 +681,17 @@ function decodeMedia(media) {
   if (!signatureMatches(media.mime, bytes)) throw new MediaError(MISMATCH);
   return { bytes, info: { type, mime: media.mime, size: bytes.length } };
 }
-function s3Settings() {
-  const env2 = process.env;
-  if (env2.MEDIA_STORAGE === "disk") return null;
-  const own = Boolean(env2.MEDIA_S3_ENDPOINT);
-  const endpoint = own ? env2.MEDIA_S3_ENDPOINT : env2.AWS_ENDPOINT_URL_S3;
-  const accessKeyId = own ? env2.MEDIA_S3_ACCESS_KEY_ID : env2.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = own ? env2.MEDIA_S3_SECRET_ACCESS_KEY : env2.AWS_SECRET_ACCESS_KEY;
-  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
-  return {
-    endpoint,
-    accessKeyId,
-    secretAccessKey,
-    region: (own ? env2.MEDIA_S3_REGION : env2.AWS_REGION) || "us-east-2",
-    bucket: env2.MEDIA_BUCKET || "confession-media"
-  };
-}
-var current = null;
-function objectStore() {
-  const settings = s3Settings();
+var current2 = null;
+function objectStore2() {
+  const settings = resolveS3Settings();
   if (!settings) return null;
   const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join("\n");
-  if (current?.fingerprint !== fingerprint) {
+  if (current2?.fingerprint !== fingerprint) {
     infoCache.clear();
-    current = {
+    current2 = {
       fingerprint,
       settings,
-      client: new S3Client({
+      client: new S3Client2({
         endpoint: settings.endpoint,
         region: settings.region,
         credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey },
@@ -552,10 +704,10 @@ function objectStore() {
       })
     };
   }
-  return current;
+  return current2;
 }
 function mediaStorage() {
-  return objectStore() ? "object-storage" : "disk";
+  return objectStore2() ? "object-storage" : "disk";
 }
 function checkId(id) {
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new Error("Invalid media identifier");
@@ -565,11 +717,11 @@ function objectKey(id) {
   return `confessions/${id}`;
 }
 function directory() {
-  return resolve(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
+  return resolve2(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
 }
 function filePath(id) {
   checkId(id);
-  return join(directory(), id);
+  return join2(directory(), id);
 }
 function isMissing(error) {
   const e = error;
@@ -584,38 +736,38 @@ function remember(id, value) {
   return value;
 }
 async function saveMedia(id, media) {
-  const store = objectStore();
+  const store = objectStore2();
   if (store) {
     await store.client.send(
-      new PutObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id), Body: media.bytes, ContentType: media.info.mime })
+      new PutObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id), Body: media.bytes, ContentType: media.info.mime })
     );
     remember(id, media.info);
     return;
   }
   const folder = directory();
-  await mkdir(folder, { recursive: true, mode: 448 });
-  const temporary = filePath(`${id}-${randomUUID()}`);
+  await mkdir2(folder, { recursive: true, mode: 448 });
+  const temporary = filePath(`${id}-${randomUUID2()}`);
   try {
-    await writeFile(temporary, Buffer.concat([Buffer.from(`${media.info.mime}
+    await writeFile2(temporary, Buffer.concat([Buffer.from(`${media.info.mime}
 `), media.bytes]), { mode: 384, flag: "wx" });
-    await rename(temporary, filePath(id));
+    await rename2(temporary, filePath(id));
   } finally {
-    await rm(temporary, { force: true });
+    await rm2(temporary, { force: true });
   }
 }
 async function removeMedia(id) {
-  const store = objectStore();
+  const store = objectStore2();
   if (store) {
     infoCache.delete(id);
-    await store.client.send(new DeleteObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+    await store.client.send(new DeleteObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id) }));
     return;
   }
-  await rm(filePath(id), { force: true });
+  await rm2(filePath(id), { force: true });
 }
 async function diskInfo(id) {
   let handle;
   try {
-    handle = await open(filePath(id), "r");
+    handle = await open2(filePath(id), "r");
     const header = Buffer.alloc(32);
     await handle.read(header, 0, header.length, 0);
     const mime = header.toString("ascii").split("\n")[0];
@@ -631,12 +783,12 @@ async function diskInfo(id) {
   }
 }
 async function mediaInfo(id) {
-  const store = objectStore();
+  const store = objectStore2();
   if (!store) return diskInfo(id);
   const cached = infoCache.get(id);
   if (cached && cached.expires > Date.now()) return cached.value;
   try {
-    const head = await store.client.send(new HeadObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+    const head = await store.client.send(new HeadObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id) }));
     const mime = head.ContentType;
     return remember(id, isMediaMime(mime) ? { type: mediaKind(mime), mime, size: head.ContentLength } : null);
   } catch (error) {
@@ -645,19 +797,19 @@ async function mediaInfo(id) {
     return null;
   }
 }
-var SIGNING_WINDOW_MS = 60 * 60 * 1e3;
+var SIGNING_WINDOW_MS2 = 60 * 60 * 1e3;
 function signedViewUrl(store, id) {
-  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS);
-  return getSignedUrl(
+  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS2) * SIGNING_WINDOW_MS2);
+  return getSignedUrl2(
     store.client,
-    new GetObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }),
-    { expiresIn: 2 * SIGNING_WINDOW_MS / 1e3, signingDate }
+    new GetObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id) }),
+    { expiresIn: 2 * SIGNING_WINDOW_MS2 / 1e3, signingDate }
   );
 }
 async function mediaForStaff(id) {
   const info = await mediaInfo(id);
   if (!info) return null;
-  const store = objectStore();
+  const store = objectStore2();
   if (!store) return info;
   try {
     return { ...info, url: await signedViewUrl(store, id) };
@@ -669,10 +821,10 @@ async function mediaForStaff(id) {
 async function readMedia(id) {
   const info = await mediaInfo(id);
   if (!info) return null;
-  const store = objectStore();
+  const store = objectStore2();
   if (store) {
     try {
-      const object = await store.client.send(new GetObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id) }));
+      const object = await store.client.send(new GetObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id) }));
       const body = object.Body;
       if (!body?.transformToByteArray) return null;
       return { bytes: Buffer.from(await body.transformToByteArray()), info };
@@ -682,7 +834,7 @@ async function readMedia(id) {
     }
   }
   try {
-    const raw = await readFile(filePath(id));
+    const raw = await readFile2(filePath(id));
     return { bytes: raw.subarray(Buffer.byteLength(`${info.mime}
 `)), info };
   } catch (error) {
@@ -693,7 +845,7 @@ async function readMedia(id) {
 async function sendMedia(id, req, reply) {
   const info = await mediaInfo(id);
   if (!info) return reply.code(404).send({ error: { message: "Attachment not found." } });
-  const store = objectStore();
+  const store = objectStore2();
   if (store) {
     const location = await signedViewUrl(store, id);
     return reply.code(302).header("Cache-Control", "private, max-age=300").header("Location", location).send();
@@ -715,7 +867,7 @@ async function sendMedia(id, req, reply) {
     }
     reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
   }
-  return reply.header("Content-Length", end - start + 1).send(createReadStream(filePath(id), { start: offset + start, end: offset + end }));
+  return reply.header("Content-Length", end - start + 1).send(createReadStream2(filePath(id), { start: offset + start, end: offset + end }));
 }
 var UPLOAD_URL_TTL_SECONDS = 15 * 60;
 var UPLOAD_TOKEN_TTL_SECONDS = 60 * 60;
@@ -730,12 +882,12 @@ ${owner}
 ${expires}`).digest("base64url");
 }
 async function createUploadSlot(input) {
-  const store = objectStore();
+  const store = objectStore2();
   if (!store) return null;
-  const id = randomUUID();
-  const url = await getSignedUrl(
+  const id = randomUUID2();
+  const url = await getSignedUrl2(
     store.client,
-    new PutObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id), ContentType: input.mime, ContentLength: input.size }),
+    new PutObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id), ContentType: input.mime, ContentLength: input.size }),
     { expiresIn: UPLOAD_URL_TTL_SECONDS, signableHeaders: /* @__PURE__ */ new Set(["content-type", "content-length"]) }
   );
   const expires = Math.floor(Date.now() / 1e3) + UPLOAD_TOKEN_TTL_SECONDS;
@@ -759,13 +911,13 @@ function verifyUploadToken(token, id, owner, secret, now = Date.now()) {
   return expected.length === given.length && timingSafeEqual2(expected, given);
 }
 async function claimUpload(id) {
-  const store = objectStore();
+  const store = objectStore2();
   if (!store) throw new MediaError("Attachments are unavailable right now. Remove the file or try again later.");
   const Bucket = store.settings.bucket;
   const Key = objectKey(id);
   let head;
   try {
-    head = await store.client.send(new HeadObjectCommand({ Bucket, Key }));
+    head = await store.client.send(new HeadObjectCommand2({ Bucket, Key }));
   } catch (error) {
     if (isMissing(error)) throw new MediaError("The attachment did not finish uploading. Attach it again and resend.");
     throw error;
@@ -774,13 +926,13 @@ async function claimUpload(id) {
   const size = head.ContentLength ?? 0;
   let problem = isMediaMime(mime) ? sizeProblem(mediaKind(mime), size) : UNSUPPORTED;
   if (!problem && isMediaMime(mime)) {
-    const start = await store.client.send(new GetObjectCommand({ Bucket, Key, Range: "bytes=0-15" }));
+    const start = await store.client.send(new GetObjectCommand2({ Bucket, Key, Range: "bytes=0-15" }));
     const bytes = Buffer.from(await start.Body?.transformToByteArray() ?? []);
     if (!signatureMatches(mime, bytes)) problem = MISMATCH;
   }
   if (problem || !isMediaMime(mime)) {
     infoCache.delete(id);
-    await store.client.send(new DeleteObjectCommand({ Bucket, Key })).catch(() => void 0);
+    await store.client.send(new DeleteObjectCommand2({ Bucket, Key })).catch(() => void 0);
     throw new MediaError(problem ?? UNSUPPORTED);
   }
   return remember(id, { type: mediaKind(mime), mime, size });
@@ -788,171 +940,6 @@ async function claimUpload(id) {
 
 // apps/api/src/commentMedia.ts
 import { join as join3 } from "node:path";
-
-// apps/api/src/objectStorage.ts
-import { createReadStream as createReadStream2 } from "node:fs";
-import { mkdir as mkdir2, open as open2, readFile as readFile2, rename as rename2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname, join as join2, resolve as resolve2 } from "node:path";
-import { randomUUID as randomUUID2 } from "node:crypto";
-import {
-  DeleteObjectCommand as DeleteObjectCommand2,
-  GetObjectCommand as GetObjectCommand2,
-  HeadObjectCommand as HeadObjectCommand2,
-  PutObjectCommand as PutObjectCommand2,
-  S3Client as S3Client2
-} from "@aws-sdk/client-s3";
-import { getSignedUrl as getSignedUrl2 } from "@aws-sdk/s3-request-presigner";
-function s3Settings2() {
-  const env2 = process.env;
-  const own = Boolean(env2.MEDIA_S3_ENDPOINT || env2.MEDIA_S3_ACCESS_KEY_ID || env2.MEDIA_S3_SECRET_ACCESS_KEY);
-  if (env2.MEDIA_STORAGE === "disk" || !own && env2.VERCEL) return null;
-  const endpoint = own ? env2.MEDIA_S3_ENDPOINT : env2.AWS_ENDPOINT_URL_S3;
-  const accessKeyId = own ? env2.MEDIA_S3_ACCESS_KEY_ID : env2.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = own ? env2.MEDIA_S3_SECRET_ACCESS_KEY : env2.AWS_SECRET_ACCESS_KEY;
-  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
-  return {
-    endpoint,
-    accessKeyId,
-    secretAccessKey,
-    region: (own ? env2.MEDIA_S3_REGION : env2.AWS_REGION) || "us-east-2",
-    bucket: env2.MEDIA_BUCKET || "confession-media"
-  };
-}
-var current2 = null;
-function objectStore2() {
-  const settings = s3Settings2();
-  if (!settings) return null;
-  const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join("\n");
-  if (current2?.fingerprint !== fingerprint) {
-    current2 = {
-      fingerprint,
-      settings,
-      client: new S3Client2({
-        endpoint: settings.endpoint,
-        region: settings.region,
-        credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey },
-        forcePathStyle: true,
-        requestChecksumCalculation: "WHEN_REQUIRED",
-        responseChecksumValidation: "WHEN_REQUIRED"
-      })
-    };
-  }
-  return current2;
-}
-function mediaDirectory() {
-  return resolve2(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
-}
-function isObjectMissing(error) {
-  const e = error;
-  return e?.name === "NotFound" || e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;
-}
-var SIGNING_WINDOW_MS2 = 60 * 60 * 1e3;
-function signedUrlForKey(store, key) {
-  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS2) * SIGNING_WINDOW_MS2);
-  return getSignedUrl2(
-    store.client,
-    new GetObjectCommand2({ Bucket: store.settings.bucket, Key: key }),
-    { expiresIn: 2 * SIGNING_WINDOW_MS2 / 1e3, signingDate }
-  );
-}
-async function saveObjectBytes(key, diskPath, mime, bytes) {
-  const store = objectStore2();
-  if (store) {
-    await store.client.send(
-      new PutObjectCommand2({ Bucket: store.settings.bucket, Key: key, Body: bytes, ContentType: mime })
-    );
-    return;
-  }
-  await mkdir2(dirname(diskPath), { recursive: true, mode: 448 });
-  const temporary = join2(dirname(diskPath), `.tmp-${randomUUID2()}`);
-  try {
-    await writeFile2(temporary, Buffer.concat([Buffer.from(`${mime}
-`), bytes]), { mode: 384, flag: "wx" });
-    await rename2(temporary, diskPath);
-  } finally {
-    await rm2(temporary, { force: true });
-  }
-}
-async function removeObjectBytes(key, diskPath) {
-  const store = objectStore2();
-  if (store) {
-    await store.client.send(new DeleteObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
-    return;
-  }
-  await rm2(diskPath, { force: true });
-}
-async function headDiskObject(diskPath) {
-  let handle;
-  try {
-    handle = await open2(diskPath, "r");
-    const header = Buffer.alloc(64);
-    await handle.read(header, 0, header.length, 0);
-    const mime = header.toString("ascii").split("\n")[0] ?? "";
-    if (!mime) return null;
-    const { size } = await handle.stat();
-    return { mime, size: size - Buffer.byteLength(`${mime}
-`) };
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  } finally {
-    await handle?.close();
-  }
-}
-async function headStoreObject(key) {
-  const store = objectStore2();
-  if (!store) return null;
-  try {
-    const head = await store.client.send(new HeadObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
-    return { mime: head.ContentType, size: head.ContentLength };
-  } catch (error) {
-    if (isObjectMissing(error)) return null;
-    throw error;
-  }
-}
-async function readObjectBytes(key, diskPath, mime) {
-  const store = objectStore2();
-  if (store) {
-    try {
-      const object = await store.client.send(new GetObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
-      const body = object.Body;
-      if (!body?.transformToByteArray) return null;
-      return Buffer.from(await body.transformToByteArray());
-    } catch (error) {
-      if (isObjectMissing(error)) return null;
-      throw error;
-    }
-  }
-  try {
-    const raw = await readFile2(diskPath);
-    return raw.subarray(Buffer.byteLength(`${mime}
-`));
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-async function streamDiskObject(diskPath, mime, size, req, reply) {
-  const offset = Buffer.byteLength(`${mime}
-`);
-  let start = 0;
-  let end = size - 1;
-  const range = req.headers.range;
-  reply.header("Accept-Ranges", "bytes").header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, no-store").type(mime);
-  if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (!match || !match[1] && !match[2]) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
-    start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-    end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
-    if (start > end || start >= size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
-      return reply.code(416).header("Content-Range", `bytes */${size}`).send();
-    }
-    reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
-  }
-  return reply.header("Content-Length", end - start + 1).send(createReadStream2(diskPath, { start: offset + start, end: offset + end }));
-}
-
-// apps/api/src/commentMedia.ts
 var MB2 = 1024 * 1024;
 var COMMENT_MEDIA_LIMITS = {
   photo: 3 * MB2,
@@ -1021,7 +1008,7 @@ async function removeCommentMedia(id) {
   await removeObjectBytes(commentObjectKey(id), commentFilePath(id));
 }
 async function commentMediaInfo(id) {
-  const store = objectStore2();
+  const store = objectStore();
   if (!store) {
     const disk = await headDiskObject(commentFilePath(id));
     if (!disk || !isCommentMediaMime(disk.mime)) return null;
@@ -1037,7 +1024,7 @@ async function commentMediaInfo(id) {
   }
 }
 async function commentMediaLink(id) {
-  const store = objectStore2();
+  const store = objectStore();
   if (!store) return void 0;
   try {
     return await signedUrlForKey(store, commentObjectKey(id));
@@ -1056,7 +1043,7 @@ async function readCommentMedia(id) {
 async function sendCommentMedia(id, req, reply) {
   const info = await commentMediaInfo(id);
   if (!info) return reply.code(404).send({ error: { message: "Attachment not found." } });
-  const store = objectStore2();
+  const store = objectStore();
   if (store) {
     const location = await signedUrlForKey(store, commentObjectKey(id));
     return reply.code(302).header("Cache-Control", "private, max-age=300").header("Location", location).send();

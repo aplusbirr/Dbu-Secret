@@ -199,6 +199,19 @@ describe('attachments in object storage', () => {
     expect(slot!.headers).toEqual({ 'Content-Type': 'video/quicktime' });
   });
 
+  it('supports Cloudflare R2 endpoints with auto region and MEDIA_S3_BUCKET', async () => {
+    vi.stubEnv('MEDIA_S3_ENDPOINT', 'https://exampleaccount.r2.cloudflarestorage.com');
+    vi.stubEnv('MEDIA_S3_REGION', '');
+    vi.stubEnv('MEDIA_S3_BUCKET', 'dbu-r2-media');
+    resetMediaStore();
+
+    const slot = await createUploadSlot({ owner: '42', mime: 'image/png', size: 128, secret: SECRET });
+    expect(slot).not.toBeNull();
+    const url = new URL(slot!.url);
+    expect(`${url.origin}${url.pathname}`).toBe(`https://exampleaccount.r2.cloudflarestorage.com/dbu-r2-media/confessions/${slot!.id}`);
+    expect(url.searchParams.get('X-Amz-Credential')).toContain('/auto/s3/aws4_request');
+  });
+
   it('accepts an upload token only for the same person, upload and time window', async () => {
     const slot = (await createUploadSlot({ owner: '42', mime: 'image/png', size: 70, secret: SECRET }))!;
     expect(verifyUploadToken(slot.token, slot.id, '42', SECRET)).toBe(true);
