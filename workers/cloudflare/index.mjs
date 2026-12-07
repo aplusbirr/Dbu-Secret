@@ -71,7 +71,7 @@ export default {
     }
 
     if (isAdminSpaPath(url.pathname)) {
-      const adminUrl = new URL('/admin/index.html', url.origin);
+      const adminUrl = new URL('/admin/', url.origin);
       const assetResponse = await env.ASSETS.fetch(new Request(adminUrl.toString(), request));
       return withSecurityHeaders(assetResponse, url.pathname);
     }

@@ -50,14 +50,14 @@ describe('Cloudflare Worker configuration & routing', () => {
     expect(init.headers.get('referer')).toBe('https://dbu-secret-bot.vercel.app/admin');
   });
 
-  it('serves /admin/index.html with frame protection for /admin SPA routes', async () => {
+  it('serves /admin/ with frame protection for /admin SPA routes', async () => {
     const assetsFetch = vi.fn(async (req: Request) => new Response(`asset:${new URL(req.url).pathname}`, { status: 200 }));
 
     const res = await worker.fetch(new Request('https://dbu-secret.example.workers.dev/admin/queue'), {
       ASSETS: { fetch: assetsFetch },
     });
 
-    expect(await res.text()).toBe('asset:/admin/index.html');
+    expect(await res.text()).toBe('asset:/admin/');
     expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
     expect(res.headers.get('Content-Security-Policy')).toBe("frame-ancestors 'self'");
     expect(res.headers.get('Permissions-Policy')).toBe('camera=(), microphone=(self), geolocation=()');
