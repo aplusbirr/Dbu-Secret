@@ -176,6 +176,22 @@ export const IconShuffle = (p: P) => (
   </S>
 );
 
+export const IconMale = (p: P) => (
+  <S {...p} strokeWidth="2.3">
+    <circle cx="10" cy="14" r="5.5" fill="currentColor" fillOpacity="0.16" />
+    <path d="M14 10 19.5 4.5" />
+    <path d="M15 4.5h4.5V9" />
+  </S>
+);
+
+export const IconFemale = (p: P) => (
+  <S {...p} strokeWidth="2.3">
+    <circle cx="12" cy="9.5" r="5.5" fill="currentColor" fillOpacity="0.16" />
+    <path d="M12 15v6.5" />
+    <path d="M9 18.5h6" />
+  </S>
+);
+
 export const IconSearch = (p: P) => (
   <S {...p}><circle cx="11" cy="11" r="6.2" /><path d="m16 16 4 4" /></S>
 );

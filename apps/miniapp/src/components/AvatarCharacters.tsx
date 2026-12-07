@@ -91,7 +91,7 @@ export function CharacterArt({ emoji, className = 'ua-art' }: { emoji: string; c
     </defs>
   );
 
-  const outline = 'rgba(18, 14, 12, 0.34)';
+  const outline = 'rgba(18, 14, 12, 0.48)';
 
   switch (emoji) {
     case '👩🏽': // Girl

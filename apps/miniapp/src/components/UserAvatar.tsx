@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { themeById, type AvatarLook, type AvatarPatternId } from '../avatar';
 import { CharacterArt } from './AvatarCharacters';
+import { IconFemale, IconMale } from './Icons';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -9,6 +10,7 @@ interface Props {
   size?: AvatarSize;
   label?: string;
   badge?: 'author' | 'you';
+  gender?: 'male' | 'female' | null;
   animated?: boolean;
   className?: string;
 }
@@ -70,7 +72,7 @@ function PatternOverlay({ pattern }: { pattern: AvatarPatternId }) {
   }
 }
 
-export function UserAvatar({ look, size = 'md', label, badge, animated, className = '' }: Props) {
+export function UserAvatar({ look, size = 'md', label, badge, gender, animated, className = '' }: Props) {
   const theme = themeById(look.theme);
   const style = {
     '--av-a': theme.a,
@@ -102,6 +104,11 @@ export function UserAvatar({ look, size = 'md', label, badge, animated, classNam
           <svg viewBox="0 0 16 16" width="9" height="9" fill="currentColor">
             <path d="M12.1 2.2a1.7 1.7 0 0 1 2.4 2.4L6.2 12.9l-3.4.9.9-3.4 8.4-8.2z" />
           </svg>
+        </span>
+      )}
+      {gender && !badge && (size === 'lg' || size === 'xl') && (
+        <span className="ua-badge ua-badge-gender" data-gender={gender} aria-hidden="true">
+          {gender === 'male' ? <IconMale width={12} height={12} /> : <IconFemale width={12} height={12} />}
         </span>
       )}
     </span>

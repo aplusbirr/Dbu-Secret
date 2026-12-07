@@ -27,6 +27,7 @@ export interface AvatarCharacter {
   label: string;
   am: string;
   category: AvatarCategory;
+  gender?: 'male' | 'female';
 }
 
 export interface AvatarLook {
@@ -92,12 +93,12 @@ export const AVATAR_FRAMES: AvatarFrame[] = [
 
 export const AVATAR_CHARACTERS: AvatarCharacter[] = [
   // Students & Moods (10)
-  { emoji: '👩🏽', label: 'Girl', am: 'ሴት', category: 'people' },
-  { emoji: '👩🏾', label: 'Braids', am: 'ሹሩባ', category: 'people' },
-  { emoji: '👩🏽‍🎓', label: 'Campus Girl', am: 'ተማሪ ሴት', category: 'people' },
-  { emoji: '👨🏽', label: 'Boy', am: 'ወንድ', category: 'people' },
-  { emoji: '👨🏾', label: 'Cool Guy', am: 'ወጣት', category: 'people' },
-  { emoji: '👨🏽‍🎓', label: 'Campus Boy', am: 'ተማሪ ወንድ', category: 'people' },
+  { emoji: '👩🏽', label: 'Girl', am: 'ሴት', category: 'people', gender: 'female' },
+  { emoji: '👩🏾', label: 'Braids', am: 'ሹሩባ', category: 'people', gender: 'female' },
+  { emoji: '👩🏽‍🎓', label: 'Campus Girl', am: 'ተማሪ ሴት', category: 'people', gender: 'female' },
+  { emoji: '👨🏽', label: 'Boy', am: 'ወንድ', category: 'people', gender: 'male' },
+  { emoji: '👨🏾', label: 'Cool Guy', am: 'ወጣት', category: 'people', gender: 'male' },
+  { emoji: '👨🏽‍🎓', label: 'Campus Boy', am: 'ተማሪ ወንድ', category: 'people', gender: 'male' },
   { emoji: '😈', label: 'Devil', am: 'ተንኮለኛ', category: 'people' },
   { emoji: '😇', label: 'Angel', am: 'ንጹሕ', category: 'people' },
   { emoji: '🥷', label: 'Stealth', am: 'ድብቅ', category: 'people' },

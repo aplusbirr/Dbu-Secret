@@ -37,8 +37,10 @@ import {
   IconChevron,
   IconComment,
   IconCopy,
+  IconFemale,
   IconGlobe,
   IconLock,
+  IconMale,
   IconPencil,
   IconShare,
   IconShield,
@@ -350,10 +352,26 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
     }
   }
 
-  function saveLook(next: AvatarLook) {
+  async function saveLook(next: AvatarLook, nextGender?: UserGender | null, nextName?: string) {
     setLook(next);
+    if (nextGender !== undefined && nextGender !== gender) {
+      setGender(nextGender);
+      writeGender(nextGender);
+      void saveMyGender(nextGender).catch(() => undefined);
+    }
+    if (nextName && nextName !== alias) {
+      try {
+        const saved = await saveMyUsername(nextName);
+        setAlias(saved);
+        writeAlias(saved);
+      } catch {
+        onToast(lang === 'am' ? 'ይህ ስም ተይዟል ወይም አልተቀመጠም፤ ምስሉ ግን ተቀምጧል' : 'Avatar saved, but username could not be updated');
+        setStudioOpen(false);
+        return;
+      }
+    }
     setStudioOpen(false);
-    onToast(lang === 'am' ? 'ምስልና ቀለም ተቀምጠዋል' : 'Avatar saved');
+    onToast(lang === 'am' ? 'መገለጫና ምስል ተቀምጠዋል' : 'Profile & avatar saved');
   }
 
   const copyHandle = async () => {
@@ -399,7 +417,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
           </span>
           {gender && (
             <span className="you-gender-pill" data-gender={gender}>
-              <span aria-hidden="true">{gender === 'male' ? '♂' : '♀'}</span>
+              {gender === 'male' ? <IconMale width={12} height={12} /> : <IconFemale width={12} height={12} />}
               <span>{gender === 'male' ? t.male : t.female}</span>
             </span>
           )}
@@ -416,7 +434,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                 setStudioOpen(true);
               }}
             >
-              <UserAvatar look={look} size="xl" animated />
+              <UserAvatar look={look} size="xl" gender={gender} animated />
             </button>
             <button
               type="button"
@@ -479,6 +497,31 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                     {aliasReady ? t.nameHint : t.nameSyncing}
                 </p>
               )}
+              <div className="you-edit-gender" role="group" aria-label={t.genderLabel}>
+                <span className="name-label">{t.genderLabel}</span>
+                <div className="you-gender-seg">
+                  <button
+                    type="button"
+                    className="you-gender-opt"
+                    data-gender="male"
+                    aria-pressed={gender === 'male'}
+                    onClick={() => void selectGender('male')}
+                  >
+                    <IconMale width={13} height={13} />
+                    <span>{t.male}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="you-gender-opt"
+                    data-gender="female"
+                    aria-pressed={gender === 'female'}
+                    onClick={() => void selectGender('female')}
+                  >
+                    <IconFemale width={13} height={13} />
+                    <span>{t.female}</span>
+                  </button>
+                </div>
+              </div>
               <div className="you-name-actions">
                 <button type="button" className="you-btn-ghost" onClick={() => setEditingName(false)}>
                   {t.cancel}
@@ -649,7 +692,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                 disabled={savingGender}
                 onClick={() => void selectGender('male')}
               >
-                <span aria-hidden="true">♂</span>
+                <IconMale width={13} height={13} />
                 <span>{t.male}</span>
               </button>
               <button
@@ -660,7 +703,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                 disabled={savingGender}
                 onClick={() => void selectGender('female')}
               >
-                <span aria-hidden="true">♀</span>
+                <IconFemale width={13} height={13} />
                 <span>{t.female}</span>
               </button>
             </div>
@@ -795,8 +838,10 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
           lang={lang}
           look={look}
           name={name}
+          gender={gender}
+          canRename={aliasReady}
           onClose={() => setStudioOpen(false)}
-          onSave={saveLook}
+          onSave={(nextLook, nextGender, nextName) => void saveLook(nextLook, nextGender, nextName)}
         />
       )}
 

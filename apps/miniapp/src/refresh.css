@@ -2634,3 +2634,278 @@ html.dark .app .you-gender-pill[data-gender='female'] {
     margin-left: 48px;
   }
 }
+
+/* ---------- Enhanced Clear 3D Avatar & Studio Redesign ---------- */
+
+.ua[data-size='xl'] {
+  width: 92px;
+  height: 92px;
+  --ua-r: 28px;
+}
+
+.ua-surface {
+  box-shadow:
+    inset 0 2.5px 4px rgba(255, 255, 255, 0.64),
+    inset 0 -5px 10px rgba(0, 0, 0, 0.34),
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.24),
+    0 10px 24px -6px color-mix(in srgb, var(--av-a) 62%, transparent);
+}
+
+.ua-badge-gender {
+  width: 24px;
+  height: 24px;
+  right: -4px;
+  bottom: -4px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  border: 2px solid var(--surface);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.ua-badge-gender[data-gender='male'] {
+  background: linear-gradient(135deg, #2563eb, #1e40af);
+}
+
+.ua-badge-gender[data-gender='female'] {
+  background: linear-gradient(135deg, #ec4899, #be185d);
+}
+
+.studio-stage-3d {
+  border: 1.5px solid color-mix(in srgb, var(--av-a) 34%, var(--hairline));
+  background:
+    radial-gradient(110% 95% at 15% 0%, color-mix(in srgb, var(--av-c) 26%, transparent), transparent 62%),
+    linear-gradient(148deg, color-mix(in srgb, var(--av-a) 14%, var(--surface-sunk)), var(--surface));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 16px 34px -16px color-mix(in srgb, var(--av-a) 55%, transparent);
+}
+
+.studio-stage-pedestal {
+  padding: 8px 8px 14px;
+}
+
+.studio-stage-floor {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 68px;
+  height: 12px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--av-a) 44%, #000000 35%), transparent 72%);
+  filter: blur(4px);
+  pointer-events: none;
+}
+
+.studio-stage-gender {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 750;
+  color: #ffffff;
+}
+
+.studio-stage-gender[data-gender='male'] {
+  background: linear-gradient(135deg, #2563eb, #1e40af);
+}
+
+.studio-stage-gender[data-gender='female'] {
+  background: linear-gradient(135deg, #ec4899, #be185d);
+}
+
+.studio-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-rename-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--tg-hint);
+  transition: color 150ms ease, border-color 150ms ease, transform 140ms var(--ease-out);
+}
+
+.studio-rename-btn:hover {
+  color: var(--tg-heading);
+  border-color: var(--av-a);
+}
+
+.studio-name-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.studio-name-input {
+  flex: 1 1 130px;
+  min-width: 0;
+  padding: 5px 10px;
+  font-size: 13.5px;
+}
+
+.studio-gender-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-sunk);
+}
+
+.studio-gender-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tg-heading);
+}
+
+.studio-gender-label svg {
+  color: var(--av-a);
+}
+
+.studio-gender-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-gender-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--tg-hint);
+  font-size: 12px;
+  font-weight: 700;
+  transition: transform 140ms var(--ease-out), background-color 160ms ease, color 160ms ease;
+}
+
+.studio-gender-btn[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--tg-heading);
+  color: var(--surface);
+}
+
+.studio-gender-btn[data-gender='male'][aria-pressed='true'] {
+  background: linear-gradient(135deg, #2563eb, #1e40af);
+  color: #ffffff;
+}
+
+.studio-gender-btn[data-gender='female'][aria-pressed='true'] {
+  background: linear-gradient(135deg, #ec4899, #be185d);
+  color: #ffffff;
+}
+
+.studio-char-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1.5px solid var(--hairline);
+  background: var(--surface-sunk);
+  color: var(--tg-hint);
+}
+
+.studio-char-search:focus-within {
+  border-color: var(--av-a);
+  background: var(--surface);
+}
+
+.studio-char-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--tg-heading);
+}
+
+.studio-char-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.studio-char-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.studio-empty {
+  text-align: center;
+  padding: 20px 12px;
+  font-size: 13px;
+  color: var(--tg-hint);
+  margin: 0;
+}
+
+.studio-char-grid-3d {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.studio-char-grid-3d .studio-char-card {
+  padding: 12px 8px 10px;
+  border-radius: 18px;
+}
+
+.studio-char-grid-3d .studio-char-medallion {
+  width: 62px;
+  height: 62px;
+  border-radius: 19px;
+  padding: 6px;
+  background:
+    radial-gradient(85% 85% at 24% 18%, color-mix(in srgb, var(--av-c) 46%, #ffffff 18%), transparent 65%),
+    linear-gradient(148deg, color-mix(in srgb, var(--av-a) 28%, var(--surface)), color-mix(in srgb, var(--av-b) 24%, var(--surface-sunk)));
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.16),
+    0 6px 14px -4px color-mix(in srgb, var(--av-a) 45%, transparent);
+}
+
+.studio-char-grid-3d .studio-char-svg {
+  filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.34));
+}
+
+.studio-char-grid-3d .studio-char-label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.you-edit-gender {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
