@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "dbu-secret",
+  "main": "workers/cloudflare/index.mjs",
+  "compatibility_date": "2026-03-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/health",
+      "/admin",
+      "/admin/*"
+    ]
+  },
+  "vars": {
+    "API_ORIGIN": "https://dbu-secret-bot.vercel.app"
+  }
+}
