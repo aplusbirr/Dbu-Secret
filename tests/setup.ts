@@ -1,5 +1,9 @@
 import { beforeEach } from 'vitest';
 
+process.env.DATABASE_URL ||= 'postgresql://placeholder:placeholder@localhost:5432/placeholder';
+process.env.DIRECT_URL ||= 'postgresql://placeholder:placeholder@localhost:5432/placeholder';
+process.env.JWT_SECRET ||= 'test-placeholder-jwt-secret';
+
 class MemoryStorage {
   private map = new Map<string, string>();
 

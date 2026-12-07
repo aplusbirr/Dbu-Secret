@@ -748,6 +748,7 @@ describe('admin reply moderation', () => {
         status: 'published',
         createdAt: '2026-12-05T10:00:00.000Z',
         asConfessor: false,
+        media: null,
         replyTo: null,
         commenter: {
           id: TELEGRAM_USER.id,

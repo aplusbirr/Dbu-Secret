@@ -1,7 +1,8 @@
 import { prisma, type ConfessionStatus } from '@dbu/database';
 import { env } from './env.js';
 import { readMedia, type MediaInfo, type MediaMime } from './media.js';
-import { miniAppPostUrl } from './miniApp.js';
+import { readCommentMedia } from './commentMedia.js';
+import { miniAppCommentUrl, miniAppPostUrl } from './miniApp.js';
 import { postTallies, type PostTally } from './queueDetails.js';
 import { reactionsReceived, type ReactionsReceived } from './reactionStats.js';
 import { callTelegram, escapeHtml, ReusableAttachment, visibleLength } from './telegramApi.js';
@@ -391,5 +392,93 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
     }
   } catch (error) {
     console.warn(`[alerts] Could not alert admins about confession ${input.confessionId}: ${(error as Error).message}`);
+  }
+}
+
+/** Sends every admin a photo or voice comment alert with a quick Remove button. Best effort: never throws. */
+export async function alertAdminsCommentMedia(commentId: string): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  try {
+    const comment = await prisma.comment.findUnique({
+      where: { id: commentId },
+      select: {
+        id: true,
+        content: true,
+        mediaKind: true,
+        mediaSeconds: true,
+        asConfessor: true,
+        confession: { select: { confessionNumber: true } },
+        author: {
+          select: {
+            id: true,
+            alias: true,
+            telegramId: true,
+            telegramUsername: true,
+            telegramFirstName: true,
+            telegramLastName: true,
+          },
+        },
+      },
+    });
+    if (!comment || !comment.mediaKind) return;
+    const file = await readCommentMedia(comment.id).catch((error: unknown) => {
+      console.warn(`[alerts] Could not read comment attachment ${comment.id}: ${(error as Error).message}`);
+      return null;
+    });
+
+    const num = comment.confession.confessionNumber;
+    const postTag = num ? `#${String(num).padStart(4, '0')}` : 'post';
+    const mediaTag = comment.mediaKind === 'photo'
+      ? '📷 Photo comment'
+      : `🎤 Voice comment${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ''}`;
+    const author = comment.author;
+    const who = !author
+      ? 'Unknown sender'
+      : author.telegramId > 0n
+        ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(' ')
+          + (author.telegramUsername ? ` (@${author.telegramUsername})` : ` (${String(author.telegramId)})`)
+        : `Web visitor (${author.alias ?? author.id.slice(0, 8)})`;
+    const body = comment.content.trim()
+      ? `\n\n${escapeHtml(comment.content.trim().slice(0, 500))}`
+      : '';
+    const caption = `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? ' · as Author' : ''}\n${escapeHtml(who)}${body}`;
+    const repliesUrl = new URL(env.ADMIN_URL);
+    repliesUrl.searchParams.set('section', 'replies');
+    const keyboard = {
+      inline_keyboard: [
+        [{ text: '🗑 Remove', callback_data: `cmrm:${comment.id}` }],
+        [
+          { text: '👀 View in app', web_app: { url: miniAppCommentUrl(num, comment.id) } },
+          { text: '🗂 Replies', url: repliesUrl.toString() },
+        ],
+      ],
+    };
+
+    const attachment = file
+      ? new ReusableAttachment(
+          { bytes: file.bytes, info: { mime: file.info.mime, seconds: comment.mediaSeconds ?? undefined } },
+          `comment-${comment.id.slice(0, 8)}`,
+          'alerts',
+        )
+      : null;
+
+    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+      const sent = attachment ? await attachment.send(chatId, caption, keyboard) : 'file-refused';
+      if (sent === 'sent' || sent === 'chat-refused') continue;
+      await callTelegram(
+        'sendMessage',
+        {
+          chat_id: chatId,
+          text: `${caption}\n\n<i>(Attachment preview unavailable)</i>`,
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: keyboard,
+        },
+        10_000,
+        'alerts',
+      );
+    }
+  } catch (error) {
+    console.warn(`[alerts] Could not alert admins about comment ${commentId}: ${(error as Error).message}`);
   }
 }

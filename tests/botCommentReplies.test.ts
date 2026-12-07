@@ -276,3 +276,28 @@ describe('reply limits', () => {
     expect(prismaMock.comment.create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('comment media moderation button (cmrm)', () => {
+  it('denies non-staff users from removing comment media', async () => {
+    const onRemoveCommentMedia = vi.fn(async () => 'removed' as const);
+    await newBot({ onRemoveCommentMedia }).handleUpdate(callbackUpdate(10, 50, `cmrm:${COMMENT}`) as never);
+
+    expect(onRemoveCommentMedia).not.toHaveBeenCalled();
+    const answers = calls.filter((c) => c.method === 'answerCallbackQuery');
+    expect(answers.at(-1)?.payload).toMatchObject({ text: 'Staff only.', show_alert: true });
+  });
+
+  it('allows staff users to remove comment media and updates the button', async () => {
+    vi.stubEnv('ADMIN_TELEGRAM_IDS', String(USER.id));
+    const onRemoveCommentMedia = vi.fn(async () => 'removed' as const);
+    await newBot({ onRemoveCommentMedia }).handleUpdate(callbackUpdate(11, 51, `cmrm:${COMMENT}`) as never);
+
+    expect(onRemoveCommentMedia).toHaveBeenCalledWith(COMMENT, USER.id);
+    const answers = calls.filter((c) => c.method === 'answerCallbackQuery');
+    expect(answers.at(-1)?.payload).toMatchObject({ text: 'Removed.' });
+    const edits = calls.filter((c) => c.method === 'editMessageReplyMarkup');
+    expect(edits.at(-1)?.payload.reply_markup).toMatchObject({
+      inline_keyboard: [[{ text: '🗑 Removed', callback_data: 'cmrm:done' }]],
+    });
+  });
+});

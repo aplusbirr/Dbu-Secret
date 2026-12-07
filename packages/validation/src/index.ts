@@ -75,12 +75,51 @@ export const reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS),
 });
 
+export const COMMENT_PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const COMMENT_VOICE_MIMES = ['audio/webm', 'audio/ogg', 'audio/mp4'] as const;
+export const COMMENT_MEDIA_MIMES = [...COMMENT_PHOTO_MIMES, ...COMMENT_VOICE_MIMES] as const;
+
+export function stripMimeParams(mime: string): string {
+  return mime.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+}
+
+export const commentMediaSchema = z.object({
+  mime: z
+    .string()
+    .transform(stripMimeParams)
+    .pipe(z.enum(COMMENT_MEDIA_MIMES, { message: 'Attach a JPG, PNG, WebP photo or WebM, OGG, MP4 voice note.' })),
+  data: z.string().min(1).max(4_500_000, { message: 'That attachment is too large.' }),
+  seconds: z.number().int().min(1).max(60).optional(),
+});
+
 export const commentSchema = z.object({
-  content: z.string().trim().min(1, { message: 'Write something first.' }).max(COMMENT_MAX_LENGTH, { message: 'Comments must be 2,000 characters or fewer.' }),
+  content: z
+    .string()
+    .trim()
+    .max(COMMENT_MAX_LENGTH, { message: 'Comments must be 2,000 characters or fewer.' })
+    .default(''),
   /** The comment this one answers. A reply to a reply joins the same thread. */
   replyToId: z.string().uuid({ message: 'That comment is not available.' }).optional(),
   /** Post as "Author" (only the confessor may). */
   asConfessor: z.boolean().optional(),
+  /** Optional photo or voice note attachment. */
+  media: commentMediaSchema.optional(),
+}).superRefine(({ content, media }, ctx) => {
+  if (content.length < 1 && !media) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['content'],
+      message: 'Write something first.',
+    });
+  }
+});
+
+export const commentEditSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, { message: 'Write something first.' })
+    .max(COMMENT_MAX_LENGTH, { message: 'Comments must be 2,000 characters or fewer.' }),
 });
 
 /** Paging and live checks for a confession's comments. */

@@ -97,6 +97,7 @@ describe('public confession comments', () => {
           asConfessor: false,
           parentId: null,
           replyToId: null,
+          media: null,
           likes: 0,
           liked: false,
         },

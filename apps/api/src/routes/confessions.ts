@@ -1,6 +1,6 @@
 import { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { createPendingConfession, createPublishedConfession, prisma, Prisma, readAutoPublish } from '@dbu/database';
-import { commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
+import { commentEditSchema, commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
 import { telegramProfileData } from '../telegramAuth.js';
 import { identityFrom } from '../requestIdentity.js';
@@ -19,6 +19,16 @@ import {
   verifyUploadToken,
   type MediaMime,
 } from '../media.js';
+import {
+  CommentMediaError,
+  decodeCommentMedia,
+  removeCommentMedia,
+  saveCommentMedia,
+  sendCommentMedia,
+} from '../commentMedia.js';
+import {
+  alertAdminsCommentMedia,
+} from '../adminAlerts.js';
 import {
   notifyAdminsNewReport,
   notifyAdminsNewSubmission,
@@ -639,6 +649,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         asConfessor: true,
         parentId: true,
         replyToId: true,
+        mediaKind: true,
+        mediaMime: true,
+        mediaSeconds: true,
         author: { select: { id: true, alias: true } },
         _count: { select: { likes: true } },
         // Whether the viewer liked each comment, in the same query.
@@ -648,8 +661,11 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
-        const { author, _count, likes, asConfessor, parentId, replyToId, ...publicItem } = item as typeof item & {
+        const { author, _count, likes, asConfessor, parentId, replyToId, mediaKind, mediaMime, mediaSeconds, ...publicItem } = item as typeof item & {
           likes?: Array<{ userId: string }>;
+          mediaKind?: string | null;
+          mediaMime?: string | null;
+          mediaSeconds?: number | null;
         };
         return {
           ...publicItem,
@@ -659,6 +675,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
           asConfessor: asConfessor ?? false,
           parentId: parentId ?? null,
           replyToId: replyToId ?? null,
+          media: mediaKind ? { kind: mediaKind, mime: mediaMime ?? null, seconds: mediaSeconds ?? null } : null,
           likes: _count?.likes ?? 0,
           liked: Boolean(likes?.length),
         };
@@ -671,13 +688,29 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+  app.get('/:id/comments/:commentId/media', async (req, reply) => {
+    const { id, commentId } = req.params as { id: string; commentId: string };
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    if (!confession || confession.status !== 'published') {
+      return reply.status(404).send(errorShape('not_found', 'That attachment is not available.'));
+    }
+    const comment = await prisma.comment.findFirst({
+      where: { id: commentId, confessionId: id, ...VISIBLE_COMMENT, mediaKind: { not: null } },
+      select: { id: true },
+    });
+    if (!comment) {
+      return reply.status(404).send(errorShape('not_found', 'That attachment is not available.'));
+    }
+    return sendCommentMedia(commentId, req, reply);
+  });
+
   app.patch('/:id/comments/:commentId', async (req, reply) => {
     const { id, commentId } = req.params as { id: string; commentId: string };
     const identity = identityFrom(req as never);
     if (!identity) {
       return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try editing your comment.'));
     }
-    const parsed = commentSchema.safeParse(req.body);
+    const parsed = commentEditSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid input'));
     }
@@ -718,6 +751,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       data: { status: 'removed' },
     });
     if (removed.count !== 1) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
+    inBackground(removeCommentMedia(commentId).catch(() => undefined));
     return reply.status(204).send();
   });
 
@@ -747,11 +781,18 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!comment) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
 
-    await prisma.commentLike.upsert({
-      where: { commentId_userId: { commentId, userId: user.id } },
-      create: { commentId, userId: user.id },
-      update: {},
-    });
+    if (typeof (prisma.commentLike as { createMany?: unknown }).createMany === 'function') {
+      await prisma.commentLike.createMany({
+        data: [{ commentId, userId: user.id }],
+        skipDuplicates: true,
+      });
+    } else {
+      await prisma.commentLike.upsert({
+        where: { commentId_userId: { commentId, userId: user.id } },
+        create: { commentId, userId: user.id },
+        update: {},
+      });
+    }
     return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: true };
   });
 
@@ -769,11 +810,23 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: false };
   });
 
-  app.post('/:id/comments', async (req, reply) => {
+  app.post('/:id/comments', { bodyLimit: 5 * 1024 * 1024 }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = commentSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape('validation_error', parsed.error.issues[0]?.message ?? 'Invalid input'));
+    }
+
+    let decodedMedia: ReturnType<typeof decodeCommentMedia> | null = null;
+    if (parsed.data.media) {
+      try {
+        decodedMedia = decodeCommentMedia(parsed.data.media);
+      } catch (error) {
+        if (error instanceof CommentMediaError) {
+          return reply.status(400).send(errorShape('validation_error', error.message));
+        }
+        throw error;
+      }
     }
 
     const identity = identityFrom(req as never);
@@ -798,11 +851,10 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape('banned', 'You cannot comment right now.'));
     }
-    // A hidden flood guard: real people never reach it, and a script can't bury a post. Edits and likes don't count.
-    const recent = await prisma.comment.count({
+    const recentBefore = await prisma.comment.count({
       where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } },
     });
-    if (recent >= COMMENT_FLOOD_LIMIT.count) {
+    if (recentBefore >= COMMENT_FLOOD_LIMIT.count) {
       return reply.status(429).send(errorShape('comment_rate_limited', "You're commenting very fast. Wait a moment, then send it again."));
     }
     const asConfessor = parsed.data.asConfessor === true;
@@ -810,27 +862,81 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(403).send(errorShape('forbidden', 'Only the confessor can reply as Author.'));
     }
 
-    // A reply answers a visible comment on this confession. Answering a reply joins its thread,
-    // so threads stay one level deep.
-    let parentId: string | null = null;
-    let replyToId: string | null = null;
-    if (parsed.data.replyToId) {
-      const target = await prisma.comment.findFirst({
-        where: { id: parsed.data.replyToId, confessionId: id, ...VISIBLE_COMMENT },
-        select: { id: true, parentId: true },
-      });
-      if (!target) {
-        return reply.status(404).send(errorShape('not_found', 'That comment is not available any more.'));
-      }
-      parentId = target.parentId ?? target.id;
-      replyToId = target.id;
+    const commentId = randomUUID();
+    if (decodedMedia) {
+      await saveCommentMedia(commentId, decodedMedia);
     }
+
+    const runInsert = async (tx: Pick<typeof prisma, 'comment' | '$executeRaw'>) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('comment-flood'), hashtext(${user.id}))`;
+      }
+      const recent = await tx.comment.count({
+        where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } },
+      });
+      if (recent >= COMMENT_FLOOD_LIMIT.count) {
+        return { error: { status: 429, code: 'comment_rate_limited', message: "You're commenting very fast. Wait a moment, then send it again." } } as const;
+      }
+
+      // A reply answers a visible comment on this confession. Answering a reply joins its thread,
+      // so threads stay one level deep.
+      let parentId: string | null = null;
+      let replyToId: string | null = null;
+      if (parsed.data.replyToId) {
+        const target = await tx.comment.findFirst({
+          where: { id: parsed.data.replyToId, confessionId: id, ...VISIBLE_COMMENT },
+          select: { id: true, parentId: true },
+        });
+        if (!target) {
+          return { error: { status: 404, code: 'not_found', message: 'That comment is not available any more.' } } as const;
+        }
+        parentId = target.parentId ?? target.id;
+        replyToId = target.id;
+      }
+
+      const comment = await tx.comment.create({
+        data: {
+          ...(decodedMedia ? { id: commentId } : {}),
+          confessionId: id,
+          authorId: user.id,
+          content: parsed.data.content,
+          parentId,
+          replyToId,
+          asConfessor,
+          ...(decodedMedia
+            ? {
+                mediaKind: decodedMedia.info.kind,
+                mediaMime: decodedMedia.info.mime,
+                mediaSeconds: decodedMedia.info.seconds ?? null,
+              }
+            : {}),
+        },
+        select: { id: true, content: true, createdAt: true },
+      });
+      return { comment, parentId, replyToId } as const;
+    };
+
+    let created;
+    try {
+      created = typeof (prisma as { $transaction?: unknown }).$transaction === 'function'
+        ? await prisma.$transaction((tx) => runInsert(tx))
+        : await runInsert(prisma);
+    } catch (error) {
+      if (decodedMedia) await removeCommentMedia(commentId).catch(() => undefined);
+      throw error;
+    }
+
+    if ('error' in created && created.error) {
+      if (decodedMedia) await removeCommentMedia(commentId).catch(() => undefined);
+      return reply.status(created.error.status).send(errorShape(created.error.code, created.error.message));
+    }
+
+    const { comment, parentId, replyToId } = created;
     const authorAlias = asConfessor ? null : await ensureUsername(user.id);
 
-    const comment = await prisma.comment.create({
-      data: { confessionId: id, authorId: user.id, content: parsed.data.content, parentId, replyToId, asConfessor },
-      select: { id: true, content: true, createdAt: true },
-    });
+    if (decodedMedia) {
+      inBackground(alertAdminsCommentMedia(comment.id));
+    }
     // A browser identity is a free, random device id, so its comments message nobody in Telegram.
     if (identity.isTelegram) {
       inBackground(notifyCommentPosted({
@@ -850,6 +956,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       asConfessor,
       parentId,
       replyToId,
+      media: decodedMedia
+        ? { kind: decodedMedia.info.kind, mime: decodedMedia.info.mime, seconds: decodedMedia.info.seconds ?? null }
+        : null,
       likes: 0,
       liked: false,
     });
@@ -880,7 +989,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     }
     const comment = await prisma.comment.findUnique({
       where: { id: commentId },
-      select: { id: true, confessionId: true, content: true, status: true },
+      select: { id: true, confessionId: true, content: true, status: true, mediaKind: true, mediaSeconds: true },
     });
     if (!comment || comment.confessionId !== id || comment.status !== 'published') {
       return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
@@ -892,9 +1001,15 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
+    const mediaNote = comment.mediaKind === 'photo'
+      ? '[Photo attachment]'
+      : comment.mediaKind === 'voice'
+        ? `[Voice note${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ''}]`
+        : '';
     const details = [
       `Comment ID: ${comment.id}`,
-      `Comment: ${comment.content}`,
+      comment.content ? `Comment: ${comment.content}` : '',
+      mediaNote,
       parsed.data.details ? `Reporter note: ${parsed.data.details}` : '',
     ].filter(Boolean).join('\n').slice(0, 1000);
     const report = await prisma.report.create({

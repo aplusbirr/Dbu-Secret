@@ -203,6 +203,9 @@ model Comment {
   replyToId    String?  @map("reply_to_id")
   /// Posted by the confessor as "Author": the username stays hidden.
   asConfessor  Boolean  @default(false) @map("as_confessor")
+  mediaKind    String?  @map("media_kind")
+  mediaMime    String?  @map("media_mime")
+  mediaSeconds Int?     @map("media_seconds")
 
   confession Confession    @relation(fields: [confessionId], references: [id], onDelete: Cascade)
   author     User?         @relation(fields: [authorId], references: [id])

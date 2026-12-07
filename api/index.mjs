@@ -20,8 +20,8 @@ var __reExport = (target, mod, secondTarget) => (__copyProps(target, mod, "defau
 import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import cors from "@fastify/cors";
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { resolve as resolve3 } from "node:path";
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/database/src/index.ts
@@ -191,12 +191,36 @@ var REACTION_KINDS = ["like", "dislike", "haha", "sad", "cry"];
 var reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS)
 });
+var COMMENT_PHOTO_MIMES = ["image/jpeg", "image/png", "image/webp"];
+var COMMENT_VOICE_MIMES = ["audio/webm", "audio/ogg", "audio/mp4"];
+var COMMENT_MEDIA_MIMES = [...COMMENT_PHOTO_MIMES, ...COMMENT_VOICE_MIMES];
+function stripMimeParams(mime) {
+  return mime.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+var commentMediaSchema = z.object({
+  mime: z.string().transform(stripMimeParams).pipe(z.enum(COMMENT_MEDIA_MIMES, { message: "Attach a JPG, PNG, WebP photo or WebM, OGG, MP4 voice note." })),
+  data: z.string().min(1).max(45e5, { message: "That attachment is too large." }),
+  seconds: z.number().int().min(1).max(60).optional()
+});
 var commentSchema = z.object({
-  content: z.string().trim().min(1, { message: "Write something first." }).max(COMMENT_MAX_LENGTH, { message: "Comments must be 2,000 characters or fewer." }),
+  content: z.string().trim().max(COMMENT_MAX_LENGTH, { message: "Comments must be 2,000 characters or fewer." }).default(""),
   /** The comment this one answers. A reply to a reply joins the same thread. */
   replyToId: z.string().uuid({ message: "That comment is not available." }).optional(),
   /** Post as "Author" (only the confessor may). */
-  asConfessor: z.boolean().optional()
+  asConfessor: z.boolean().optional(),
+  /** Optional photo or voice note attachment. */
+  media: commentMediaSchema.optional()
+}).superRefine(({ content, media }, ctx) => {
+  if (content.length < 1 && !media) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["content"],
+      message: "Write something first."
+    });
+  }
+});
+var commentEditSchema = z.object({
+  content: z.string().trim().min(1, { message: "Write something first." }).max(COMMENT_MAX_LENGTH, { message: "Comments must be 2,000 characters or fewer." })
 });
 var commentListQuerySchema = z.object({
   /** Go on after this comment (the previous page's last). */
@@ -421,7 +445,7 @@ function identityFrom(req) {
 }
 
 // apps/api/src/routes/confessions.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 
 // apps/api/src/media.ts
 import { createHmac as createHmac2, randomUUID, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
@@ -760,6 +784,284 @@ async function claimUpload(id) {
   return remember(id, { type: mediaKind(mime), mime, size });
 }
 
+// apps/api/src/commentMedia.ts
+import { join as join3 } from "node:path";
+
+// apps/api/src/objectStorage.ts
+import { createReadStream as createReadStream2 } from "node:fs";
+import { mkdir as mkdir2, open as open2, readFile as readFile2, rename as rename2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname, join as join2, resolve as resolve2 } from "node:path";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import {
+  DeleteObjectCommand as DeleteObjectCommand2,
+  GetObjectCommand as GetObjectCommand2,
+  HeadObjectCommand as HeadObjectCommand2,
+  PutObjectCommand as PutObjectCommand2,
+  S3Client as S3Client2
+} from "@aws-sdk/client-s3";
+import { getSignedUrl as getSignedUrl2 } from "@aws-sdk/s3-request-presigner";
+function s3Settings2() {
+  const env2 = process.env;
+  const own = Boolean(env2.MEDIA_S3_ENDPOINT || env2.MEDIA_S3_ACCESS_KEY_ID || env2.MEDIA_S3_SECRET_ACCESS_KEY);
+  if (env2.MEDIA_STORAGE === "disk" || !own && env2.VERCEL) return null;
+  const endpoint = own ? env2.MEDIA_S3_ENDPOINT : env2.AWS_ENDPOINT_URL_S3;
+  const accessKeyId = own ? env2.MEDIA_S3_ACCESS_KEY_ID : env2.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = own ? env2.MEDIA_S3_SECRET_ACCESS_KEY : env2.AWS_SECRET_ACCESS_KEY;
+  if (!endpoint || !accessKeyId || !secretAccessKey) return null;
+  return {
+    endpoint,
+    accessKeyId,
+    secretAccessKey,
+    region: (own ? env2.MEDIA_S3_REGION : env2.AWS_REGION) || "us-east-2",
+    bucket: env2.MEDIA_BUCKET || "confession-media"
+  };
+}
+var current2 = null;
+function objectStore2() {
+  const settings = s3Settings2();
+  if (!settings) return null;
+  const fingerprint = [settings.endpoint, settings.region, settings.accessKeyId, settings.secretAccessKey, settings.bucket].join("\n");
+  if (current2?.fingerprint !== fingerprint) {
+    current2 = {
+      fingerprint,
+      settings,
+      client: new S3Client2({
+        endpoint: settings.endpoint,
+        region: settings.region,
+        credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey },
+        forcePathStyle: true,
+        requestChecksumCalculation: "WHEN_REQUIRED",
+        responseChecksumValidation: "WHEN_REQUIRED"
+      })
+    };
+  }
+  return current2;
+}
+function mediaDirectory() {
+  return resolve2(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
+}
+function isObjectMissing(error) {
+  const e = error;
+  return e?.name === "NotFound" || e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404;
+}
+var SIGNING_WINDOW_MS2 = 60 * 60 * 1e3;
+function signedUrlForKey(store, key) {
+  const signingDate = new Date(Math.floor(Date.now() / SIGNING_WINDOW_MS2) * SIGNING_WINDOW_MS2);
+  return getSignedUrl2(
+    store.client,
+    new GetObjectCommand2({ Bucket: store.settings.bucket, Key: key }),
+    { expiresIn: 2 * SIGNING_WINDOW_MS2 / 1e3, signingDate }
+  );
+}
+async function saveObjectBytes(key, diskPath, mime, bytes) {
+  const store = objectStore2();
+  if (store) {
+    await store.client.send(
+      new PutObjectCommand2({ Bucket: store.settings.bucket, Key: key, Body: bytes, ContentType: mime })
+    );
+    return;
+  }
+  await mkdir2(dirname(diskPath), { recursive: true, mode: 448 });
+  const temporary = join2(dirname(diskPath), `.tmp-${randomUUID2()}`);
+  try {
+    await writeFile2(temporary, Buffer.concat([Buffer.from(`${mime}
+`), bytes]), { mode: 384, flag: "wx" });
+    await rename2(temporary, diskPath);
+  } finally {
+    await rm2(temporary, { force: true });
+  }
+}
+async function removeObjectBytes(key, diskPath) {
+  const store = objectStore2();
+  if (store) {
+    await store.client.send(new DeleteObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
+    return;
+  }
+  await rm2(diskPath, { force: true });
+}
+async function headDiskObject(diskPath) {
+  let handle;
+  try {
+    handle = await open2(diskPath, "r");
+    const header = Buffer.alloc(64);
+    await handle.read(header, 0, header.length, 0);
+    const mime = header.toString("ascii").split("\n")[0] ?? "";
+    if (!mime) return null;
+    const { size } = await handle.stat();
+    return { mime, size: size - Buffer.byteLength(`${mime}
+`) };
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+async function headStoreObject(key) {
+  const store = objectStore2();
+  if (!store) return null;
+  try {
+    const head = await store.client.send(new HeadObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
+    return { mime: head.ContentType, size: head.ContentLength };
+  } catch (error) {
+    if (isObjectMissing(error)) return null;
+    throw error;
+  }
+}
+async function readObjectBytes(key, diskPath, mime) {
+  const store = objectStore2();
+  if (store) {
+    try {
+      const object = await store.client.send(new GetObjectCommand2({ Bucket: store.settings.bucket, Key: key }));
+      const body = object.Body;
+      if (!body?.transformToByteArray) return null;
+      return Buffer.from(await body.transformToByteArray());
+    } catch (error) {
+      if (isObjectMissing(error)) return null;
+      throw error;
+    }
+  }
+  try {
+    const raw = await readFile2(diskPath);
+    return raw.subarray(Buffer.byteLength(`${mime}
+`));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+async function streamDiskObject(diskPath, mime, size, req, reply) {
+  const offset = Buffer.byteLength(`${mime}
+`);
+  let start = 0;
+  let end = size - 1;
+  const range = req.headers.range;
+  reply.header("Accept-Ranges", "bytes").header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, no-store").type(mime);
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match || !match[1] && !match[2]) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    if (start > end || start >= size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+      return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+    }
+    reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
+  }
+  return reply.header("Content-Length", end - start + 1).send(createReadStream2(diskPath, { start: offset + start, end: offset + end }));
+}
+
+// apps/api/src/commentMedia.ts
+var MB2 = 1024 * 1024;
+var COMMENT_MEDIA_LIMITS = {
+  photo: 3 * MB2,
+  voice: 2 * MB2
+};
+var UNSUPPORTED2 = "Attach a JPG, PNG, WebP photo or WebM, OGG, MP4 voice note.";
+var MISMATCH2 = "The attachment contents do not match its format. Choose another file.";
+var CommentMediaError = class extends Error {
+};
+function isCommentMediaMime(value) {
+  return typeof value === "string" && COMMENT_MEDIA_MIMES.includes(value);
+}
+function commentMediaKind(mime) {
+  return COMMENT_PHOTO_MIMES.includes(mime) ? "photo" : "voice";
+}
+function checkCommentId(id) {
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new Error("Invalid comment media identifier");
+}
+function commentObjectKey(id) {
+  checkCommentId(id);
+  return `comments/${id}`;
+}
+function commentFilePath(id) {
+  checkCommentId(id);
+  return join3(mediaDirectory(), "comments", id);
+}
+function commentSignatureMatches(mime, bytes) {
+  if (bytes.length < 12) return false;
+  switch (mime) {
+    case "image/jpeg":
+      return bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
+    case "image/png":
+      return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    case "image/webp":
+      return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "audio/webm":
+      return bytes.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]));
+    case "audio/ogg":
+      return bytes.toString("ascii", 0, 4) === "OggS";
+    case "audio/mp4":
+      return bytes.toString("ascii", 4, 8) === "ftyp";
+    default:
+      return false;
+  }
+}
+function decodeCommentMedia(input) {
+  const mime = stripMimeParams(input.mime);
+  if (!isCommentMediaMime(mime)) throw new CommentMediaError(UNSUPPORTED2);
+  if (input.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data)) {
+    throw new CommentMediaError("The attachment could not be read.");
+  }
+  const bytes = Buffer.from(input.data, "base64");
+  const kind = commentMediaKind(mime);
+  if (bytes.length <= 0) throw new CommentMediaError("This file is empty. Choose another file.");
+  if (bytes.length > COMMENT_MEDIA_LIMITS[kind]) {
+    throw new CommentMediaError(kind === "photo" ? "Photos must be 3 MB or smaller." : "Voice notes must be 2 MB or smaller.");
+  }
+  if (!commentSignatureMatches(mime, bytes)) throw new CommentMediaError(MISMATCH2);
+  const seconds = kind === "voice" && typeof input.seconds === "number" ? Math.max(1, Math.min(60, Math.round(input.seconds))) : void 0;
+  return { bytes, info: { kind, mime, size: bytes.length, seconds } };
+}
+async function saveCommentMedia(id, media) {
+  await saveObjectBytes(commentObjectKey(id), commentFilePath(id), media.info.mime, media.bytes);
+}
+async function removeCommentMedia(id) {
+  await removeObjectBytes(commentObjectKey(id), commentFilePath(id));
+}
+async function commentMediaInfo(id) {
+  const store = objectStore2();
+  if (!store) {
+    const disk = await headDiskObject(commentFilePath(id));
+    if (!disk || !isCommentMediaMime(disk.mime)) return null;
+    return { kind: commentMediaKind(disk.mime), mime: disk.mime, size: disk.size };
+  }
+  try {
+    const head = await headStoreObject(commentObjectKey(id));
+    if (!head || !isCommentMediaMime(head.mime)) return null;
+    return { kind: commentMediaKind(head.mime), mime: head.mime, size: head.size ?? 0 };
+  } catch (error) {
+    console.warn(`[commentMedia] could not read attachment details for ${id}: ${error.message}`);
+    return null;
+  }
+}
+async function commentMediaLink(id) {
+  const store = objectStore2();
+  if (!store) return void 0;
+  try {
+    return await signedUrlForKey(store, commentObjectKey(id));
+  } catch (error) {
+    console.warn(`[commentMedia] could not sign link for ${id}: ${error.message}`);
+    return void 0;
+  }
+}
+async function readCommentMedia(id) {
+  const info = await commentMediaInfo(id);
+  if (!info) return null;
+  const bytes = await readObjectBytes(commentObjectKey(id), commentFilePath(id), info.mime);
+  if (!bytes) return null;
+  return { bytes, info };
+}
+async function sendCommentMedia(id, req, reply) {
+  const info = await commentMediaInfo(id);
+  if (!info) return reply.code(404).send({ error: { message: "Attachment not found." } });
+  const store = objectStore2();
+  if (store) {
+    const location = await signedUrlForKey(store, commentObjectKey(id));
+    return reply.code(302).header("Cache-Control", "private, max-age=300").header("Location", location).send();
+  }
+  return streamDiskObject(commentFilePath(id), info.mime, info.size, req, reply);
+}
+
 // apps/api/src/miniApp.ts
 function miniAppUrl() {
   return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
@@ -917,7 +1219,7 @@ async function callTelegram(method, body, timeoutMs, logTag) {
   const answer = await callOnce(method, body, timeoutMs, logTag);
   const wait = answer.parameters?.retry_after;
   if (answer.error_code !== 429 || wait === void 0 || wait > MAX_RETRY_AFTER_S) return answer;
-  await new Promise((resolve4) => setTimeout(resolve4, wait * 1e3));
+  await new Promise((resolve5) => setTimeout(resolve5, wait * 1e3));
   return callOnce(method, body, timeoutMs, logTag);
 }
 function refusedByChat(answer) {
@@ -930,19 +1232,23 @@ var EXTENSIONS = {
   "image/gif": "gif",
   "video/mp4": "mp4",
   "video/webm": "webm",
-  "video/quicktime": "mov"
+  "video/quicktime": "mov",
+  "audio/webm": "webm",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a"
 };
 var AS_DOCUMENT = { method: "sendDocument", field: "document" };
 function preferredMethod(mime) {
   if (mime === "image/gif") return { method: "sendAnimation", field: "animation" };
   if (mime.startsWith("image/")) return { method: "sendPhoto", field: "photo" };
-  if (mime === "video/webm") return AS_DOCUMENT;
+  if (mime === "audio/ogg" || mime === "audio/mp4") return { method: "sendVoice", field: "voice" };
+  if (mime === "audio/webm" || mime === "video/webm") return AS_DOCUMENT;
   return { method: "sendVideo", field: "video" };
 }
 function fileIdOf(result) {
   const sizes = result?.photo;
   const single = (key) => result?.[key]?.file_id;
-  return sizes?.at(-1)?.file_id ?? single("video") ?? single("animation") ?? single("document") ?? null;
+  return sizes?.at(-1)?.file_id ?? single("video") ?? single("animation") ?? single("voice") ?? single("document") ?? null;
 }
 var ReusableAttachment = class {
   file;
@@ -981,6 +1287,7 @@ var ReusableAttachment = class {
       form.append("parse_mode", "HTML");
       if (keyboard3) form.append("reply_markup", JSON.stringify(keyboard3));
       if (via.method === "sendVideo") form.append("supports_streaming", "true");
+      if (via.method === "sendVoice" && this.file.info.seconds) form.append("duration", String(this.file.info.seconds));
       const answer = await callTelegram(via.method, form, 6e4, this.logTag);
       if (answer.ok) {
         const fileId = fileIdOf(answer.result);
@@ -1032,11 +1339,11 @@ async function ensureUsername(userId) {
         data: { alias, aliasKey: key }
       });
       if (updated.count === 1) return alias;
-      const current2 = await prisma.user.findUnique({
+      const current3 = await prisma.user.findUnique({
         where: { id: userId },
         select: { alias: true }
       });
-      if (current2?.alias) return current2.alias;
+      if (current3?.alias) return current3.alias;
     } catch (error) {
       if (!isUniqueConflict(error)) throw error;
     }
@@ -1353,6 +1660,83 @@ async function alertAdminsNewConfession(input) {
     console.warn(`[alerts] Could not alert admins about confession ${input.confessionId}: ${error.message}`);
   }
 }
+async function alertAdminsCommentMedia(commentId) {
+  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  try {
+    const comment = await prisma.comment.findUnique({
+      where: { id: commentId },
+      select: {
+        id: true,
+        content: true,
+        mediaKind: true,
+        mediaSeconds: true,
+        asConfessor: true,
+        confession: { select: { confessionNumber: true } },
+        author: {
+          select: {
+            id: true,
+            alias: true,
+            telegramId: true,
+            telegramUsername: true,
+            telegramFirstName: true,
+            telegramLastName: true
+          }
+        }
+      }
+    });
+    if (!comment || !comment.mediaKind) return;
+    const file = await readCommentMedia(comment.id).catch((error) => {
+      console.warn(`[alerts] Could not read comment attachment ${comment.id}: ${error.message}`);
+      return null;
+    });
+    const num = comment.confession.confessionNumber;
+    const postTag = num ? `#${String(num).padStart(4, "0")}` : "post";
+    const mediaTag = comment.mediaKind === "photo" ? "\u{1F4F7} Photo comment" : `\u{1F3A4} Voice comment${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ""}`;
+    const author = comment.author;
+    const who = !author ? "Unknown sender" : author.telegramId > 0n ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(" ") + (author.telegramUsername ? ` (@${author.telegramUsername})` : ` (${String(author.telegramId)})`) : `Web visitor (${author.alias ?? author.id.slice(0, 8)})`;
+    const body = comment.content.trim() ? `
+
+${escapeHtml(comment.content.trim().slice(0, 500))}` : "";
+    const caption = `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? " \xB7 as Author" : ""}
+${escapeHtml(who)}${body}`;
+    const repliesUrl = new URL(env.ADMIN_URL);
+    repliesUrl.searchParams.set("section", "replies");
+    const keyboard3 = {
+      inline_keyboard: [
+        [{ text: "\u{1F5D1} Remove", callback_data: `cmrm:${comment.id}` }],
+        [
+          { text: "\u{1F440} View in app", web_app: { url: miniAppCommentUrl(num, comment.id) } },
+          { text: "\u{1F5C2} Replies", url: repliesUrl.toString() }
+        ]
+      ]
+    };
+    const attachment = file ? new ReusableAttachment(
+      { bytes: file.bytes, info: { mime: file.info.mime, seconds: comment.mediaSeconds ?? void 0 } },
+      `comment-${comment.id.slice(0, 8)}`,
+      "alerts"
+    ) : null;
+    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+      const sent = attachment ? await attachment.send(chatId, caption, keyboard3) : "file-refused";
+      if (sent === "sent" || sent === "chat-refused") continue;
+      await callTelegram(
+        "sendMessage",
+        {
+          chat_id: chatId,
+          text: `${caption}
+
+<i>(Attachment preview unavailable)</i>`,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: keyboard3
+        },
+        1e4,
+        "alerts"
+      );
+    }
+  } catch (error) {
+    console.warn(`[alerts] Could not alert admins about comment ${commentId}: ${error.message}`);
+  }
+}
 
 // apps/api/src/publishedBroadcast.ts
 var CAPTION_LIMIT2 = 1024;
@@ -1481,7 +1865,7 @@ async function broadcastPublishedConfession(input) {
     for (let offset = next; offset < audience.length; offset += BATCH_SIZE) {
       const batch = audience.slice(offset, offset + BATCH_SIZE);
       await Promise.allSettled(batch.map(sendTo));
-      if (offset + batch.length < audience.length) await new Promise((resolve4) => setTimeout(resolve4, BATCH_PAUSE_MS));
+      if (offset + batch.length < audience.length) await new Promise((resolve5) => setTimeout(resolve5, BATCH_PAUSE_MS));
     }
   } catch (error) {
     console.warn(`[notify] Could not tell students about confession ${tagOf(input.number)}: ${error.message}`);
@@ -1645,7 +2029,7 @@ ${escapeHtml2(input.message.trim())}`;
   );
   const sent = results.filter(Boolean).length;
   const done = users.length < 20;
-  if (!done) await new Promise((resolve4) => setTimeout(resolve4, 1e3));
+  if (!done) await new Promise((resolve5) => setTimeout(resolve5, 1e3));
   return {
     targeted,
     processed: users.length,
@@ -1742,12 +2126,19 @@ function inBackground(work) {
 
 // apps/api/src/commentNotices.ts
 var REPLY_NOTICE_WINDOW_MS = 10 * 6e4;
+function mediaLabel2(kind, language) {
+  const am = language === "am";
+  if (kind === "photo") return am ? "\u{1F4F7} \u134E\u1276" : "\u{1F4F7} Photo";
+  if (kind === "voice") return am ? "\u{1F3A4} \u12E8\u12F5\u121D\u133D \u1218\u120D\u12A5\u12AD\u1275" : "\u{1F3A4} Voice note";
+  return "";
+}
 async function notifyCommentActivity(commentId) {
   const comment = await prisma.comment.findUnique({
     where: { id: commentId },
     select: {
       id: true,
       content: true,
+      mediaKind: true,
       createdAt: true,
       replyToId: true,
       author: { select: { id: true, telegramId: true } },
@@ -1771,22 +2162,24 @@ async function notifyCommentActivity(commentId) {
       }
     });
     if (recent > 0) return;
+    const body2 = comment.content.trim() || mediaLabel2(comment.mediaKind, answered.language);
     await notifyCommentReply({
       telegramId: answered.telegramId,
       language: answered.language,
       number: comment.confession.confessionNumber,
-      body: comment.content,
+      body: body2,
       replyId: comment.id
     });
     return;
   }
   const confessor = comment.confession.author;
   if (!confessor || confessor.id === writer.id || confessor.telegramId <= 0n) return;
+  const body = comment.content.trim() || mediaLabel2(comment.mediaKind, confessor.language);
   await notifyComment({
     telegramId: confessor.telegramId,
     language: confessor.language,
     number: comment.confession.confessionNumber,
-    body: comment.content
+    body
   });
 }
 
@@ -2065,7 +2458,7 @@ var confessionRoutes = async (app) => {
       }
     }
     const category = parsed.data.categorySlug ? await prisma.category.findUnique({ where: { slug: parsed.data.categorySlug } }) : null;
-    const id = upload?.id ?? randomUUID2();
+    const id = upload?.id ?? randomUUID3();
     if (media) await saveMedia(id, media);
     const fields = {
       id,
@@ -2226,11 +2619,11 @@ var confessionRoutes = async (app) => {
     let active = false;
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
-      const open2 = await tx.reaction.findMany({
+      const open3 = await tx.reaction.findMany({
         where: { confessionId: id, telegramId: identity.telegramId },
         select: { kind: true }
       });
-      active = !open2.some((row) => row.kind === parsed.data.kind);
+      active = !open3.some((row) => row.kind === parsed.data.kind);
       await tx.reaction.deleteMany({ where: { confessionId: id, telegramId: identity.telegramId } });
       if (active) {
         await tx.reaction.create({
@@ -2271,6 +2664,9 @@ var confessionRoutes = async (app) => {
         asConfessor: true,
         parentId: true,
         replyToId: true,
+        mediaKind: true,
+        mediaMime: true,
+        mediaSeconds: true,
         author: { select: { id: true, alias: true } },
         _count: { select: { likes: true } },
         // Whether the viewer liked each comment, in the same query.
@@ -2280,7 +2676,7 @@ var confessionRoutes = async (app) => {
     const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
-        const { author, _count, likes, asConfessor, parentId, replyToId, ...publicItem } = item;
+        const { author, _count, likes, asConfessor, parentId, replyToId, mediaKind: mediaKind2, mediaMime, mediaSeconds, ...publicItem } = item;
         return {
           ...publicItem,
           // An Author comment never carries the confessor's username.
@@ -2289,6 +2685,7 @@ var confessionRoutes = async (app) => {
           asConfessor: asConfessor ?? false,
           parentId: parentId ?? null,
           replyToId: replyToId ?? null,
+          media: mediaKind2 ? { kind: mediaKind2, mime: mediaMime ?? null, seconds: mediaSeconds ?? null } : null,
           likes: _count?.likes ?? 0,
           liked: Boolean(likes?.length)
         };
@@ -2300,13 +2697,28 @@ var confessionRoutes = async (app) => {
       pollFrom: new Date(asOf - POLL_OVERLAP_MS).toISOString()
     };
   });
+  app.get("/:id/comments/:commentId/media", async (req, reply) => {
+    const { id, commentId } = req.params;
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { status: true } });
+    if (!confession || confession.status !== "published") {
+      return reply.status(404).send(errorShape("not_found", "That attachment is not available."));
+    }
+    const comment = await prisma.comment.findFirst({
+      where: { id: commentId, confessionId: id, ...VISIBLE_COMMENT, mediaKind: { not: null } },
+      select: { id: true }
+    });
+    if (!comment) {
+      return reply.status(404).send(errorShape("not_found", "That attachment is not available."));
+    }
+    return sendCommentMedia(commentId, req, reply);
+  });
   app.patch("/:id/comments/:commentId", async (req, reply) => {
     const { id, commentId } = req.params;
     const identity = identityFrom(req);
     if (!identity) {
       return reply.status(401).send(errorShape("unauthorized", "Reload the app and try editing your comment."));
     }
-    const parsed = commentSchema.safeParse(req.body);
+    const parsed = commentEditSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape("validation_error", parsed.error.issues[0]?.message ?? "Invalid input"));
     }
@@ -2346,6 +2758,7 @@ var confessionRoutes = async (app) => {
       data: { status: "removed" }
     });
     if (removed.count !== 1) return reply.status(404).send(errorShape("not_found", "That comment is not available."));
+    inBackground(removeCommentMedia(commentId).catch(() => void 0));
     return reply.status(204).send();
   });
   app.put("/:id/comments/:commentId/like", async (req, reply) => {
@@ -2372,11 +2785,18 @@ var confessionRoutes = async (app) => {
       select: { id: true }
     });
     if (!comment) return reply.status(404).send(errorShape("not_found", "That comment is not available."));
-    await prisma.commentLike.upsert({
-      where: { commentId_userId: { commentId, userId: user.id } },
-      create: { commentId, userId: user.id },
-      update: {}
-    });
+    if (typeof prisma.commentLike.createMany === "function") {
+      await prisma.commentLike.createMany({
+        data: [{ commentId, userId: user.id }],
+        skipDuplicates: true
+      });
+    } else {
+      await prisma.commentLike.upsert({
+        where: { commentId_userId: { commentId, userId: user.id } },
+        create: { commentId, userId: user.id },
+        update: {}
+      });
+    }
     return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: true };
   });
   app.delete("/:id/comments/:commentId/like", async (req, reply) => {
@@ -2392,11 +2812,22 @@ var confessionRoutes = async (app) => {
     if (user) await prisma.commentLike.deleteMany({ where: { commentId, userId: user.id } });
     return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: false };
   });
-  app.post("/:id/comments", async (req, reply) => {
+  app.post("/:id/comments", { bodyLimit: 5 * 1024 * 1024 }, async (req, reply) => {
     const { id } = req.params;
     const parsed = commentSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send(errorShape("validation_error", parsed.error.issues[0]?.message ?? "Invalid input"));
+    }
+    let decodedMedia = null;
+    if (parsed.data.media) {
+      try {
+        decodedMedia = decodeCommentMedia(parsed.data.media);
+      } catch (error) {
+        if (error instanceof CommentMediaError) {
+          return reply.status(400).send(errorShape("validation_error", error.message));
+        }
+        throw error;
+      }
     }
     const identity = identityFrom(req);
     if (!identity) {
@@ -2418,34 +2849,78 @@ var confessionRoutes = async (app) => {
     if (user.isBanned) {
       return reply.status(403).send(errorShape("banned", "You cannot comment right now."));
     }
-    const recent = await prisma.comment.count({
+    const recentBefore = await prisma.comment.count({
       where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } }
     });
-    if (recent >= COMMENT_FLOOD_LIMIT.count) {
+    if (recentBefore >= COMMENT_FLOOD_LIMIT.count) {
       return reply.status(429).send(errorShape("comment_rate_limited", "You're commenting very fast. Wait a moment, then send it again."));
     }
     const asConfessor = parsed.data.asConfessor === true;
     if (asConfessor && confession.authorId !== user.id) {
       return reply.status(403).send(errorShape("forbidden", "Only the confessor can reply as Author."));
     }
-    let parentId = null;
-    let replyToId = null;
-    if (parsed.data.replyToId) {
-      const target = await prisma.comment.findFirst({
-        where: { id: parsed.data.replyToId, confessionId: id, ...VISIBLE_COMMENT },
-        select: { id: true, parentId: true }
-      });
-      if (!target) {
-        return reply.status(404).send(errorShape("not_found", "That comment is not available any more."));
-      }
-      parentId = target.parentId ?? target.id;
-      replyToId = target.id;
+    const commentId = randomUUID3();
+    if (decodedMedia) {
+      await saveCommentMedia(commentId, decodedMedia);
     }
+    const runInsert = async (tx) => {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('comment-flood'), hashtext(${user.id}))`;
+      }
+      const recent = await tx.comment.count({
+        where: { authorId: user.id, createdAt: { gte: new Date(Date.now() - COMMENT_FLOOD_LIMIT.windowMs) } }
+      });
+      if (recent >= COMMENT_FLOOD_LIMIT.count) {
+        return { error: { status: 429, code: "comment_rate_limited", message: "You're commenting very fast. Wait a moment, then send it again." } };
+      }
+      let parentId2 = null;
+      let replyToId2 = null;
+      if (parsed.data.replyToId) {
+        const target = await tx.comment.findFirst({
+          where: { id: parsed.data.replyToId, confessionId: id, ...VISIBLE_COMMENT },
+          select: { id: true, parentId: true }
+        });
+        if (!target) {
+          return { error: { status: 404, code: "not_found", message: "That comment is not available any more." } };
+        }
+        parentId2 = target.parentId ?? target.id;
+        replyToId2 = target.id;
+      }
+      const comment2 = await tx.comment.create({
+        data: {
+          ...decodedMedia ? { id: commentId } : {},
+          confessionId: id,
+          authorId: user.id,
+          content: parsed.data.content,
+          parentId: parentId2,
+          replyToId: replyToId2,
+          asConfessor,
+          ...decodedMedia ? {
+            mediaKind: decodedMedia.info.kind,
+            mediaMime: decodedMedia.info.mime,
+            mediaSeconds: decodedMedia.info.seconds ?? null
+          } : {}
+        },
+        select: { id: true, content: true, createdAt: true }
+      });
+      return { comment: comment2, parentId: parentId2, replyToId: replyToId2 };
+    };
+    let created;
+    try {
+      created = typeof prisma.$transaction === "function" ? await prisma.$transaction((tx) => runInsert(tx)) : await runInsert(prisma);
+    } catch (error) {
+      if (decodedMedia) await removeCommentMedia(commentId).catch(() => void 0);
+      throw error;
+    }
+    if ("error" in created && created.error) {
+      if (decodedMedia) await removeCommentMedia(commentId).catch(() => void 0);
+      return reply.status(created.error.status).send(errorShape(created.error.code, created.error.message));
+    }
+    const { comment, parentId, replyToId } = created;
     const authorAlias = asConfessor ? null : await ensureUsername(user.id);
-    const comment = await prisma.comment.create({
-      data: { confessionId: id, authorId: user.id, content: parsed.data.content, parentId, replyToId, asConfessor },
-      select: { id: true, content: true, createdAt: true }
-    });
+    if (decodedMedia) {
+      inBackground(alertAdminsCommentMedia(comment.id));
+    }
     if (identity.isTelegram) {
       inBackground(notifyCommentPosted({
         telegramId: identity.telegramId,
@@ -2463,6 +2938,7 @@ var confessionRoutes = async (app) => {
       asConfessor,
       parentId,
       replyToId,
+      media: decodedMedia ? { kind: decodedMedia.info.kind, mime: decodedMedia.info.mime, seconds: decodedMedia.info.seconds ?? null } : null,
       likes: 0,
       liked: false
     });
@@ -2491,7 +2967,7 @@ var confessionRoutes = async (app) => {
     }
     const comment = await prisma.comment.findUnique({
       where: { id: commentId },
-      select: { id: true, confessionId: true, content: true, status: true }
+      select: { id: true, confessionId: true, content: true, status: true, mediaKind: true, mediaSeconds: true }
     });
     if (!comment || comment.confessionId !== id || comment.status !== "published") {
       return reply.status(404).send(errorShape("not_found", "That comment is not available."));
@@ -2502,9 +2978,11 @@ var confessionRoutes = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
+    const mediaNote = comment.mediaKind === "photo" ? "[Photo attachment]" : comment.mediaKind === "voice" ? `[Voice note${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ""}]` : "";
     const details2 = [
       `Comment ID: ${comment.id}`,
-      `Comment: ${comment.content}`,
+      comment.content ? `Comment: ${comment.content}` : "",
+      mediaNote,
       parsed.data.details ? `Reporter note: ${parsed.data.details}` : ""
     ].filter(Boolean).join("\n").slice(0, 1e3);
     const report = await prisma.report.create({
@@ -2994,7 +3472,7 @@ var analyticsRoutes = async (app) => {
 
 // apps/bot/src/index.ts
 import { Telegraf, Markup, session } from "telegraf";
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/shared/src/botMenu.ts
@@ -3513,7 +3991,7 @@ async function staffConsole(openedFromMenu) {
     prisma.report.count({ where: { status: "open" } }),
     readAutoPublish()
   ]);
-  const open2 = (label, section) => Markup.button.url(label, adminConsoleUrl({ section }));
+  const open3 = (label, section) => Markup.button.url(label, adminConsoleUrl({ section }));
   const text = [
     "\u{1F6E1}\uFE0F *DBU Secret \xB7 Staff console*",
     "",
@@ -3524,11 +4002,11 @@ async function staffConsole(openedFromMenu) {
     "Choose a section to open it. Sign in first if the console asks."
   ].join("\n");
   const keyboard3 = Markup.inlineKeyboard([
-    [open2("\u{1F4CA} Overview", "overview"), open2(`\u{1F4CB} Review queue \xB7 ${waiting}`, "queue")],
-    [open2(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "reports"), open2("\u{1F5C2} History", "history")],
-    [open2("\u{1F4AC} Replies", "replies"), open2("\u{1F465} Users", "users")],
-    [open2("\u{1F4E3} Broadcast", "broadcast"), open2("\u{1F518} Bot buttons", "buttons")],
-    [open2("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff"), open2(autoPublish ? "\u26A1 Auto-post \xB7 On" : "\u23F8 Auto-post \xB7 Off", "autopost")],
+    [open3("\u{1F4CA} Overview", "overview"), open3(`\u{1F4CB} Review queue \xB7 ${waiting}`, "queue")],
+    [open3(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "reports"), open3("\u{1F5C2} History", "history")],
+    [open3("\u{1F4AC} Replies", "replies"), open3("\u{1F465} Users", "users")],
+    [open3("\u{1F4E3} Broadcast", "broadcast"), open3("\u{1F518} Bot buttons", "buttons")],
+    [open3("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff"), open3(autoPublish ? "\u26A1 Auto-post \xB7 On" : "\u23F8 Auto-post \xB7 Off", "autopost")],
     ...openedFromMenu ? [[Markup.button.callback(tr("en").buttons.back, "menu")]] : []
   ]);
   return { text, keyboard: keyboard3 };
@@ -3723,8 +4201,8 @@ async function syncBotMenu(telegram) {
   try {
     await telegram.setMyCommands(tr("en").commands);
     await telegram.setMyCommands(tr("am").commands, { language_code: "am" });
-    const current2 = await telegram.getChatMenuButton();
-    if (current2.type !== "web_app") {
+    const current3 = await telegram.getChatMenuButton();
+    if (current3.type !== "web_app") {
       await telegram.setChatMenuButton({
         menuButton: { type: "web_app", text: "Open", web_app: { url: miniAppUrl2() } }
       });
@@ -3773,7 +4251,7 @@ Open in the app: ${postUrl}`;
       } catch (error) {
         console.warn(`[bot] Could not send a publication alert to user ${String(user.telegramId)}: ${error.message}`);
       }
-      if (index + 1 < audience.length) await new Promise((resolve4) => setTimeout(resolve4, 50));
+      if (index + 1 < audience.length) await new Promise((resolve5) => setTimeout(resolve5, 50));
     }
   } catch (error) {
     console.warn(`[bot] Could not notify subscribers about ${confessionTag(confession.number, "en")}: ${error.message}`);
@@ -4077,6 +4555,37 @@ function createBot(token, options = {}) {
       Markup.forceReply().placeholder(tr(lang2).placeholders.comment)
     );
   });
+  bot.action(/^cmrm:([0-9a-f-]{36})$/i, async (ctx) => {
+    if (!isStaff(ctx)) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const commentId = ctx.match[1];
+    let outcome;
+    if (options.onRemoveCommentMedia) {
+      outcome = await options.onRemoveCommentMedia(commentId, ctx.from?.id ?? 0);
+    } else {
+      const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, status: true } });
+      if (!existing) outcome = "not_found";
+      else if (existing.status === "removed") outcome = "already_removed";
+      else {
+        await prisma.comment.update({ where: { id: commentId }, data: { status: "removed" } });
+        outcome = "removed";
+      }
+    }
+    if (outcome === "not_found") {
+      await ack(ctx, "Comment not found.", true);
+      return;
+    }
+    await ack(ctx, outcome === "already_removed" ? "Already removed." : "Removed.");
+    try {
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [[Markup.button.callback("\u{1F5D1} Removed", "cmrm:done")]] });
+    } catch {
+    }
+  });
+  bot.action("cmrm:done", async (ctx) => {
+    await ack(ctx, "Already removed.");
+  });
   bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {
     const key = callbackMessageKey(ctx);
     if (key) {
@@ -4262,7 +4771,7 @@ function createBot(token, options = {}) {
   });
   return bot;
 }
-var isDirectRun = process.argv[1] !== void 0 && resolve2(process.argv[1]) === fileURLToPath(import.meta.url);
+var isDirectRun = process.argv[1] !== void 0 && resolve3(process.argv[1]) === fileURLToPath(import.meta.url);
 var botToken = process.env.TELEGRAM_BOT_TOKEN;
 if (botToken && !process.env.VERCEL && isDirectRun) {
   void (async () => {
@@ -4329,6 +4838,23 @@ function getBot() {
       // A comment made in the bot chat tells the confessor, or the writer of the comment it answers.
       onCommentPosted: (commentId) => {
         inBackground(notifyCommentActivity(commentId));
+      },
+      onRemoveCommentMedia: async (commentId) => {
+        const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, status: true } });
+        if (!existing) return "not_found";
+        if (existing.status === "removed") return "already_removed";
+        await prisma.$transaction(async (tx) => {
+          await tx.comment.update({ where: { id: commentId }, data: { status: "removed" } });
+          await tx.auditLog.create({
+            data: {
+              action: "remove_comment_from_telegram",
+              entity: "comment",
+              entityId: commentId
+            }
+          });
+        });
+        await removeCommentMedia(commentId).catch(() => void 0);
+        return "removed";
       }
     });
     inBackground(syncBotMenu(botInstance.telegram));
@@ -4578,6 +5104,16 @@ function replyContext(replyTo) {
     asConfessor: replyTo.asConfessor
   };
 }
+async function staffCommentMedia(comment) {
+  if (!comment.mediaKind) return null;
+  const url = await commentMediaLink(comment.id) ?? `/api/v1/confessions/${encodeURIComponent(comment.confessionId)}/comments/${encodeURIComponent(comment.id)}/media`;
+  return {
+    kind: comment.mediaKind,
+    mime: comment.mediaMime ?? null,
+    seconds: comment.mediaSeconds ?? null,
+    url
+  };
+}
 var staffRoutes = async (app) => {
   app.addHook("onRequest", async (req, reply) => {
     if (!await activeAdmin(req, reply)) return reply;
@@ -4686,6 +5222,9 @@ var staffRoutes = async (app) => {
         status: true,
         createdAt: true,
         asConfessor: true,
+        mediaKind: true,
+        mediaMime: true,
+        mediaSeconds: true,
         author: { select: commenterSelect },
         replyTo: { select: replyToSelect }
       }
@@ -4694,12 +5233,13 @@ var staffRoutes = async (app) => {
       data: { adminId: actor.id, action: "view_confession_comments", entity: "confession", entityId: id }
     });
     return {
-      items: comments.map(({ author, replyTo, asConfessor, ...comment }) => ({
+      items: await Promise.all(comments.map(async ({ author, replyTo, asConfessor, mediaKind: mediaKind2, mediaMime, mediaSeconds, ...comment }) => ({
         ...comment,
         asConfessor: asConfessor ?? false,
+        media: await staffCommentMedia({ id: comment.id, confessionId: id, mediaKind: mediaKind2, mediaMime, mediaSeconds }),
         commenter: commenterView(author),
         replyTo: replyContext(replyTo)
-      }))
+      })))
     };
   });
   app.get("/comments", async (req, reply) => {
@@ -4732,10 +5272,14 @@ var staffRoutes = async (app) => {
         take: PAGE_SIZE,
         select: {
           id: true,
+          confessionId: true,
           content: true,
           status: true,
           createdAt: true,
           asConfessor: true,
+          mediaKind: true,
+          mediaMime: true,
+          mediaSeconds: true,
           author: { select: commenterSelect },
           replyTo: { select: replyToSelect },
           confession: {
@@ -4755,9 +5299,10 @@ var staffRoutes = async (app) => {
       data: { adminId: actor.id, action: "view_comments", entity: "comment", entityId: userId }
     });
     return {
-      items: comments.map(({ author, confession, replyTo, asConfessor, ...comment }) => ({
+      items: await Promise.all(comments.map(async ({ author, confession, replyTo, asConfessor, confessionId, mediaKind: mediaKind2, mediaMime, mediaSeconds, ...comment }) => ({
         ...comment,
         asConfessor: asConfessor ?? false,
+        media: await staffCommentMedia({ id: comment.id, confessionId, mediaKind: mediaKind2, mediaMime, mediaSeconds }),
         commenter: commenterView(author),
         replyTo: replyContext(replyTo),
         // The whole post, so an admin can judge the reply in context.
@@ -4769,7 +5314,7 @@ var staffRoutes = async (app) => {
           createdAt: confession.createdAt,
           category: confession.category
         }
-      })),
+      }))),
       total,
       page,
       pageSize: PAGE_SIZE
@@ -4814,7 +5359,14 @@ var staffRoutes = async (app) => {
         data: { adminId: actor.id, action: "remove_comment", entity: "comment", entityId: id }
       });
     });
+    await removeCommentMedia(id).catch(() => void 0);
     return { ok: true, id, status: "removed" };
+  });
+  app.get("/comments/:id/media", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params;
+    return sendCommentMedia(id, req, reply);
   });
   app.get("/users", async (req, reply) => {
     if (!await activeAdmin(req, reply, false, true)) return reply;
@@ -5221,7 +5773,7 @@ async function buildApp() {
   });
   await app.register(jwt, { secret: env.JWT_SECRET });
   app.addHook("onRequest", (req, _reply, done) => {
-    req.requestId = randomUUID3();
+    req.requestId = randomUUID4();
     done();
   });
   app.addHook("onSend", (req, reply, payload, done) => {
@@ -5260,7 +5812,7 @@ async function buildApp() {
   await app.register(profileRoutes, { prefix: "/api/v1/profile" });
   return app;
 }
-var isDirectRun2 = process.argv[1] !== void 0 && resolve3(process.argv[1]) === fileURLToPath2(import.meta.url);
+var isDirectRun2 = process.argv[1] !== void 0 && resolve4(process.argv[1]) === fileURLToPath2(import.meta.url);
 if (process.env.NODE_ENV !== "test" && !process.env.VERCEL && isDirectRun2) {
   buildApp().then((app) => app.listen({ port: env.PORT, host: "0.0.0.0" })).catch((err) => {
     console.error(err);

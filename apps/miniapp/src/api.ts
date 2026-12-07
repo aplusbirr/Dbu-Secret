@@ -435,9 +435,20 @@ export async function reactTo(confessionId: string, kind: ReactionKind): Promise
 }
 
 /** One comment as the server sends it, for the list and for a comment just posted. */
-function mapComment(raw: Record<string, unknown>, createdAt: string): CommentItem {
+function mapComment(raw: Record<string, unknown>, createdAt: string, confessionId?: string): CommentItem {
+  const rawMedia = raw.media as { kind?: unknown; seconds?: unknown } | null | undefined;
+  const kind: 'photo' | 'voice' | null =
+    rawMedia?.kind === 'photo' ? 'photo' : rawMedia?.kind === 'voice' ? 'voice' : null;
+  const id = String(raw.id);
+  const media = kind && confessionId
+    ? {
+        kind,
+        url: `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(id)}/media`,
+        duration: typeof rawMedia?.seconds === 'number' ? rawMedia.seconds : undefined,
+      }
+    : undefined;
   return {
-    id: String(raw.id),
+    id,
     content: String(raw.content ?? ''),
     // An Author comment comes without a username; the sheet shows the Author name instead.
     authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
@@ -446,6 +457,7 @@ function mapComment(raw: Record<string, unknown>, createdAt: string): CommentIte
     asConfessor: raw.asConfessor === true,
     parentId: typeof raw.parentId === 'string' ? raw.parentId : undefined,
     replyToId: typeof raw.replyToId === 'string' ? raw.replyToId : undefined,
+    media,
     likes: typeof raw.likes === 'number' ? raw.likes : 0,
     liked: raw.liked === true,
   };
@@ -515,7 +527,7 @@ export async function loadComments(
     cursor = page.nextCursor;
   }
   return {
-    items: raws.map((raw) => mapComment(raw, relative(String(raw.createdAt ?? '')))),
+    items: raws.map((raw) => mapComment(raw, relative(String(raw.createdAt ?? '')), confessionId)),
     // Whether the viewer wrote the confession, so they can answer as "Author".
     viewerIsAuthor: first.viewerIsAuthor === true,
     pollFrom: typeof first.pollFrom === 'string' ? first.pollFrom : null,
@@ -542,19 +554,30 @@ export function demoThread(confessionId: string): CommentItem[] {
   return demoComments[confessionId] ?? [];
 }
 
+export interface CommentMediaUpload {
+  mime: string;
+  data: string;
+  seconds?: number;
+}
+
 /** Posts a comment, or a reply to `replyToId` (which joins that comment's thread). */
 export async function postComment(
   confessionId: string,
-  input: { content: string; replyToId?: string; asConfessor?: boolean },
+  input: { content: string; replyToId?: string; asConfessor?: boolean; media?: CommentMediaUpload },
 ): Promise<CommentItem> {
   const res = await fetch(`${API}/confessions/${confessionId}/comments`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ content: input.content, replyToId: input.replyToId, asConfessor: input.asConfessor }),
+    body: JSON.stringify({
+      content: input.content,
+      replyToId: input.replyToId,
+      asConfessor: input.asConfessor,
+      ...(input.media ? { media: input.media } : {}),
+    }),
   });
   if (!res.ok) throw await problem(res, `Comment failed (${res.status})`);
   const body = await res.json();
-  return { ...mapComment({ content: input.content, ...body }, 'now'), mine: true };
+  return { ...mapComment({ content: input.content, ...body }, 'now', confessionId), mine: true };
 }
 
 export async function editComment(confessionId: string, commentId: string, content: string): Promise<void> {

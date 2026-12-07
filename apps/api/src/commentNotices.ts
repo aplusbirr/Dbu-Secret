@@ -13,12 +13,20 @@ const REPLY_NOTICE_WINDOW_MS = 10 * 60_000;
  *   the confessor's own comment brings them one message, not two.
  * Only Telegram accounts (positive ids) are messaged.
  */
+function mediaLabel(kind: string | null | undefined, language: string | null | undefined): string {
+  const am = language === 'am';
+  if (kind === 'photo') return am ? '📷 ፎቶ' : '📷 Photo';
+  if (kind === 'voice') return am ? '🎤 የድምጽ መልእክት' : '🎤 Voice note';
+  return '';
+}
+
 export async function notifyCommentActivity(commentId: string): Promise<void> {
   const comment = await prisma.comment.findUnique({
     where: { id: commentId },
     select: {
       id: true,
       content: true,
+      mediaKind: true,
       createdAt: true,
       replyToId: true,
       author: { select: { id: true, telegramId: true } },
@@ -44,11 +52,12 @@ export async function notifyCommentActivity(commentId: string): Promise<void> {
       },
     });
     if (recent > 0) return;
+    const body = comment.content.trim() || mediaLabel(comment.mediaKind, answered.language);
     await notifyCommentReply({
       telegramId: answered.telegramId,
       language: answered.language,
       number: comment.confession.confessionNumber,
-      body: comment.content,
+      body,
       replyId: comment.id,
     });
     return;
@@ -56,10 +65,11 @@ export async function notifyCommentActivity(commentId: string): Promise<void> {
 
   const confessor = comment.confession.author;
   if (!confessor || confessor.id === writer.id || confessor.telegramId <= 0n) return;
+  const body = comment.content.trim() || mediaLabel(comment.mediaKind, confessor.language);
   await notifyComment({
     telegramId: confessor.telegramId,
     language: confessor.language,
     number: comment.confession.confessionNumber,
-    body: comment.content,
+    body,
   });
 }

@@ -8,6 +8,7 @@ import { VISIBLE_COMMENT } from '../commentVisibility.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
 import { reactionsReceived } from '../reactionStats.js';
 import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../telegramAccount.js';
+import { commentMediaLink, removeCommentMedia, sendCommentMedia } from '../commentMedia.js';
 
 const PAGE_SIZE = 25;
 
@@ -202,6 +203,24 @@ function replyContext(replyTo: ReplyToRow | null | undefined) {
   };
 }
 
+async function staffCommentMedia(comment: {
+  id: string;
+  confessionId: string;
+  mediaKind?: string | null;
+  mediaMime?: string | null;
+  mediaSeconds?: number | null;
+}) {
+  if (!comment.mediaKind) return null;
+  const url = (await commentMediaLink(comment.id))
+    ?? `/api/v1/confessions/${encodeURIComponent(comment.confessionId)}/comments/${encodeURIComponent(comment.id)}/media`;
+  return {
+    kind: comment.mediaKind,
+    mime: comment.mediaMime ?? null,
+    seconds: comment.mediaSeconds ?? null,
+    url,
+  };
+}
+
 export const staffRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onRequest', async (req, reply) => {
     if (!(await activeAdmin(req, reply))) return reply;
@@ -316,6 +335,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         status: true,
         createdAt: true,
         asConfessor: true,
+        mediaKind: true,
+        mediaMime: true,
+        mediaSeconds: true,
         author: { select: commenterSelect },
         replyTo: { select: replyToSelect },
       },
@@ -324,12 +346,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       data: { adminId: actor.id, action: 'view_confession_comments', entity: 'confession', entityId: id },
     });
     return {
-      items: comments.map(({ author, replyTo, asConfessor, ...comment }) => ({
+      items: await Promise.all(comments.map(async ({ author, replyTo, asConfessor, mediaKind, mediaMime, mediaSeconds, ...comment }) => ({
         ...comment,
         asConfessor: asConfessor ?? false,
+        media: await staffCommentMedia({ id: comment.id, confessionId: id, mediaKind, mediaMime, mediaSeconds }),
         commenter: commenterView(author),
         replyTo: replyContext(replyTo),
-      })),
+      }))),
     };
   });
 
@@ -365,10 +388,14 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         take: PAGE_SIZE,
         select: {
           id: true,
+          confessionId: true,
           content: true,
           status: true,
           createdAt: true,
           asConfessor: true,
+          mediaKind: true,
+          mediaMime: true,
+          mediaSeconds: true,
           author: { select: commenterSelect },
           replyTo: { select: replyToSelect },
           confession: {
@@ -388,9 +415,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       data: { adminId: actor.id, action: 'view_comments', entity: 'comment', entityId: userId },
     });
     return {
-      items: comments.map(({ author, confession, replyTo, asConfessor, ...comment }) => ({
+      items: await Promise.all(comments.map(async ({ author, confession, replyTo, asConfessor, confessionId, mediaKind, mediaMime, mediaSeconds, ...comment }) => ({
         ...comment,
         asConfessor: asConfessor ?? false,
+        media: await staffCommentMedia({ id: comment.id, confessionId, mediaKind, mediaMime, mediaSeconds }),
         commenter: commenterView(author),
         replyTo: replyContext(replyTo),
         // The whole post, so an admin can judge the reply in context.
@@ -402,7 +430,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           createdAt: confession.createdAt,
           category: confession.category,
         },
-      })),
+      }))),
       total,
       page,
       pageSize: PAGE_SIZE,
@@ -451,7 +479,15 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         data: { adminId: actor.id, action: 'remove_comment', entity: 'comment', entityId: id },
       });
     });
+    await removeCommentMedia(id).catch(() => undefined);
     return { ok: true, id, status: 'removed' };
+  });
+
+  app.get('/comments/:id/media', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params as { id: string };
+    return sendCommentMedia(id, req, reply);
   });
 
   app.get('/users', async (req, reply) => {

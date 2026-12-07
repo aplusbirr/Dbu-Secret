@@ -620,6 +620,8 @@ export interface BotOptions {
    * answered. Without it, the bot tells the confessor about a top-level comment itself.
    */
   onCommentPosted?: (commentId: string) => void | Promise<void>;
+  /** Called when an admin taps 🗑 Remove on a comment media alert in Telegram. */
+  onRemoveCommentMedia?: (commentId: string, staffTelegramId: number) => Promise<'removed' | 'already_removed' | 'not_found'>;
 }
 
 export type PublishedBotConfession = {
@@ -1046,6 +1048,40 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       tr(lang).replyToCommentPrompt(confessionTag(target.confession.confessionNumber, lang)),
       Markup.forceReply().placeholder(tr(lang).placeholders.comment),
     );
+  });
+
+  bot.action(/^cmrm:([0-9a-f-]{36})$/i, async (ctx) => {
+    if (!isStaff(ctx)) {
+      await ack(ctx, 'Staff only.', true);
+      return;
+    }
+    const commentId = ctx.match[1]!;
+    let outcome: 'removed' | 'already_removed' | 'not_found';
+    if (options.onRemoveCommentMedia) {
+      outcome = await options.onRemoveCommentMedia(commentId, ctx.from?.id ?? 0);
+    } else {
+      const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, status: true } });
+      if (!existing) outcome = 'not_found';
+      else if (existing.status === 'removed') outcome = 'already_removed';
+      else {
+        await prisma.comment.update({ where: { id: commentId }, data: { status: 'removed' } });
+        outcome = 'removed';
+      }
+    }
+    if (outcome === 'not_found') {
+      await ack(ctx, 'Comment not found.', true);
+      return;
+    }
+    await ack(ctx, outcome === 'already_removed' ? 'Already removed.' : 'Removed.');
+    try {
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [[Markup.button.callback('🗑 Removed', 'cmrm:done')]] });
+    } catch {
+      /* ignore if message can no longer be edited */
+    }
+  });
+
+  bot.action('cmrm:done', async (ctx) => {
+    await ack(ctx, 'Already removed.');
   });
 
   bot.action(/^confession:confirm(?::(.+))?$/, async (ctx) => {

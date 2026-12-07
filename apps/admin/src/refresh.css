@@ -2424,6 +2424,39 @@ a.user-handle:hover {
   overflow-wrap: anywhere;
 }
 
+.reply-media-link {
+  display: inline-block;
+  max-width: 320px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+}
+
+.reply-media-photo {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
+}
+
+.reply-media-voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.reply-media-audio {
+  max-width: 320px;
+  height: 38px;
+}
+
+.reply-media-dur {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-hint);
+}
+
 .reply-card[data-removed='true'] .reply-text {
   border-left-color: var(--hairline-strong);
   color: var(--tg-hint);

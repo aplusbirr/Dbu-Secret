@@ -65,7 +65,7 @@ import '../comments.css';
 
 async function compressPhoto(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
-  const max = 1080;
+  const max = 1600;
   const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -74,7 +74,19 @@ async function compressPhoto(file: File): Promise<string> {
   if (!ctx) throw new Error('no-canvas');
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
-  return canvas.toDataURL('image/jpeg', 0.72);
+  return canvas.toDataURL('image/jpeg', 0.78);
+}
+
+function parseDataUrl(url: string): { mime: string; data: string } | null {
+  const match = /^data:([^;,\s]+)(?:;[^,]*)?;base64,(.+)$/.exec(url);
+  if (!match?.[1] || !match[2]) return null;
+  return { mime: match[1].toLowerCase(), data: match[2] };
+}
+
+function preferredVoiceMime(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return undefined;
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type));
 }
 
 function clock(seconds: number): string {
@@ -141,6 +153,11 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
   const [voice, setVoice] = useState<{ url: string; seconds: number } | null>(null);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [micUnavailable, setMicUnavailable] = useState(() => (
+    typeof navigator === 'undefined'
+    || !navigator.mediaDevices?.getUserMedia
+    || typeof MediaRecorder === 'undefined'
+  ));
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -645,12 +662,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setMicUnavailable(true);
       setNote(t.micDenied);
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
+      const mimeType = preferredVoiceMime();
+      let rec: MediaRecorder;
+      try {
+        rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32000 });
+      } catch {
+        rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
       chunksRef.current = [];
       rec.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
@@ -658,8 +682,8 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
       rec.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         recorderRef.current = null;
-        const seconds = Math.max(1, Math.round((Date.now() - startedRef.current) / 1000));
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        const seconds = Math.max(1, Math.min(60, Math.round((Date.now() - startedRef.current) / 1000)));
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || 'audio/webm' });
         const reader = new FileReader();
         reader.onload = () => {
           setVoice({ url: String(reader.result), seconds });
@@ -679,6 +703,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
       }, 60000);
     } catch {
+      setMicUnavailable(true);
       setNote(t.micDenied);
       haptic('error');
     }
@@ -690,15 +715,20 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
 
   const send = async () => {
     const content = draft.trim();
-    // Photos and voice notes stay in demo threads until they can reach everyone.
-    const media = !demo
-      ? undefined
-      : photo
-        ? ({ kind: 'photo', url: photo } as const)
-        : voice
-          ? ({ kind: 'voice', url: voice.url, duration: voice.seconds } as const)
-          : undefined;
-    if ((!content && !media) || sending || content.length > COMMENT_MAX) return;
+    const localMedia = photo
+      ? ({ kind: 'photo', url: photo } as const)
+      : voice
+        ? ({ kind: 'voice', url: voice.url, duration: voice.seconds } as const)
+        : undefined;
+    const uploadMedia = photo
+      ? parseDataUrl(photo) ?? undefined
+      : voice
+        ? (() => {
+            const parsed = parseDataUrl(voice.url);
+            return parsed ? { ...parsed, seconds: voice.seconds } : undefined;
+          })()
+        : undefined;
+    if ((!content && !localMedia) || sending || content.length > COMMENT_MAX) return;
     setSending(true);
     setNote(null);
     const target = replyTo;
@@ -711,6 +741,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
           content,
           replyToId: target?.id,
           asConfessor: viewerIsAuthor ? postAsAuthor : undefined,
+          media: uploadMedia,
         });
         saved = { ...saved, createdAt: t.justNow };
       } else {
@@ -722,7 +753,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
           parentId: target ? target.parentId ?? target.id : undefined,
           replyToId: target?.id,
           asConfessor: postAsAuthor,
-          media,
+          media: localMedia,
         };
         appendComment(confession.id, local);
         saved = { ...local, createdAt: t.justNow, mine: !postAsAuthor, isLocal: true, likes: 0 };
@@ -1139,21 +1170,19 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
             </div>
           )}
 
-          {demo && (
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                void pickPhoto(file);
-              }}
-            />
-          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              void pickPhoto(file);
+            }}
+          />
 
-          {demo && (photo || voice || recording) && (
+          {(photo || voice || recording) && (
             <div className="comment-attach-preview">
               {photo && (
                 <span className="comment-thumb">
@@ -1183,17 +1212,15 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
 
           <div className="comment-input">
             {!canChooseName && <UserAvatar look={youLook} size="xs" className="cmt-input-avatar" />}
-            {demo && (
-              <button
-                className="comment-attach-btn"
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                aria-label={t.addPhoto}
-              >
-                <IconCamera width={18} height={18} />
-              </button>
-            )}
-            {demo && (
+            <button
+              className="comment-attach-btn"
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              aria-label={t.addPhoto}
+            >
+              <IconCamera width={18} height={18} />
+            </button>
+            {!micUnavailable && (
               <button
                 className={recording ? 'comment-attach-btn is-recording' : 'comment-attach-btn'}
                 type="button"

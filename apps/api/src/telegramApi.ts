@@ -1,5 +1,6 @@
 import { env } from './env.js';
-import type { MediaInfo, MediaMime } from './media.js';
+import type { MediaMime } from './media.js';
+import type { CommentMediaMime } from './commentMedia.js';
 
 /*
  * Calls to Telegram's Bot API shared by the admin alerts and the student
@@ -82,7 +83,9 @@ export function refusedByChat(answer: TelegramAnswer): boolean {
   return answer.error_code === 403 || /chat not found|PEER_ID_INVALID/i.test(answer.description ?? '');
 }
 
-const EXTENSIONS: Record<MediaMime, string> = {
+type AnyMime = MediaMime | CommentMediaMime;
+
+const EXTENSIONS: Record<AnyMime, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
@@ -90,24 +93,27 @@ const EXTENSIONS: Record<MediaMime, string> = {
   'video/mp4': 'mp4',
   'video/webm': 'webm',
   'video/quicktime': 'mov',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
 };
 
-type UploadMethod = { method: 'sendPhoto' | 'sendVideo' | 'sendAnimation' | 'sendDocument'; field: string };
+type UploadMethod = { method: 'sendPhoto' | 'sendVideo' | 'sendAnimation' | 'sendVoice' | 'sendDocument'; field: string };
 
 const AS_DOCUMENT: UploadMethod = { method: 'sendDocument', field: 'document' };
 
-function preferredMethod(mime: MediaMime): UploadMethod {
+function preferredMethod(mime: AnyMime): UploadMethod {
   if (mime === 'image/gif') return { method: 'sendAnimation', field: 'animation' };
   if (mime.startsWith('image/')) return { method: 'sendPhoto', field: 'photo' };
-  // Telegram plays MP4 (and usually MOV) inline; other formats arrive as a file.
-  if (mime === 'video/webm') return AS_DOCUMENT;
+  if (mime === 'audio/ogg' || mime === 'audio/mp4') return { method: 'sendVoice', field: 'voice' };
+  if (mime === 'audio/webm' || mime === 'video/webm') return AS_DOCUMENT;
   return { method: 'sendVideo', field: 'video' };
 }
 
 function fileIdOf(result: Record<string, unknown> | undefined): string | null {
   const sizes = result?.photo as Array<{ file_id?: string }> | undefined;
   const single = (key: string) => (result?.[key] as { file_id?: string } | undefined)?.file_id;
-  return sizes?.at(-1)?.file_id ?? single('video') ?? single('animation') ?? single('document') ?? null;
+  return sizes?.at(-1)?.file_id ?? single('video') ?? single('animation') ?? single('voice') ?? single('document') ?? null;
 }
 
 /**
@@ -118,13 +124,13 @@ export type AttachmentResult = 'sent' | 'chat-refused' | 'not-sent' | 'file-refu
 
 /** One attachment sent to many chats: it is uploaded once, then sent from Telegram's copy. */
 export class ReusableAttachment {
-  private readonly file: { bytes: Buffer; info: MediaInfo };
+  private readonly file: { bytes: Buffer; info: { mime: AnyMime; seconds?: number } };
   private readonly fileName: string;
   private readonly logTag: string;
   private copy: { via: UploadMethod; fileId: string } | null = null;
 
   /** `name` is the file name people see, without the extension. */
-  constructor(file: { bytes: Buffer; info: MediaInfo }, name: string, logTag: string) {
+  constructor(file: { bytes: Buffer; info: { mime: AnyMime; seconds?: number } }, name: string, logTag: string) {
     this.file = file;
     this.fileName = `${name}.${EXTENSIONS[file.info.mime] ?? 'bin'}`;
     this.logTag = logTag;
@@ -158,6 +164,7 @@ export class ReusableAttachment {
       form.append('parse_mode', 'HTML');
       if (keyboard) form.append('reply_markup', JSON.stringify(keyboard));
       if (via.method === 'sendVideo') form.append('supports_streaming', 'true');
+      if (via.method === 'sendVoice' && this.file.info.seconds) form.append('duration', String(this.file.info.seconds));
       const answer = await callTelegram(via.method, form, 60_000, this.logTag);
       if (answer.ok) {
         const fileId = fileIdOf(answer.result);

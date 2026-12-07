@@ -1,9 +1,11 @@
 import { FastifyPluginAsync } from 'fastify';
+import { prisma } from '@dbu/database';
 import { env } from '../env.js';
 import { createBot, databaseStorage, syncBotMenu } from '@dbu/bot';
 import { inBackground } from '../background.js';
 import { notifyAdminsNewSubmission, notifyNewConfessionToUsers } from '../notify.js';
 import { notifyCommentActivity } from '../commentNotices.js';
+import { removeCommentMedia } from '../commentMedia.js';
 
 let botInstance: ReturnType<typeof createBot> | null = null;
 
@@ -25,6 +27,23 @@ function getBot() {
       // A comment made in the bot chat tells the confessor, or the writer of the comment it answers.
       onCommentPosted: (commentId) => {
         inBackground(notifyCommentActivity(commentId));
+      },
+      onRemoveCommentMedia: async (commentId) => {
+        const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, status: true } });
+        if (!existing) return 'not_found';
+        if (existing.status === 'removed') return 'already_removed';
+        await prisma.$transaction(async (tx) => {
+          await tx.comment.update({ where: { id: commentId }, data: { status: 'removed' } });
+          await tx.auditLog.create({
+            data: {
+              action: 'remove_comment_from_telegram',
+              entity: 'comment',
+              entityId: commentId,
+            },
+          });
+        });
+        await removeCommentMedia(commentId).catch(() => undefined);
+        return 'removed';
       },
     });
     // Each server that starts the bot refreshes its command list, so Telegram's menu always matches

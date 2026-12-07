@@ -32,6 +32,13 @@ export interface ReplyTarget {
   asConfessor: boolean;
 }
 
+export interface ReplyMedia {
+  kind: 'photo' | 'voice';
+  mime?: string | null;
+  seconds?: number | null;
+  url: string;
+}
+
 export interface AdminReply {
   id: string;
   content: string;
@@ -40,6 +47,8 @@ export interface AdminReply {
   commenter: Commenter | null;
   /* Posted under the "Author" name on the writer's own confession. */
   asConfessor?: boolean;
+  /* Optional photo or voice attachment on this reply. */
+  media?: ReplyMedia | null;
   /* The comment this answers; null for a comment on the post itself. */
   replyTo?: ReplyTarget | null;
   /* Present in the all-replies list; a History card already shows its own post. */
@@ -464,7 +473,18 @@ function ReplyCard({
           <span className="report-time">{relTime(reply.createdAt, am)}</span>
         </div>
         {reply.replyTo && <ReplyContext replyTo={reply.replyTo} lang={lang} />}
-        <p className="reply-text">{reply.content}</p>
+        {reply.content && <p className="reply-text">{reply.content}</p>}
+        {reply.media?.kind === 'photo' && (
+          <a className="reply-media-link" href={reply.media.url} target="_blank" rel="noopener noreferrer">
+            <img className="reply-media-photo" src={reply.media.url} alt={am ? 'የተያያዘ ፎቶ' : 'Comment photo'} loading="lazy" />
+          </a>
+        )}
+        {reply.media?.kind === 'voice' && (
+          <div className="reply-media-voice">
+            <audio className="reply-media-audio" controls preload="metadata" src={reply.media.url} />
+            {reply.media.seconds ? <span className="reply-media-dur">{reply.media.seconds}s</span> : null}
+          </div>
+        )}
       </section>
 
       <WhoReplied commenter={commenter} lang={lang} check={check} onCheck={onCheck} asConfessor={reply.asConfessor} />
