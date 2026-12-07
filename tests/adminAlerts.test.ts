@@ -319,6 +319,31 @@ describe('alerting admins', () => {
     expect(buttons[0]?.[0]?.text).toBe('👀 View in the app');
   });
 
+  it('hides the bot owner identity in alerts even when sent to other admins', async () => {
+    envMock.ADMIN_TELEGRAM_IDS = ['111', '222'];
+    const row = await prismaMock.confession.findUnique();
+    prismaMock.confession.findUnique.mockResolvedValueOnce({
+      ...row,
+      author: {
+        ...row.author,
+        telegramId: 111n,
+        telegramUsername: 'secret_owner',
+        telegramFirstName: 'Secret',
+        telegramLastName: 'Owner',
+      },
+    });
+
+    await alertAdminsNewConfession({ confessionId: ID, source: 'miniapp' });
+
+    const text = String(field(calls[0]!, 'text'));
+    expect(text).not.toContain('secret_owner');
+    expect(text).not.toContain('Secret Owner');
+    expect(text).not.toContain('111');
+    const markupStr = JSON.stringify(field(calls[0]!, 'reply_markup'));
+    expect(markupStr).not.toContain('mod:usr:');
+    expect(markupStr).not.toContain('mod:rep:');
+  });
+
   it('uploads the photo once, then reuses Telegram’s copy for the next admin', async () => {
     envMock.ADMIN_TELEGRAM_IDS = ['111', '222'];
     readMediaMock.mockResolvedValue({ bytes: PNG, info: { type: 'image', mime: 'image/png', size: PNG.length } });

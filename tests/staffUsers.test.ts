@@ -262,6 +262,23 @@ describe('GET /staff/users', () => {
       });
       expect(prismaMock.auditLog.createMany).toHaveBeenCalled();
     });
+
+    it('removes a single confession from cleanup and resolves its open reports', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.confession.findUnique.mockResolvedValue({ id: 'confession-9', status: 'published' });
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/staff/confessions/confession-9/remove',
+        headers,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ ok: true, id: 'confession-9', status: 'removed' });
+      expect(prismaMock.report.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { confessionId: 'confession-9', status: 'open' },
+      }));
+    });
   });
 
   it('marks Telegram accounts and keeps the status filter in every count', async () => {

@@ -1,4 +1,5 @@
 import { prisma } from '@dbu/database';
+import { isBotOwnerTelegramId } from './botAdmins.js';
 import { mediaForStaff } from './media.js';
 import { reactionsReceived } from './reactionStats.js';
 
@@ -86,13 +87,14 @@ async function authorSummaries(authorIds: string[], identify: boolean): Promise<
   ]);
   for (const user of users) {
     const telegram = user.telegramId > 0n;
+    const hiddenOwner = isBotOwnerTelegramId(user.telegramId);
     summaries.set(user.id, {
       source: telegram ? 'telegram' : 'web',
       joinedAt: user.createdAt.toISOString(),
       banned: user.isBanned,
       posts: tallies.get(user.id) ?? emptyTally(),
-      // Web visitors have nothing to identify them by.
-      ...(identify && telegram
+      // Web visitors have nothing to identify them by, and bot owners remain hidden from staff queues.
+      ...(identify && telegram && !hiddenOwner
         ? {
             identity: {
               userId: user.id,

@@ -16,7 +16,7 @@ import {
 } from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
 import { env } from '../env.js';
-import { readBotAdminsConfig, withBotAdminsLock, writeBotAdminsConfig } from '../botAdmins.js';
+import { botOwnerBigInts, isBotOwnerTelegramId, readBotAdminsConfig, withBotAdminsLock, writeBotAdminsConfig } from '../botAdmins.js';
 import { VISIBLE_COMMENT } from '../commentVisibility.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
 import { reactionsReceived } from '../reactionStats.js';
@@ -177,9 +177,20 @@ const commenterSelect = {
 
 type CommenterRow = Prisma.UserGetPayload<{ select: typeof commenterSelect }>;
 
-/** Who wrote a reply, as admins see it. Only Telegram-verified accounts get a name, @username and ID. */
+/** Who wrote a reply, as admins see it. Only Telegram-verified accounts get a name, @username and ID; bot owners stay hidden. */
 function commenterView(author: CommenterRow | null) {
   if (!author) return null;
+  if (isBotOwnerTelegramId(author.telegramId)) {
+    return {
+      id: author.id,
+      alias: author.alias,
+      name: null,
+      username: null,
+      telegramId: null,
+      kind: 'web' as const,
+      isBanned: author.isBanned,
+    };
+  }
   const telegram = author.telegramId > 0n;
   return {
     id: author.id,
@@ -250,7 +261,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       prisma.confession.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        take: 10,
+        take: 30,
         select: {
           id: true,
           confessionNumber: true,
@@ -391,17 +402,30 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send(errorShape('validation_error', 'Search text must be 64 characters or fewer.'));
     }
 
+    const ownerIds = actor.role !== 'super_admin' ? botOwnerBigInts() : [];
+    const nonOwnerAuthor: Prisma.UserWhereInput | null = ownerIds.length > 0 ? { telegramId: { notIn: ownerIds } } : null;
+
+    if (userId && nonOwnerAuthor) {
+      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { telegramId: true } });
+      if (targetUser && isBotOwnerTelegramId(targetUser.telegramId)) {
+        return { items: [], total: 0, page, pageSize: PAGE_SIZE };
+      }
+    }
+
     const searchWhere: Prisma.CommentWhereInput = !search
       ? {}
       : (() => {
           const text = search.replace(/^@/, '');
+          const identityGuard = (field: Prisma.UserWhereInput): Prisma.CommentWhereInput => ({
+            author: nonOwnerAuthor ? { AND: [field, nonOwnerAuthor] } : field,
+          });
           const or: Prisma.CommentWhereInput[] = [
             { content: { contains: search, mode: 'insensitive' } },
             { confession: { content: { contains: search, mode: 'insensitive' } } },
             { author: { alias: { contains: text, mode: 'insensitive' } } },
-            { author: { telegramUsername: { contains: text, mode: 'insensitive' } } },
-            { author: { telegramFirstName: { contains: text, mode: 'insensitive' } } },
-            { author: { telegramLastName: { contains: text, mode: 'insensitive' } } },
+            identityGuard({ telegramUsername: { contains: text, mode: 'insensitive' } }),
+            identityGuard({ telegramFirstName: { contains: text, mode: 'insensitive' } }),
+            identityGuard({ telegramLastName: { contains: text, mode: 'insensitive' } }),
           ];
           const numMatch = /^#?(\d{1,9})$/.exec(search);
           if (numMatch) {
@@ -411,7 +435,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
             }
           }
           if (/^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n) {
-            or.push({ author: { telegramId: BigInt(search) } });
+            or.push(identityGuard({ telegramId: BigInt(search) }));
           }
           return { OR: or };
         })();
@@ -534,7 +558,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/users', async (req, reply) => {
-    if (!(await activeAdmin(req, reply, false, true))) return reply;
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const ownerIds = actor.role !== 'super_admin' ? botOwnerBigInts() : [];
+    const ownerFilter: Prisma.UserWhereInput | null = ownerIds.length > 0 ? { telegramId: { notIn: ownerIds } } : null;
     const query = (req.query ?? {}) as { search?: string; status?: string; kind?: string; page?: string };
     const search = query.search?.trim() ?? '';
     const status = query.status ?? 'all';
@@ -558,7 +585,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const statusWhere: Prisma.UserWhereInput = status === 'all' ? {} : { isBanned: status === 'banned' };
     // A Telegram ID finds that one account, whichever kind is selected. Other text
     // matches the @username or name Telegram signed, so it only finds Telegram accounts.
-    const where: Prisma.UserWhereInput = !search
+    const baseWhere: Prisma.UserWhereInput = !search
       ? { ...kindFilter(kind), ...statusWhere }
       : numeric
         ? { telegramId: BigInt(search), ...statusWhere }
@@ -571,6 +598,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
               { telegramLastName: { contains: text, mode: 'insensitive' } },
             ],
           };
+    const where: Prisma.UserWhereInput = ownerFilter ? { AND: [baseWhere, ownerFilter] } : baseWhere;
+    const telegramCountWhere: Prisma.UserWhereInput = ownerFilter
+      ? { AND: [{ ...kindFilter('telegram'), ...statusWhere }, ownerFilter] }
+      : { ...kindFilter('telegram'), ...statusWhere };
     const [total, users, telegram, web] = await Promise.all([
       prisma.user.count({ where }),
       prisma.user.findMany({
@@ -594,7 +625,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           },
         },
       }),
-      prisma.user.count({ where: { ...kindFilter('telegram'), ...statusWhere } }),
+      prisma.user.count({ where: telegramCountWhere }),
       prisma.user.count({ where: { ...kindFilter('web'), ...statusWhere } }),
     ]);
     const userIds = users.map((user) => user.id);
@@ -633,7 +664,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (!actor) return reply;
     const { id } = req.params as { id: string };
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true } });
-    if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    if (!user || (isBotOwnerTelegramId(user.telegramId) && actor.role !== 'super_admin')) {
+      return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    }
     if (user.telegramId <= 0n) {
       return reply
         .status(409)
@@ -671,7 +704,9 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         .send(errorShape('validation_error', `Write a message of 1 to ${STAFF_MESSAGE_MAX} characters.`));
     }
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true, language: true } });
-    if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    if (!user || (isBotOwnerTelegramId(user.telegramId) && actor.role !== 'super_admin')) {
+      return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    }
     if (user.telegramId <= 0n) {
       return reply
         .status(409)
@@ -696,10 +731,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send(errorShape('validation_error', 'Choose whether the sender should be banned.'));
     }
     const banned = body.banned;
-    const confession = await prisma.confession.findUnique({ where: { id }, select: { authorId: true } });
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: { authorId: true, author: { select: { telegramId: true } } },
+    });
     if (!confession) return reply.status(404).send(errorShape('not_found', 'That confession no longer exists.'));
     const authorId = confession.authorId;
-    if (!authorId) {
+    if (!authorId || isBotOwnerTelegramId(confession.author?.telegramId)) {
       return reply.status(409).send(errorShape('no_sender', 'This confession has no sender account on record.'));
     }
     await prisma.$transaction(async (tx) => {
@@ -727,8 +765,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     // activeAdmin has already answered with 401 or 403.
     if (!actor) return reply;
 
-    const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, telegramId: true } });
     if (!user) return reply.status(404).send(errorShape('not_found', 'User not found.'));
+    if (isBotOwnerTelegramId(user.telegramId)) {
+      return actor.role === 'super_admin'
+        ? reply.status(403).send(errorShape('protected_account', 'That account cannot be banned.'))
+        : reply.status(404).send(errorShape('not_found', 'User not found.'));
+    }
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { isBanned: banned } });
       await tx.auditLog.create({
@@ -948,9 +991,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const actor = await activeAdmin(req, reply, false, true);
     if (!actor) return reply;
     const config = await readBotAdminsConfig();
+    const visibleAdmins = actor.role === 'super_admin'
+      ? config.admins
+      : config.admins.filter((item) => !isBotOwnerTelegramId(item.telegramId));
     return {
-      rootIds: rootBotIds(),
-      admins: config.admins,
+      // Bot owner Telegram IDs remain hidden from the console and API responses.
+      rootIds: [],
+      admins: visibleAdmins,
       botUsername: botUsername(),
     };
   });
@@ -1014,7 +1061,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     }
 
     if (rootBotIds().includes(resolvedId)) {
-      return reply.status(409).send(errorShape('protected_account', 'This Telegram account is already a root bot admin in the server configuration.'));
+      return reply.status(409).send(errorShape('protected_account', 'That Telegram account cannot be managed here.'));
     }
 
     if (!resolvedLabel || !resolvedUsername) {
@@ -1061,9 +1108,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       if (current.admins.length >= BOT_ADMIN_MAX) {
         return { error: 'limit_reached' as const };
       }
+      const actorName = actor.role === 'super_admin' ? 'Bot System' : actor.username;
       const created: BotAdminRecord = {
         ...validated.value,
-        addedBy: actor.username,
+        addedBy: actorName,
         addedAt: new Date().toISOString(),
       };
       await writeBotAdminsConfig(tx, { admins: [...current.admins, created] });
@@ -1083,9 +1131,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     let welcomeDelivered = false;
     if (body.sendWelcome !== false) {
       const roleWord = outcome.created.role === 'admin' ? 'Bot Admin' : 'Bot Moderator';
+      const byText = actor.role === 'super_admin' ? 'the Staff Console' : actor.username;
       const welcome = await sendStaffMessage(
         BigInt(outcome.created.telegramId),
-        `You have been added as a ${roleWord} for DBU Secret by ${actor.username}. Open /admin in this chat to access the staff console and moderation alerts.`,
+        `You have been added as a ${roleWord} for DBU Secret by ${byText}. Open /admin in this chat to access the staff console and moderation alerts.`,
         'en',
       ).catch(() => ({ delivered: false as const }));
       welcomeDelivered = welcome.delivered;
@@ -1103,7 +1152,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send(errorShape('validation_error', 'Invalid Telegram ID.'));
     }
     if (rootBotIds().includes(telegramId)) {
-      return reply.status(403).send(errorShape('protected_account', 'Root bot admins configured in the environment cannot be modified here.'));
+      return reply.status(403).send(errorShape('protected_account', 'That Telegram account cannot be modified here.'));
     }
 
     const body = (req.body ?? {}) as {
@@ -1183,7 +1232,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send(errorShape('validation_error', 'Invalid Telegram ID.'));
     }
     if (rootBotIds().includes(telegramId)) {
-      return reply.status(403).send(errorShape('protected_account', 'Root bot admins configured in the environment cannot be removed here.'));
+      return reply.status(403).send(errorShape('protected_account', 'That Telegram account cannot be removed here.'));
     }
 
     const outcome = await withBotAdminsLock(async (tx, current) => {
@@ -1222,6 +1271,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const token = randomBytes(16).toString('base64url');
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
+    const inviteCreator = actor.role === 'super_admin' ? 'Bot System' : actor.username;
     await prisma.$transaction(async (tx) => {
       await tx.botSession.upsert({
         where: { key: `session:admin-invite:${token}` },
@@ -1230,7 +1280,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           data: {
             role,
             label,
-            createdBy: actor.username,
+            createdBy: inviteCreator,
             createdAt: new Date().toISOString(),
           },
           expiresAt,
@@ -1239,7 +1289,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
           data: {
             role,
             label,
-            createdBy: actor.username,
+            createdBy: inviteCreator,
             createdAt: new Date().toISOString(),
           },
           expiresAt,
@@ -1270,12 +1320,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const config = await readBotAdminsConfig();
     const isRoot = rootBotIds().includes(telegramId);
     const existing = config.admins.find((item) => item.telegramId === telegramId);
-    if (!isRoot && !existing) {
+    if (!existing && (!isRoot || actor.role !== 'super_admin')) {
       return reply.status(404).send(errorShape('not_found', 'Bot admin not found.'));
     }
+    const senderLabel = actor.role === 'super_admin' ? 'Staff Console' : actor.username;
     const delivery = await sendStaffMessage(
       BigInt(telegramId),
-      `Test alert from ${actor.username}: your Telegram bot admin notifications are active. Tap /admin to open the Staff Console.`,
+      `Test alert from ${senderLabel}: your Telegram bot admin notifications are active. Tap /admin to open the Staff Console.`,
       'en',
     );
     return delivery;

@@ -300,9 +300,15 @@ function miniAppUrl(): string {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
 
-/** Telegram IDs from env (Root bot admins). */
+/** Telegram IDs from env (Root bot owners — kept hidden from non-owners). */
 function adminTelegramIds(): string[] {
   return envAdminTelegramIds();
+}
+
+function isOwnerTelegramId(telegramId: bigint | string | number | null | undefined): boolean {
+  if (telegramId === null || telegramId === undefined) return false;
+  const raw = String(telegramId).trim();
+  return raw ? adminTelegramIds().includes(raw) : false;
 }
 
 function adminConsoleUrl(params: Record<string, string> = {}): string {
@@ -323,9 +329,13 @@ async function staffConsole(openedFromMenu: boolean, role: ResolvedBotStaffRole 
     readAutoPublish(),
     readBotAdmins(),
   ]);
-  const envIds = adminTelegramIds();
-  const activeBotAdmins = resolveBotAlertRecipients(envIds, botAdminsConfig).length;
-  const totalBotAdmins = new Set([...envIds, ...botAdminsConfig.admins.map((a) => a.telegramId)]).size;
+  const envIds = role === 'root' ? adminTelegramIds() : [];
+  const visibleAdmins = role === 'root'
+    ? botAdminsConfig.admins
+    : botAdminsConfig.admins.filter((a) => !isOwnerTelegramId(a.telegramId));
+  const filteredConfig = { ...botAdminsConfig, admins: visibleAdmins };
+  const activeBotAdmins = resolveBotAlertRecipients(envIds, filteredConfig).length;
+  const totalBotAdmins = new Set([...envIds, ...visibleAdmins.map((a) => a.telegramId)]).size;
   const canManageBotAdmins = role === 'root' || role === 'admin';
 
   const open = (label: string, section: string) => Markup.button.url(label, adminConsoleUrl({ section }));
@@ -774,29 +784,23 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
   }
 
   async function renderBotAdminsList(callerRole: ResolvedBotStaffRole) {
-    const envIds = adminTelegramIds();
+    const envIds = callerRole === 'root' ? adminTelegramIds() : [];
     const config = await readBotAdmins();
-    const activeCount = resolveBotAlertRecipients(envIds, config).length;
+    const visibleAdmins = callerRole === 'root'
+      ? config.admins
+      : config.admins.filter((admin) => !isOwnerTelegramId(admin.telegramId));
+    const activeCount = resolveBotAlertRecipients(envIds, { ...config, admins: visibleAdmins }).length;
 
     const lines: string[] = [
       '👑 <b>Bot Admins &amp; Support Team</b>',
       `<i>${activeCount} active ${activeCount === 1 ? 'admin' : 'admins'} receiving Telegram alerts</i>`,
       '',
-      '<b>Root admins (server env)</b>',
+      `<b>Added bot admins (${visibleAdmins.length}/${BOT_ADMIN_MAX})</b>`,
     ];
-    if (envIds.length === 0) {
-      lines.push('· <i>None configured in ADMIN_TELEGRAM_IDS</i>');
-    } else {
-      for (const id of envIds) {
-        lines.push(`· 🔒 <code>${escapeHtml(id)}</code> · Root`);
-      }
-    }
-
-    lines.push('', `<b>Added bot admins (${config.admins.length}/${BOT_ADMIN_MAX})</b>`);
-    if (config.admins.length === 0) {
+    if (visibleAdmins.length === 0) {
       lines.push('· <i>No added bot admins yet. Tap “Add bot admin” or create an invite link below.</i>');
     } else {
-      for (const admin of config.admins) {
+      for (const admin of visibleAdmins) {
         const statusDot = admin.isActive ? '🟢' : '⏸';
         const roleWord = admin.role === 'admin' ? 'Admin' : 'Moderator';
         const handle = admin.username ? ` (@${escapeHtml(admin.username)})` : '';
@@ -812,7 +816,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         Markup.button.callback('🔗 Invite link', 'admins:invite'),
       ],
     ];
-    for (const admin of config.admins.slice(0, 20)) {
+    for (const admin of visibleAdmins.slice(0, 20)) {
       const canManage = callerRole === 'root' || admin.role === 'moderator';
       if (!canManage) continue;
       const dot = admin.isActive ? '🟢' : '⏸';
@@ -840,7 +844,9 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       `<b>Role:</b> ${roleLabel}`,
       `<b>Status:</b> ${statusLabel}`,
       `<b>Alerts:</b> 📝 Confessions ${admin.alerts.confessions ? 'On' : 'Off'} · 🚩 Reports ${admin.alerts.reports ? 'On' : 'Off'} · 📷 Media ${admin.alerts.commentMedia ? 'On' : 'Off'}`,
-      admin.addedBy ? `<b>Added by:</b> ${escapeHtml(admin.addedBy)}` : '',
+      callerRole === 'root' && admin.addedBy && admin.addedBy !== 'Bot System'
+        ? `<b>Added by:</b> ${escapeHtml(admin.addedBy)}`
+        : '',
     ].filter(Boolean);
 
     const rows: ReturnType<typeof Markup.button.callback>[][] = [
@@ -1069,7 +1075,9 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     if (access.envIds.includes(candidate.telegramId)) {
       ctx.session.addBotAdmin = undefined;
       await ctx.reply(
-        `🔒 <code>${escapeHtml(candidate.telegramId)}</code> is already a Root Admin in the server environment.`,
+        access.role === 'root'
+          ? `🔒 <code>${escapeHtml(candidate.telegramId)}</code> is already a Root Admin in the server environment.`
+          : '⚠️ That Telegram account cannot be added as a bot admin.',
         {
           parse_mode: 'HTML',
           ...Markup.inlineKeyboard([[Markup.button.callback('👑 Bot admins', 'admins:list')]]),
@@ -1081,6 +1089,16 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const existing = access.config.admins.find((item) => item.telegramId === candidate.telegramId);
     if (existing) {
       ctx.session.addBotAdmin = undefined;
+      if (isOwnerTelegramId(existing.telegramId) && access.role !== 'root') {
+        await ctx.reply(
+          '⚠️ That Telegram account cannot be added as a bot admin.',
+          {
+            parse_mode: 'HTML',
+            ...Markup.inlineKeyboard([[Markup.button.callback('👑 Bot admins', 'admins:list')]]),
+          },
+        );
+        return;
+      }
       const canManage = access.role === 'root' || existing.role === 'moderator';
       await ctx.reply(
         `ℹ️ <b>${escapeHtml(existing.label)}</b> (<code>${escapeHtml(existing.telegramId)}</code>) is already listed as <b>${existing.role === 'admin' ? 'Admin' : 'Moderator'}</b>.`,
@@ -1232,7 +1250,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       const token = startPayload.slice(4).trim();
       const invite = token ? await inviteStore.get(`admin-invite:${token}`) : undefined;
       if (!invite || (invite.role !== 'admin' && invite.role !== 'moderator')) {
-        await ctx.reply('⚠️ This admin invite link is invalid or has expired. Ask a Root/Bot Admin for a new one.');
+        await ctx.reply('⚠️ This admin invite link is invalid or has expired. Ask a Bot Admin for a new one.');
         await showWelcome(ctx, lang);
         return;
       }
@@ -1268,7 +1286,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         addedBy: invite.createdBy ?? 'invite',
       });
       if (saved.status === 'limit_reached') {
-        await ctx.reply('⚠️ The maximum number of bot admins has been reached. Contact a Root Admin.');
+        await ctx.reply('⚠️ The maximum number of bot admins has been reached. Contact an administrator.');
         await showWelcome(ctx, lang);
         return;
       }
@@ -1439,7 +1457,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return;
     }
     if (requestedRole === 'admin' && access.role !== 'root') {
-      await ack(ctx, 'Only Root Admins can grant full Admin access.', true);
+      await ack(ctx, 'Only super admins can grant full Admin access.', true);
       return;
     }
     const pending = ctx.session.addBotAdmin;
@@ -1450,7 +1468,9 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return;
     }
 
-    const addedBy = ctx.from ? formatDisplayName(ctx.from) : 'admin';
+    const addedBy = access.role === 'root'
+      ? 'Bot System'
+      : ctx.from ? formatDisplayName(ctx.from) : 'admin';
     const saved = await saveNewBotAdmin({
       telegramId: pending.target.telegramId,
       label: pending.target.label,
@@ -1535,16 +1555,18 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return;
     }
     if (role === 'admin' && access.role !== 'root') {
-      await ack(ctx, 'Only Root Admins can create Admin invites.', true);
+      await ack(ctx, 'Only super admins can create Admin invites.', true);
       return;
     }
 
     const token = randomBytes(16).toString('base64url');
-    const createdBy = ctx.from ? formatDisplayName(ctx.from) : 'admin';
+    const createdBy = access.role === 'root'
+      ? 'Bot System'
+      : ctx.from ? formatDisplayName(ctx.from) : 'admin';
     await inviteStore.set(`admin-invite:${token}`, {
       role,
       createdBy,
-      createdByTelegramId: ctx.from ? String(ctx.from.id) : null,
+      createdByTelegramId: access.role === 'root' ? null : ctx.from ? String(ctx.from.id) : null,
       createdAt: new Date().toISOString(),
     });
 
@@ -1582,7 +1604,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       await show(ctx, screen.text, screen.keyboard, 'HTML');
       return;
     }
-    if (access.role !== 'root' && target.role === 'admin') {
+    if (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId))) {
       const screen = await renderBotAdminsList(access.role);
       await show(ctx, screen.text, screen.keyboard, 'HTML');
       return;
@@ -1600,7 +1622,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const targetId = ctx.match[1]!;
     const updated = await mutateBotAdmins((current) => {
       const target = current.admins.find((item) => item.telegramId === targetId);
-      if (!target || (access.role !== 'root' && target.role === 'admin')) {
+      if (!target || (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId)))) {
         return { result: null };
       }
       const nextItem: BotAdminRecord = { ...target, isActive: !target.isActive };
@@ -1658,7 +1680,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const kind = ctx.match[2] as keyof BotAdminAlerts;
     const updated = await mutateBotAdmins((current) => {
       const target = current.admins.find((item) => item.telegramId === targetId);
-      if (!target || (access.role !== 'root' && target.role === 'admin')) {
+      if (!target || (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId)))) {
         return { result: null };
       }
       const nextItem: BotAdminRecord = {
@@ -1687,7 +1709,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     if (!access.isStaff || (access.role !== 'root' && access.role !== 'admin')) return;
     const targetId = ctx.match[1]!;
     const target = access.config.admins.find((item) => item.telegramId === targetId);
-    if (!target || (access.role !== 'root' && target.role === 'admin')) return;
+    if (!target || (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId)))) return;
     await show(
       ctx,
       `🗑 <b>Remove ${escapeHtml(target.label)}?</b>\n\nID: <code>${escapeHtml(target.telegramId)}</code>\nThey will immediately lose bot staff access and alerts.`,
@@ -1710,7 +1732,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const targetId = ctx.match[1]!;
     const removed = await mutateBotAdmins((current) => {
       const target = current.admins.find((item) => item.telegramId === targetId);
-      if (!target || (access.role !== 'root' && target.role === 'admin')) {
+      if (!target || (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId)))) {
         return { result: false };
       }
       return {
@@ -1867,11 +1889,13 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     }
     const targetId = ctx.match[1]!;
     const target = access.config.admins.find((item) => item.telegramId === targetId);
-    if (!target || (access.role !== 'root' && target.role === 'admin')) {
+    if (!target || (access.role !== 'root' && (target.role === 'admin' || isOwnerTelegramId(target.telegramId)))) {
       await ack(ctx, 'Not allowed or not found.', true);
       return;
     }
-    const sender = ctx.from ? formatDisplayName(ctx.from) : 'Admin';
+    const sender = access.role === 'root'
+      ? 'Staff Console'
+      : ctx.from ? formatDisplayName(ctx.from) : 'Admin';
     try {
       await ctx.telegram.sendMessage(
         target.telegramId,
@@ -1962,7 +1986,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     await bot.telegram.sendMessage(String(input.telegramId), text, extra).catch(() => undefined);
   }
 
-  async function buildQueueScreen() {
+  async function buildQueueScreen(role: ResolvedBotStaffRole = 'root') {
     const items = await prisma.confession.findMany({
       where: { status: { in: ['pending', 'under_review', 'revision_requested'] } },
       orderBy: { createdAt: 'asc' },
@@ -1974,6 +1998,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         status: true,
         createdAt: true,
         authorId: true,
+        author: { select: { telegramId: true } },
         category: { select: { nameEn: true } },
       },
     });
@@ -1988,6 +2013,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const first = items[0]!;
     const excerpt = escapeHtml(Array.from(first.content.trim()).slice(0, 600).join(''));
     const more = Array.from(first.content.trim()).length > 600 ? '…' : '';
+    const hideAuthorButton = role !== 'root' && isOwnerTelegramId(first.author?.telegramId);
     const text = [
       `📋 <b>Review Queue</b> · ${items.length} waiting`,
       `<b>Ref</b> <code>${first.id.slice(0, 6).toUpperCase()}</code> · ${escapeHtml(first.category?.nameEn ?? 'Other')} · ${first.language.toUpperCase()}`,
@@ -1999,7 +2025,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         Markup.button.callback('✅ Approve', `mod:pub:${first.id}`),
         Markup.button.callback('❌ Reject', `mod:rej:${first.id}`),
       ],
-      ...(first.authorId ? [[Markup.button.callback('👤 Author’s account', `mod:usr:${first.authorId}`)]] : []),
+      ...(first.authorId && !hideAuthorButton ? [[Markup.button.callback('👤 Author’s account', `mod:usr:${first.authorId}`)]] : []),
       [
         Markup.button.callback('🔄 Refresh', 'mod:q'),
         Markup.button.callback('✖️ Close', 'mod:close'),
@@ -2061,7 +2087,13 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       readAutoPublish(),
       readBotAdmins(),
     ]);
-    const activeAdmins = resolveBotAlertRecipients(adminTelegramIds(), adminsConfig).length;
+    const visibleAdmins = role === 'root'
+      ? adminsConfig.admins
+      : adminsConfig.admins.filter((a) => !isOwnerTelegramId(a.telegramId));
+    const activeAdmins = resolveBotAlertRecipients(
+      role === 'root' ? adminTelegramIds() : [],
+      { ...adminsConfig, admins: visibleAdmins },
+    ).length;
     const canToggleAutoPost = role === 'root' || role === 'admin';
     const text = [
       '📊 <b>DBU Secret · Live Overview</b>',
@@ -2129,10 +2161,13 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
 
     const openReports = await prisma.report.count({ where: { confessionId: id, status: 'open' } }).catch(() => 0);
 
+    const hideAuthorButtons = access.role !== 'root' && isOwnerTelegramId(confession.author?.telegramId);
+    const visibleAuthorId = hideAuthorButtons ? null : confession.authorId;
+
     if (confession.status === 'published' && confession.confessionNumber) {
       await ack(ctx, `Already published as #${confession.confessionNumber}.`);
       await ctx.editMessageReplyMarkup(
-        publishedAlertMarkup(id, confession.confessionNumber, confession.authorId, openReports),
+        publishedAlertMarkup(id, confession.confessionNumber, visibleAuthorId, openReports),
       ).catch(() => undefined);
       return;
     }
@@ -2203,7 +2238,7 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
 
     await ack(ctx, `✅ Approved & published as #${assignedNumber}!`);
     await ctx.editMessageReplyMarkup(
-      publishedAlertMarkup(id, assignedNumber, confession.authorId, openReports),
+      publishedAlertMarkup(id, assignedNumber, visibleAuthorId, openReports),
     ).catch(() => undefined);
   });
 
@@ -2385,19 +2420,25 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
     const id = ctx.match[1]!;
     await ack(ctx);
     const [confession, waiting, openReports] = await Promise.all([
-      prisma.confession.findUnique({ where: { id }, select: { status: true, confessionNumber: true, authorId: true } }),
+      prisma.confession.findUnique({
+        where: { id },
+        select: { status: true, confessionNumber: true, authorId: true, author: { select: { telegramId: true } } },
+      }),
       prisma.confession.count({ where: { status: { in: ['pending', 'under_review', 'revision_requested'] } } }),
       prisma.report.count({ where: { status: 'open' } }),
     ]);
     if (!confession) return;
+    const visibleAuthorId = access.role !== 'root' && isOwnerTelegramId(confession.author?.telegramId)
+      ? null
+      : confession.authorId;
     if (confession.status === 'published' && confession.confessionNumber) {
       await ctx.editMessageReplyMarkup(
-        publishedAlertMarkup(id, confession.confessionNumber, confession.authorId, openReports),
+        publishedAlertMarkup(id, confession.confessionNumber, visibleAuthorId, openReports),
       ).catch(() => undefined);
       return;
     }
     await ctx.editMessageReplyMarkup(
-      pendingAlertMarkup(id, confession.authorId, waiting, openReports),
+      pendingAlertMarkup(id, visibleAuthorId, waiting, openReports),
     ).catch(() => undefined);
   });
 
@@ -2450,8 +2491,8 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
         _count: { select: { confessions: true, comments: true } },
       },
     });
-    if (!user) {
-      await ack(ctx, 'User not found.', true);
+    if (!user || (isOwnerTelegramId(user.telegramId) && access.role !== 'root')) {
+      await ack(ctx, 'Account details unavailable.', true);
       return;
     }
     await ack(ctx);
@@ -2485,9 +2526,9 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return;
     }
     const userId = ctx.match[1]!;
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, isBanned: true } });
-    if (!user) {
-      await ack(ctx, 'User not found.', true);
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, telegramId: true, isBanned: true } });
+    if (!user || isOwnerTelegramId(user.telegramId)) {
+      await ack(ctx, user ? 'Protected account.' : 'User not found.', true);
       return;
     }
     const nextBanned = !user.isBanned;
@@ -2516,6 +2557,17 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
       return;
     }
     const userId = ctx.match[1]!;
+    if (access.role !== 'root') {
+      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { telegramId: true } }).catch(() => null);
+      if (targetUser && isOwnerTelegramId(targetUser.telegramId)) {
+        await ack(ctx);
+        await ctx.reply(
+          '💬 <b>No visible replies from this user.</b>',
+          { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('✖️ Close', 'mod:close')]]) },
+        );
+        return;
+      }
+    }
     const comments = await prisma.comment.findMany({
       where: { authorId: userId, status: 'published' },
       orderBy: { createdAt: 'desc' },
@@ -2564,12 +2616,12 @@ export function createBot(token: string, options: BotOptions = {}): Telegraf<Ctx
 
   bot.action('mod:q', async (ctx) => {
     const access = await staffAccess(ctx);
-    if (!access.isStaff) {
+    if (!access.isStaff || !access.role) {
       await ack(ctx, 'Staff only.', true);
       return;
     }
     await ack(ctx);
-    const screen = await buildQueueScreen();
+    const screen = await buildQueueScreen(access.role);
     await ctx.reply(screen.text, { parse_mode: 'HTML', ...screen.keyboard });
   });
 

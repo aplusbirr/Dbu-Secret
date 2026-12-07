@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { TrashIcon } from './icons';
 import { API, AdminSearchField } from './shared';
 
 type Lang = 'en' | 'am';
@@ -15,7 +16,7 @@ interface CleanupFilters {
   to: string;
 }
 
-interface CleanupItem {
+export interface CleanupItem {
   id: string;
   confessionNumber: number | null;
   status: string;
@@ -24,13 +25,13 @@ interface CleanupItem {
   category: { nameEn: string; nameAm: string } | null;
 }
 
-interface CleanupCategory {
+export interface CleanupCategory {
   slug: string;
   nameEn: string;
   nameAm: string;
 }
 
-interface CleanupPreview {
+export interface CleanupPreview {
   count: number;
   items: CleanupItem[];
   categories: CleanupCategory[];
@@ -63,29 +64,50 @@ function dateLabel(value: string, am: boolean): string {
     : date.toLocaleDateString(am ? 'am-ET' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function isoDateDaysAgo(daysAgo: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - daysAgo);
+  return d.toISOString().slice(0, 10);
+}
+
+function sameFilters(a: CleanupFilters, b: CleanupFilters): boolean {
+  return (
+    a.status === b.status
+    && a.source === b.source
+    && a.category === b.category
+    && a.search === b.search
+    && a.month === b.month
+    && a.from === b.from
+    && a.to === b.to
+  );
+}
+
 export function CleanupSection({
   token,
   lang,
   onUnauthorized,
+  initialPreview = null,
 }: {
   token: string;
   lang: Lang;
   onUnauthorized: () => void;
+  initialPreview?: CleanupPreview | null;
 }) {
   const am = lang === 'am';
   const [filters, setFilters] = useState(INITIAL_FILTERS);
-  const [preview, setPreview] = useState<CleanupPreview | null>(null);
-  const [categories, setCategories] = useState<CleanupCategory[]>([]);
+  const [preview, setPreview] = useState<CleanupPreview | null>(initialPreview);
+  const [categories, setCategories] = useState<CleanupCategory[]>(initialPreview?.categories ?? []);
   const [loading, setLoading] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [confirmation, setConfirmation] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [bulkConfirmed, setBulkConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const loadPreview = useCallback(async (nextFilters: CleanupFilters) => {
+  const loadPreview = useCallback(async (nextFilters: CleanupFilters, keepMessage = false) => {
     setLoading(true);
     setError(null);
-    setSuccess(null);
+    if (!keepMessage) setSuccess(null);
     const params = new URLSearchParams();
     params.set('status', nextFilters.status);
     params.set('source', nextFilters.source);
@@ -107,7 +129,7 @@ export function CleanupSection({
       const nextPreview = body as CleanupPreview;
       setPreview(nextPreview);
       setCategories(nextPreview.categories);
-      setConfirmation('');
+      setBulkConfirmed(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not preview matching confessions.');
       setPreview(null);
@@ -119,12 +141,20 @@ export function CleanupSection({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadPreview(filters);
-    }, 280);
+    }, 260);
     return () => window.clearTimeout(timer);
   }, [filters, loadPreview]);
 
+  const applyFilters = (updater: (current: CleanupFilters) => CleanupFilters) => {
+    setFilters(updater);
+    setPreview(null);
+    setBulkConfirmed(false);
+    setError(null);
+    setSuccess(null);
+  };
+
   const updateFilter = (key: keyof CleanupFilters, value: string) => {
-    setFilters((current) => {
+    applyFilters((current) => {
       const next = { ...current, [key]: value };
       if (key === 'month' && value) {
         next.from = '';
@@ -134,17 +164,61 @@ export function CleanupSection({
       }
       return next;
     });
-    setPreview(null);
-    setConfirmation('');
+  };
+
+  const today = isoDateDaysAgo(0);
+  const weekAgo = isoDateDaysAgo(6);
+  const thisMonth = today.slice(0, 7);
+  const isToday = filters.from === today && filters.to === today && !filters.month;
+  const isWeek = filters.from === weekAgo && filters.to === today && !filters.month;
+  const isMonth = filters.month === thisMonth && !filters.from && !filters.to;
+  const hasCustomFilters = !sameFilters(filters, INITIAL_FILTERS);
+
+  const deleteSingleItem = async (item: CleanupItem) => {
+    if (deletingId || removing) return;
+    setDeletingId(item.id);
     setError(null);
     setSuccess(null);
+    const label = item.confessionNumber ? `#${item.confessionNumber}` : item.id.slice(0, 8);
+    try {
+      const response = await fetch(`${API}/staff/confessions/${encodeURIComponent(item.id)}/remove`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await response.json().catch(() => null);
+      if (response.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!response.ok || !body) throw new Error(body?.error?.message ?? `Delete failed (${response.status})`);
+      setBulkConfirmed(false);
+      let remainingVisible = 0;
+      let nextTotal = 0;
+      setPreview((current) => {
+        if (!current) return current;
+        const nextItems = current.items.filter((candidate) => candidate.id !== item.id);
+        remainingVisible = nextItems.length;
+        nextTotal = Math.max(0, current.count - 1);
+        return { ...current, count: nextTotal, items: nextItems };
+      });
+      const doneMessage = am ? `${label} ከህዝብ እይታ ተወግዷል።` : `Deleted ${label}.`;
+      setSuccess(doneMessage);
+      if (remainingVisible === 0 && nextTotal > 0) {
+        await loadPreview(filters, true);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not delete ${label}.`);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const removeMatches = async () => {
-    if (!preview || preview.count < 1 || confirmation !== `REMOVE ${preview.count}`) return;
+    if (!preview || preview.count < 1 || !bulkConfirmed) return;
     setRemoving(true);
     setError(null);
     setSuccess(null);
+    const confirmation = `REMOVE ${preview.count}`;
     try {
       const response = await fetch(`${API}/staff/confessions/cleanup/remove`, {
         method: 'POST',
@@ -161,10 +235,10 @@ export function CleanupSection({
         return;
       }
       if (!response.ok || !body) throw new Error(body?.error?.message ?? `Removal failed (${response.status})`);
-      await loadPreview(filters);
-      setSuccess(am ? `${body.removed} ኑዛዜዎች ከህዝብ እይታ ተወግደዋል።` : `${body.removed} confessions removed from public view.`);
+      await loadPreview(filters, true);
+      setSuccess(am ? `${body.removed} ምስጢሮች ከህዝብ እይታ ተወግደዋል።` : `${body.removed} posts deleted from public view.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not remove matching confessions.');
+      setError(cause instanceof Error ? cause.message : 'Could not delete matching posts.');
       setPreview(null);
     } finally {
       setRemoving(false);
@@ -178,84 +252,154 @@ export function CleanupSection({
     <section className="admin-card cleanup-card">
       <div className="admin-card-head">
         <div>
-          <h2>{am ? 'በብዛት ማስወገድ' : 'Bulk confession cleanup'}</h2>
+          <h2>{am ? 'ፈጣን ማጽጃ እና ማጥፊያ' : 'Bulk cleanup'}</h2>
           <span>
             {am
-              ? 'በቁጥር ወይም በቃላት ይፈልጉ፤ በቀን፣ ወር፣ ሁኔታ፣ ርዕስ ወይም ምንጭ ያጣሩ። ልጥፎች ከህዝብ እይታ ይወገዳሉ፤ የኦዲት ታሪክ ይቀመጣል።'
-              : 'Search by number or keywords, then filter by date, month, status, topic, or source. Posts leave public view; audit history is retained.'}
+              ? 'ልጥፎችን በቀን፣ በሁኔታ ወይም በቁጥር ያግኙ፤ ከዚያ እያንዳንዱን በአንድ ንኪት ወይም ሁሉንም በአንድ ጊዜ ያጥፉ።'
+              : 'Find posts by date, status, topic, or number — delete them one by one or all at once.'}
           </span>
         </div>
       </div>
 
       <div className="cleanup-warning" role="note">
-        <strong>{am ? 'ማስጠንቀቂያ' : 'Important'}</strong>
+        <strong>{am ? 'ማስታወሻ' : 'Safe remove'}</strong>
         <span>
           {am
-            ? 'ይህ ተግባር ልጥፎችን ከህዝብ ይደብቃል እና ተዛማጅ ክፍት ሪፖርቶችን ይፈታል። መዝገቦቹ ለኦዲት ይቀመጣሉ።'
-            : 'This hides matching posts from public feeds and resolves their open reports. Records remain available for audit.'}
+            ? 'የጠፉ ልጥፎች ከህዝብ እይታ ይደበቃሉ፣ ክፍት ሪፖርቶችም ይዘጋሉ፤ የኦዲት መዝገቡ ግን ይቀመጣል።'
+            : 'Deleted posts leave public feeds and resolve open reports, while audit history stays saved.'}
         </span>
       </div>
 
-      <div className="cleanup-filters">
-        <div className="field cleanup-search-field">
-          <span>{am ? 'ኑዛዜ ፈልግ' : 'Search confessions'}</span>
-          <AdminSearchField
-            value={filters.search}
-            maxLength={100}
-            placeholder={am ? '#0006 ወይም ከኑዛዜው ቃላት' : '#0006 or words from the confession'}
-            clearLabel={am ? 'ፍለጋውን አጽዳ' : 'Clear search'}
-            onChange={(next) => updateFilter('search', next)}
-          />
-          <small className="cleanup-search-hint">
-            {am ? 'ቁጥር ለመፈለግ #0006 ይጠቀሙ፤ ለቃላት ደግሞ ከኑዛዜው ጽሑፍ ይፈልጉ።' : 'Enter a number like #0006 or keywords from the post.'}
-          </small>
+      <div className="cleanup-step">
+        <div className="cleanup-step-head">
+          <span className="cleanup-step-badge">{am ? 'ደረጃ 1' : 'Step 1'}</span>
+          <strong>{am ? 'የሚታዩትን ልጥፎች ይምረጡ' : 'Filter posts'}</strong>
+          {hasCustomFilters && (
+            <button
+              type="button"
+              className="cleanup-reset-btn"
+              onClick={() => applyFilters(() => INITIAL_FILTERS)}
+            >
+              {am ? 'ማጣሪያዎችን አጽዳ' : 'Reset filters'}
+            </button>
+          )}
         </div>
-        <label className="field">
-          <span>{am ? 'ሁኔታ' : 'Status'}</span>
-          <select className="field-input" value={filters.status} onChange={(event) => updateFilter('status', event.target.value)}>
-            {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{am ? option.am : option.en}</option>)}
-          </select>
-        </label>
-        <label className="field">
-          <span>{am ? 'ምንጭ' : 'Source'}</span>
-          <select className="field-input" value={filters.source} onChange={(event) => updateFilter('source', event.target.value)}>
-            <option value="all">{am ? 'ሁሉም ምንጮች' : 'All sources'}</option>
-            <option value="telegram">{am ? 'ቴሌግራም' : 'Telegram'}</option>
-            <option value="web">{am ? 'ድር / አሳሽ' : 'Web / browser'}</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>{am ? 'ርዕስ' : 'Topic'}</span>
-          <select className="field-input" value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}>
-            <option value="all">{am ? 'ሁሉም ርዕሶች' : 'All topics'}</option>
-            <option value="none">{am ? 'ርዕስ የሌላቸው' : 'No topic'}</option>
-            {categories.map((category) => (
-              <option key={category.slug} value={category.slug}>{am ? category.nameAm : category.nameEn}</option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>{am ? 'ወር' : 'Month'}</span>
-          <input className="field-input" type="month" value={filters.month} onChange={(event) => updateFilter('month', event.target.value)} />
-        </label>
-        <label className="field">
-          <span>{am ? 'ከቀን' : 'From date'}</span>
-          <input className="field-input" type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} />
-        </label>
-        <label className="field">
-          <span>{am ? 'እስከ ቀን' : 'To date'}</span>
-          <input className="field-input" type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} />
-        </label>
+
+        <div className="cleanup-presets" role="group" aria-label={am ? 'ፈጣን ማጣሪያዎች' : 'Quick filters'}>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={isToday}
+            onClick={() => applyFilters((current) => ({ ...current, month: '', from: isToday ? '' : today, to: isToday ? '' : today }))}
+          >
+            {am ? 'ዛሬ' : 'Today'}
+          </button>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={isWeek}
+            onClick={() => applyFilters((current) => ({ ...current, month: '', from: isWeek ? '' : weekAgo, to: isWeek ? '' : today }))}
+          >
+            {am ? 'ባለፉት 7 ቀናት' : 'Last 7 days'}
+          </button>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={isMonth}
+            onClick={() => applyFilters((current) => ({ ...current, from: '', to: '', month: isMonth ? '' : thisMonth }))}
+          >
+            {am ? 'በዚህ ወር' : 'This month'}
+          </button>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={filters.status === 'published'}
+            onClick={() => updateFilter('status', 'published')}
+          >
+            {am ? 'የታተሙ' : 'Published'}
+          </button>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={filters.status === 'pending'}
+            onClick={() => updateFilter('status', 'pending')}
+          >
+            {am ? 'በመጠበቅ ላይ' : 'Pending'}
+          </button>
+          <button
+            type="button"
+            className="cleanup-preset-chip"
+            aria-pressed={filters.status === 'rejected'}
+            onClick={() => updateFilter('status', 'rejected')}
+          >
+            {am ? 'ውድቅ የተደረጉ' : 'Rejected'}
+          </button>
+        </div>
+
+        <div className="cleanup-filters">
+          <div className="field cleanup-search-field">
+            <span>{am ? 'ምስጢር ፈልግ' : 'Search posts'}</span>
+            <AdminSearchField
+              value={filters.search}
+              maxLength={100}
+              placeholder={am ? '#6 ወይም ከጽሑፉ ቃላት' : '#6 or words from the post'}
+              clearLabel={am ? 'ፍለጋውን አጽዳ' : 'Clear search'}
+              onChange={(next) => updateFilter('search', next)}
+            />
+          </div>
+          <label className="field">
+            <span>{am ? 'ሁኔታ' : 'Status'}</span>
+            <select className="field-input" value={filters.status} onChange={(event) => updateFilter('status', event.target.value)}>
+              {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{am ? option.am : option.en}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>{am ? 'ምንጭ' : 'Source'}</span>
+            <select className="field-input" value={filters.source} onChange={(event) => updateFilter('source', event.target.value)}>
+              <option value="all">{am ? 'ሁሉም ምንጮች' : 'All sources'}</option>
+              <option value="telegram">{am ? 'ቴሌግራም' : 'Telegram'}</option>
+              <option value="web">{am ? 'ድር / አሳሽ' : 'Web / browser'}</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>{am ? 'ርዕስ' : 'Topic'}</span>
+            <select className="field-input" value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}>
+              <option value="all">{am ? 'ሁሉም ርዕሶች' : 'All topics'}</option>
+              <option value="none">{am ? 'ርዕስ የሌላቸው' : 'No topic'}</option>
+              {categories.map((category) => (
+                <option key={category.slug} value={category.slug}>{am ? category.nameAm : category.nameEn}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>{am ? 'ወር' : 'Month'}</span>
+            <input className="field-input" type="month" value={filters.month} onChange={(event) => updateFilter('month', event.target.value)} />
+          </label>
+          <label className="field">
+            <span>{am ? 'ከቀን' : 'From date'}</span>
+            <input className="field-input" type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} />
+          </label>
+          <label className="field">
+            <span>{am ? 'እስከ ቀን' : 'To date'}</span>
+            <input className="field-input" type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} />
+          </label>
+        </div>
       </div>
-      <p className="cleanup-date-hint">
-        {am ? 'ወር ወይም ቀን ክልል ይምረጡ፤ ሁለቱንም በአንድ ጊዜ መጠቀም አይቻልም።' : 'Choose a month or a date range; they cannot be combined.'}
-      </p>
 
       <div className="cleanup-actions">
+        <div className="cleanup-step-head">
+          <span className="cleanup-step-badge">{am ? 'ደረጃ 2' : 'Step 2'}</span>
+          <strong className="cleanup-count">
+            {loading && !preview
+              ? (am ? 'በመፈለግ ላይ…' : 'Finding posts…')
+              : preview
+                ? (am ? `${preview.count.toLocaleString()} የተዛመዱ ልጥፎች` : `${preview.count.toLocaleString()} matching ${preview.count === 1 ? 'post' : 'posts'}`)
+                : (am ? 'ውጤት' : 'Results')}
+          </strong>
+        </div>
         <button type="button" className="pill-btn" disabled={loading || removing} onClick={() => void loadPreview(filters)}>
-          {loading ? (am ? 'በመቁጠር ላይ…' : 'Counting…') : (am ? 'ተዛማጅ ኑዛዜዎችን ቅድመ እይታ' : 'Preview matching confessions')}
+          {loading ? (am ? 'በመቁጠር ላይ…' : 'Counting…') : (am ? 'አድስ' : 'Refresh')}
         </button>
-        {preview && <strong className="cleanup-count">{preview.count.toLocaleString()} {am ? 'ኑዛዜዎች ተዛምደዋል' : 'matching confessions'}</strong>}
       </div>
 
       {error && <p className="cleanup-error" role="alert">{error}</p>}
@@ -263,56 +407,75 @@ export function CleanupSection({
 
       {preview && preview.count > 0 && (
         <>
-          <ul className="cleanup-preview-list" aria-label={am ? 'የሚወገዱ ኑዛዜዎች' : 'Confessions to remove'}>
-            {preview.items.map((item) => (
-              <li key={item.id}>
-                <div>
-                  <strong>{item.confessionNumber ? `#${item.confessionNumber}` : item.id.slice(0, 8)}</strong>
-                  <span>{dateLabel(item.createdAt, am)} · {statusLabel(item.status)} · {item.category ? (am ? item.category.nameAm : item.category.nameEn) : (am ? 'ርዕስ የለም' : 'No topic')}</span>
-                </div>
-                <p>{item.content || (am ? 'የሚዲያ ልጥፍ' : 'Media-only post')}</p>
-              </li>
-            ))}
-            {preview.count > preview.items.length && (
-              <li className="cleanup-preview-more">
-                {am ? `እና ${preview.count - preview.items.length} ተጨማሪ…` : `and ${preview.count - preview.items.length} more…`}
-              </li>
-            )}
-          </ul>
-
           <div className="cleanup-confirm">
-            <label className="field" htmlFor="cleanup-confirmation">
+            <label className="cleanup-confirm-check" htmlFor="cleanup-confirm-check">
+              <input
+                id="cleanup-confirm-check"
+                type="checkbox"
+                checked={bulkConfirmed}
+                onChange={(event) => setBulkConfirmed(event.target.checked)}
+              />
               <span>
                 {am
-                  ? `ለማረጋገጥ REMOVE ${preview.count} ብለው ይጻፉ`
-                  : <>Type <code>REMOVE {preview.count}</code> to confirm</>}
+                  ? `ሁሉንም ${preview.count.toLocaleString()} የተዛመዱ ልጥፎች ከህዝብ እይታ ለማጥፋት እስማማለሁ`
+                  : `Yes, delete all ${preview.count.toLocaleString()} matching posts from public view`}
               </span>
-              <input
-                id="cleanup-confirmation"
-                className="field-input"
-                value={confirmation}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={`REMOVE ${preview.count}`}
-                onChange={(event) => setConfirmation(event.target.value)}
-              />
             </label>
             <button
               type="button"
               className="cleanup-remove-btn"
-              disabled={removing || loading || confirmation !== `REMOVE ${preview.count}`}
+              disabled={removing || loading || deletingId !== null || !bulkConfirmed}
               onClick={() => void removeMatches()}
             >
-              {removing
-                ? (am ? 'በማስወገድ ላይ…' : 'Removing…')
-                : (am ? `${preview.count} ኑዛዜዎችን አስወግድ` : `Remove ${preview.count} confessions`)}
+              <TrashIcon size={15} />
+              <span>
+                {removing
+                  ? (am ? 'በማጥፋት ላይ…' : 'Deleting all…')
+                  : (am ? `ሁሉንም ${preview.count.toLocaleString()} አጥፋ` : `Delete all ${preview.count.toLocaleString()}`)}
+              </span>
             </button>
           </div>
+
+          <ul className="cleanup-preview-list" aria-label={am ? 'የተዛመዱ ልጥፎች' : 'Matching posts'}>
+            {preview.items.map((item) => {
+              const busy = deletingId === item.id;
+              return (
+                <li key={item.id} className="cleanup-item">
+                  <div className="cleanup-item-head">
+                    <div className="cleanup-item-meta">
+                      <strong>{item.confessionNumber ? `#${item.confessionNumber}` : item.id.slice(0, 8)}</strong>
+                      <span className="cleanup-item-status">{statusLabel(item.status)}</span>
+                      <span>{dateLabel(item.createdAt, am)}</span>
+                      <span>· {item.category ? (am ? item.category.nameAm : item.category.nameEn) : (am ? 'ርዕስ የለም' : 'No topic')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="cleanup-item-delete"
+                      disabled={busy || removing || loading}
+                      onClick={() => void deleteSingleItem(item)}
+                      aria-label={am ? `${item.confessionNumber ? `#${item.confessionNumber}` : ''} አጥፋ` : `Delete ${item.confessionNumber ? `#${item.confessionNumber}` : 'post'}`}
+                    >
+                      <TrashIcon size={14} />
+                      <span>{busy ? (am ? 'በማጥፋት ላይ…' : 'Deleting…') : (am ? 'አጥፋ' : 'Delete')}</span>
+                    </button>
+                  </div>
+                  <p>{item.content || (am ? 'የሚዲያ ልጥፍ' : 'Media-only post')}</p>
+                </li>
+              );
+            })}
+            {preview.count > preview.items.length && (
+              <li className="cleanup-preview-more">
+                {am
+                  ? `ከ${preview.count.toLocaleString()} ውስጥ የመጀመሪያዎቹ ${preview.items.length} እየታዩ ነው — ሁሉንም ለማጥፋት ከላይ ያለውን "ሁሉንም አጥፋ" ይጠቀሙ።`
+                  : `Showing the latest ${preview.items.length} of ${preview.count.toLocaleString()} matching posts — use "Delete all ${preview.count.toLocaleString()}" above to remove every match.`}
+              </li>
+            )}
+          </ul>
         </>
       )}
 
       {preview && preview.count === 0 && (
-        <div className="admin-empty" role="status">{am ? 'ከእነዚህ መመዘኛዎች ጋር የሚዛመድ ኑዛዜ የለም።' : 'No confessions match these filters.'}</div>
+        <div className="admin-empty" role="status">{am ? 'ከእነዚህ መመዘኛዎች ጋር የሚዛመድ ምስጢር የለም።' : 'No posts match these filters.'}</div>
       )}
     </section>
   );

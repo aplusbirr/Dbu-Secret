@@ -7,7 +7,7 @@ import { postTallies, type PostTally } from './queueDetails.js';
 import { reactionsReceived, type ReactionsReceived } from './reactionStats.js';
 import { callTelegram, escapeHtml, ReusableAttachment, visibleLength } from './telegramApi.js';
 import { ensureUsername } from './userAliases.js';
-import { botAlertRecipients, botModeratorIds } from './botAdmins.js';
+import { botAlertRecipients, botModeratorIds, isBotOwnerTelegramId } from './botAdmins.js';
 
 /*
  * The Telegram alert admins get for every new confession: the attachment
@@ -62,6 +62,8 @@ export interface AlertInput {
   consoleUrl: string;
   /** For moderators: the sender's Telegram account is left out. */
   hideIdentity?: boolean;
+  /** True when the confession author is a hidden bot owner: hide account & reply buttons from alerts. */
+  hideAuthorActions?: boolean;
 }
 
 export interface AlertButton {
@@ -206,7 +208,7 @@ function splitText(text: string, firstLimit: number, restLimit: number): string[
 
 function keyboard(input: AlertInput): AlertButton[][] {
   const author = input.author;
-  const authorRow: AlertButton[] = author
+  const authorRow: AlertButton[] = author && !input.hideAuthorActions
     ? [
         ...(author.telegramId > 0n && !input.hideIdentity
           ? [{ text: '👤 Author’s account', callback_data: `mod:usr:${author.userId}` }]
@@ -339,6 +341,7 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
     });
     if (!confession) return;
     const author = confession.author;
+    const ownerAuthor = Boolean(author && isBotOwnerTelegramId(author.telegramId));
     let unreadable = false;
     const [waiting, openReports, tallies, reactions, file, shownAs] = await Promise.all([
       prisma.confession.count({ where: { status: { in: WAITING } } }),
@@ -381,8 +384,8 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
         : null,
       consoleUrl: env.ADMIN_URL,
     };
-    const messages = adminAlertMessages(card);
-    const redacted = adminAlertMessages({ ...card, hideIdentity: true });
+    const messages = adminAlertMessages(ownerAuthor ? { ...card, hideIdentity: true, hideAuthorActions: true } : card);
+    const redacted = adminAlertMessages(ownerAuthor ? { ...card, hideIdentity: true, hideAuthorActions: true } : { ...card, hideIdentity: true });
     const moderators = await botModeratorIds();
 
     const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, 'alerts') : null;
@@ -434,12 +437,15 @@ export async function alertAdminsCommentMedia(commentId: string): Promise<void> 
       ? '📷 Photo comment'
       : `🎤 Voice comment${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ''}`;
     const author = comment.author;
+    const ownerAuthor = Boolean(author && isBotOwnerTelegramId(author.telegramId));
     const who = !author
       ? 'Unknown sender'
-      : author.telegramId > 0n
-        ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(' ')
-          + (author.telegramUsername ? ` (@${author.telegramUsername})` : ` (${String(author.telegramId)})`)
-        : `Web visitor (${author.alias ?? author.id.slice(0, 8)})`;
+      : ownerAuthor
+        ? author.alias ?? 'Anonymous student'
+        : author.telegramId > 0n
+          ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(' ')
+            + (author.telegramUsername ? ` (@${author.telegramUsername})` : ` (${String(author.telegramId)})`)
+          : `Web visitor (${author.alias ?? author.id.slice(0, 8)})`;
     const body = comment.content.trim()
       ? `\n\n${escapeHtml(comment.content.trim().slice(0, 500))}`
       : '';

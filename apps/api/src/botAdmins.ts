@@ -66,3 +66,22 @@ export async function botModeratorIds(): Promise<Set<string>> {
     config.admins.filter((admin) => admin.role === 'moderator' && !roots.has(admin.telegramId)).map((admin) => admin.telegramId),
   );
 }
+
+/** Whether a Telegram ID belongs to a hidden root bot owner from ADMIN_TELEGRAM_IDS. */
+export function isBotOwnerTelegramId(telegramId: bigint | string | number | null | undefined): boolean {
+  if (telegramId === null || telegramId === undefined) return false;
+  const raw = String(telegramId).trim();
+  if (!raw) return false;
+  return (env.ADMIN_TELEGRAM_IDS ?? []).includes(raw);
+}
+
+/** Positive BigInt IDs for configured root bot owners, used to exclude them from user/admin listings. */
+export function botOwnerBigInts(): bigint[] {
+  const out: bigint[] = [];
+  for (const id of env.ADMIN_TELEGRAM_IDS ?? []) {
+    if (!/^\d{1,19}$/.test(id)) continue;
+    const parsed = BigInt(id);
+    if (parsed > 0n) out.push(parsed);
+  }
+  return out;
+}

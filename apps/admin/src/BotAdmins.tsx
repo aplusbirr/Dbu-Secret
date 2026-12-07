@@ -39,10 +39,6 @@ const COPY = {
     title: 'Telegram Bot Admins',
     subtitle: 'Add multiple admins and support moderators to receive Telegram alerts and access the bot Staff Console.',
     loading: 'Loading bot admins…',
-    rootTitle: 'Root bot admins (server environment)',
-    rootHint: 'Configured via ADMIN_TELEGRAM_IDS. Protected and always active for all alert types.',
-    rootEmpty: 'No root Telegram IDs are configured in ADMIN_TELEGRAM_IDS yet.',
-    rootBadge: 'Root · Protected',
     addTitle: 'Add bot admin directly',
     identifierLabel: 'Telegram ID or @username',
     identifierPlaceholder: 'e.g. 123456789 or @username',
@@ -99,10 +95,6 @@ const COPY = {
     title: 'የቴሌግራም ቦት አስተዳዳሪዎች',
     subtitle: 'የቴሌግራም ማሳወቂያዎችን እንዲቀበሉና የቦቱን የአስተዳዳሪ ማዕከል እንዲጠቀሙ ብዙ አስተዳዳሪዎችንና ገምጋሚዎችን ያክሉ።',
     loading: 'የቦት አስተዳዳሪዎች በመጫን ላይ…',
-    rootTitle: 'ዋና የቦት አስተዳዳሪዎች (የአገልጋይ ቅንብር)',
-    rootHint: 'በADMIN_TELEGRAM_IDS የተቀመጡ፤ የተጠበቁና ሁሉንም ማሳወቂያዎች ሁልጊዜ የሚቀበሉ።',
-    rootEmpty: 'በADMIN_TELEGRAM_IDS ውስጥ የተቀመጠ ዋና የቴሌግራም መለያ የለም።',
-    rootBadge: 'ዋና · የተጠበቀ',
     addTitle: 'አዲስ የቦት አስተዳዳሪ ያክሉ',
     identifierLabel: 'የቴሌግራም መለያ ቁጥር ወይም @username',
     identifierPlaceholder: 'ለምሳሌ 123456789 ወይም @username',
@@ -170,7 +162,6 @@ export function BotAdminsSection({
   const am = lang === 'am';
 
   const [loading, setLoading] = useState(true);
-  const [rootIds, setRootIds] = useState<string[]>([]);
   const [admins, setAdmins] = useState<BotAdminRecord[]>([]);
   const [search, setSearch] = useState('');
 
@@ -204,7 +195,6 @@ export function BotAdminsSection({
       }
       if (!res.ok) throw new Error(body?.error?.message ?? `Could not load bot admins (${res.status})`);
       const data = body as BotAdminsResponse;
-      setRootIds(Array.isArray(data.rootIds) ? data.rootIds : []);
       setAdmins(Array.isArray(data.admins) ? data.admins : []);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not load bot admins.');
@@ -245,13 +235,10 @@ export function BotAdminsSection({
     };
   }, [pickQuery, token]);
 
-  const activeCount = useMemo(() => {
-    const set = new Set(rootIds);
-    for (const a of admins) {
-      if (a.isActive) set.add(a.telegramId);
-    }
-    return set.size;
-  }, [rootIds, admins]);
+  const activeCount = useMemo(
+    () => admins.filter((a) => a.isActive).length,
+    [admins],
+  );
 
   const visibleAdmins = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -434,25 +421,6 @@ export function BotAdminsSection({
           <span className="admin-card-value">{activeCount}</span>
         </div>
 
-        <div className="bot-admin-root-strip">
-          <div className="bot-admin-root-head">
-            <strong>{t.rootTitle}</strong>
-            <small>{t.rootHint}</small>
-          </div>
-          {rootIds.length === 0 ? (
-            <p className="bot-admin-muted">{t.rootEmpty}</p>
-          ) : (
-            <div className="bot-admin-root-chips">
-              {rootIds.map((id) => (
-                <span className="bot-admin-root-chip" key={id}>
-                  <code>{id}</code>
-                  <span className="staff-protected">{t.rootBadge}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
         <div className="bot-admin-forms-grid">
           <form className="bot-admin-panel-box" onSubmit={(e) => void handleAdd(e)}>
             <h3>{t.addTitle}</h3>
@@ -470,11 +438,11 @@ export function BotAdminsSection({
                 <div className="bot-admin-quickpick-results">
                   {pickLoading ? (
                     <span className="bot-admin-muted">{t.loading}</span>
-                  ) : pickResults.filter((u) => u.telegramId && !rootIds.includes(u.telegramId) && !admins.some((a) => a.telegramId === u.telegramId)).length === 0 ? (
+                  ) : pickResults.filter((u) => u.telegramId && !admins.some((a) => a.telegramId === u.telegramId)).length === 0 ? (
                     <span className="bot-admin-muted">{t.quickPickEmpty}</span>
                   ) : (
                     pickResults
-                      .filter((u) => u.telegramId && !rootIds.includes(u.telegramId) && !admins.some((a) => a.telegramId === u.telegramId))
+                      .filter((u) => u.telegramId && !admins.some((a) => a.telegramId === u.telegramId))
                       .map((u) => (
                         <button
                           key={u.id}

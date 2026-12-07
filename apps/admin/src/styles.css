@@ -1834,14 +1834,92 @@ button {
   flex: 0 0 auto;
 }
 
+.cleanup-step {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--tg-line);
+  border-radius: 14px;
+  background: var(--tg-bg);
+}
+
+.cleanup-step-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cleanup-step-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tg-button) 14%, transparent);
+  color: var(--tg-button);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.cleanup-reset-btn {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--tg-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tg-hint);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cleanup-reset-btn:hover {
+  color: var(--tg-heading);
+  border-color: var(--tg-line-strong);
+}
+
+.cleanup-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cleanup-preset-chip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--tg-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.cleanup-preset-chip:hover {
+  border-color: color-mix(in srgb, var(--tg-button) 45%, var(--tg-line));
+}
+
+.cleanup-preset-chip[aria-pressed='true'] {
+  border-color: var(--tg-button);
+  background: color-mix(in srgb, var(--tg-button) 14%, var(--tg-bg));
+  color: var(--tg-button);
+}
+
 .cleanup-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
-.cleanup-filters .field,
-.cleanup-confirm .field {
+.cleanup-filters .field {
   min-width: 0;
 }
 
@@ -1849,28 +1927,18 @@ button {
   grid-column: 1 / -1;
 }
 
-.cleanup-search-hint {
-  color: var(--tg-hint);
-  font-size: 11px;
-}
-
-.cleanup-date-hint {
-  margin: -10px 0 0;
-  color: var(--tg-hint);
-  font-size: 12px;
-}
-
 .cleanup-actions,
 .cleanup-confirm {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
 }
 
 .cleanup-count {
   color: var(--tg-heading);
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .cleanup-error,
@@ -1891,14 +1959,14 @@ button {
 .cleanup-preview-list {
   display: grid;
   gap: 8px;
-  max-height: 390px;
+  max-height: 460px;
   overflow: auto;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.cleanup-preview-list li {
+.cleanup-item {
   min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--tg-line);
@@ -1906,22 +1974,69 @@ button {
   background: var(--tg-bg);
 }
 
-.cleanup-preview-list li > div {
+.cleanup-item-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cleanup-item-meta {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   color: var(--tg-hint);
   font-size: 12px;
 }
 
-.cleanup-preview-list li strong {
+.cleanup-item-meta strong {
   color: var(--tg-heading);
   font-family: var(--font-mono);
 }
 
+.cleanup-item-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-line);
+  background: var(--surface-2);
+  color: var(--tg-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cleanup-item-delete {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--tg-line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.cleanup-item-delete:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.cleanup-item-delete:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .cleanup-preview-list p {
-  margin: 7px 0 0;
+  margin: 8px 0 0;
   color: var(--tg-text);
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -1929,31 +2044,45 @@ button {
 }
 
 .cleanup-preview-list .cleanup-preview-more {
+  padding: 10px 14px;
+  border: 1px dashed var(--tg-line);
+  border-radius: 12px;
   color: var(--tg-hint);
   text-align: center;
   font-size: 12px;
 }
 
 .cleanup-confirm {
-  align-items: flex-end;
-  padding: 14px;
-  border: 1px solid var(--tg-line-strong);
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--tg-line));
   border-radius: 14px;
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface-2));
 }
 
-.cleanup-confirm .field {
-  flex: 1 1 240px;
+.cleanup-confirm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tg-heading);
+  cursor: pointer;
 }
 
-.cleanup-confirm code {
-  color: var(--danger);
-  font-family: var(--font-mono);
-  font-weight: 700;
+.cleanup-confirm-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--danger);
+  cursor: pointer;
 }
 
 .cleanup-remove-btn {
-  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
   padding: 0 16px;
   border: 0;
   border-radius: 11px;

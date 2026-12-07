@@ -59,6 +59,7 @@ const prismaMock = vi.hoisted(() => {
     },
     confession: {
       findUnique: vi.fn(),
+      findMany: vi.fn(async () => []),
       count: vi.fn(),
       aggregate: vi.fn(async () => ({ _max: { confessionNumber: 41 } })),
       update: vi.fn(async () => ({})),
@@ -583,5 +584,91 @@ describe('multi-admin API routes and alerts', () => {
     expect(fetchCalls.some((c) => c.url.endsWith('/sendMessage') && c.body.chat_id === '555666')).toBe(true);
 
     await app.close();
+  });
+
+  it('keeps the bot owner hidden across staff endpoints, user moderation, and Telegram bot UI', async () => {
+    store.envAdminIds = ['111'];
+    store.botAdmins = {
+      admins: [{
+        telegramId: '222',
+        label: 'Co Admin',
+        username: 'co_admin',
+        role: 'admin',
+        isActive: true,
+        alerts: { confessions: true, reports: true, commentMedia: true },
+        addedBy: 'Bot System',
+        addedAt: '2026-12-07T00:00:00Z',
+      }],
+    };
+    const app = Fastify();
+    await app.register(staffRoutes, { prefix: '/api/v1/staff' });
+
+    authMock.activeAdmin.mockResolvedValue({ id: 'admin-2', username: 'co_admin', role: 'admin' });
+    const listRes = await app.inject({ method: 'GET', url: '/api/v1/staff/bot-admins' });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().rootIds).toEqual([]);
+    expect(JSON.stringify(listRes.json())).not.toContain('111');
+
+    // Non-super-admin cannot inspect, DM, or ban a bot owner user account
+    prismaMock.user.findUnique.mockResolvedValue({ id: 'owner-user', telegramId: 111n, language: 'en', isBanned: false });
+    expect((await app.inject({ method: 'POST', url: '/api/v1/staff/users/owner-user/telegram' })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/staff/users/owner-user/message', payload: { text: 'Hi' } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/staff/users/owner-user/ban', payload: { banned: true } })).statusCode).toBe(404);
+
+    await app.close();
+
+    // Telegram bot hides root owner IDs from bot admins list and blocks non-root mod:usr/mod:ban on owner
+    const bot = createBot({ storage: memoryStorage() });
+    const coAdminUser = { id: 222, first_name: 'Co Admin', username: 'co_admin' };
+    await bot.handleUpdate(cbUpdate(30, coAdminUser, 'admins:list') as never);
+    const listText = String(botCalls.filter((c) => c.method === 'editMessageText').at(-1)?.payload.text ?? '');
+    expect(listText).not.toContain('111');
+    expect(listText).not.toContain('Root admins');
+
+    prismaMock.user.findUnique.mockResolvedValueOnce({
+      id: 'owner-user',
+      alias: 'Quiet Cedar',
+      telegramId: 111n,
+      telegramUsername: 'real_owner',
+      telegramFirstName: 'Owner',
+      telegramLastName: 'User',
+      language: 'en',
+      isBanned: false,
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+      _count: { confessions: 1, comments: 0 },
+    });
+    await bot.handleUpdate(cbUpdate(31, coAdminUser, 'mod:usr:11111111-1111-4111-8111-111111111111') as never);
+    const ackCall = botCalls.filter((c) => c.method === 'answerCallbackQuery').at(-1)!;
+    expect(ackCall.payload.text).toBe('Account details unavailable.');
+    expect(botCalls.filter((c) => c.method === 'sendMessage').some((c) => String(c.payload.text).includes('real_owner'))).toBe(false);
+
+    // Non-root admin trying to add bot owner ID gets a generic rejection without revealing Root Admin status
+    await bot.handleUpdate(cbUpdate(32, coAdminUser, 'admins:add') as never);
+    await bot.handleUpdate(msgUpdate(33, coAdminUser, '111') as never);
+    const addOwnerReply = String(botCalls.filter((c) => c.method === 'sendMessage').at(-1)?.payload.text ?? '');
+    expect(addOwnerReply).not.toContain('Root Admin');
+    expect(addOwnerReply).not.toContain('server environment');
+    expect(addOwnerReply).not.toContain('111');
+    expect(addOwnerReply).toContain('cannot be added as a bot admin');
+
+    // Non-root staff cannot inspect owner replies via mod:rep or see Author's account button in mod:q
+    prismaMock.user.findUnique.mockResolvedValueOnce({ telegramId: 111n });
+    await bot.handleUpdate(cbUpdate(34, coAdminUser, 'mod:rep:11111111-1111-4111-8111-111111111111') as never);
+    const repReply = String(botCalls.filter((c) => c.method === 'sendMessage').at(-1)?.payload.text ?? '');
+    expect(repReply).toContain('No visible replies from this user.');
+
+    prismaMock.confession.findMany.mockResolvedValueOnce([{
+      id: '22222222-2222-4222-8222-222222222222',
+      content: 'Owner confession waiting review',
+      language: 'en',
+      status: 'pending',
+      createdAt: new Date(),
+      authorId: 'owner-user',
+      author: { telegramId: 111n },
+      category: { nameEn: 'Life' },
+    }]);
+    await bot.handleUpdate(cbUpdate(35, coAdminUser, 'mod:q') as never);
+    const queueReply = botCalls.filter((c) => c.method === 'sendMessage').at(-1)!;
+    expect(JSON.stringify(queueReply.payload.reply_markup)).not.toContain('mod:usr:');
   });
 });
