@@ -8276,6 +8276,15 @@ var staffRoutes = async (app) => {
 function errorShape5(code, message) {
   return { error: { code, message, requestId: "n/a" } };
 }
+var GENDER_LOCK_MS = 30 * 24 * 60 * 60 * 1e3;
+function nextGenderChange(changedAt) {
+  const next = changedAt ? changedAt.getTime() + GENDER_LOCK_MS : 0;
+  return next > Date.now() ? new Date(next).toISOString() : null;
+}
+function genderLocked(nextChangeAt) {
+  const shape = errorShape5("gender_locked", "You can change your gender once every 30 days.");
+  return { error: { ...shape.error, nextChangeAt } };
+}
 var profileRoutes = async (app) => {
   app.get("/alias", async (req, reply) => {
     const identity = identityFrom(req);
@@ -8327,9 +8336,12 @@ var profileRoutes = async (app) => {
   app.get("/gender", async (req, reply) => {
     const identity = identityFrom(req);
     if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
-    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { gender: true } });
+    const user = await prisma.user.findUnique({
+      where: { telegramId: identity.telegramId },
+      select: { gender: true, genderChangedAt: true }
+    });
     const gender = user?.gender === "male" || user?.gender === "female" ? user.gender : null;
-    return { gender };
+    return { gender, nextChangeAt: nextGenderChange(user?.genderChangedAt) };
   });
   app.put("/gender", async (req, reply) => {
     const identity = identityFrom(req);
@@ -8339,13 +8351,23 @@ var profileRoutes = async (app) => {
     if (!parsed.success) {
       return reply.status(400).send(errorShape5("validation_error", "Choose Male or Female."));
     }
-    await prisma.user.upsert({
+    const user = await prisma.user.upsert({
       where: { telegramId: identity.telegramId },
-      update: { ...telegramProfileData(identity), gender: parsed.data },
+      update: telegramProfileData(identity),
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity), gender: parsed.data },
-      select: { id: true }
+      select: { id: true, gender: true, genderChangedAt: true }
     });
-    return { gender: parsed.data };
+    const waitUntil = nextGenderChange(user.genderChangedAt);
+    if (user.gender === parsed.data) return { gender: parsed.data, nextChangeAt: waitUntil };
+    if (waitUntil) return reply.status(409).send(genderLocked(waitUntil));
+    const changedAt = user.gender ? /* @__PURE__ */ new Date() : null;
+    const saved = await prisma.user.updateMany({
+      // Only if nothing changed since it was read, so two requests at once cannot both get through.
+      where: { id: user.id, gender: user.gender, genderChangedAt: user.genderChangedAt },
+      data: { gender: parsed.data, ...changedAt ? { genderChangedAt: changedAt } : {} }
+    });
+    if (saved.count !== 1) return reply.status(409).send(genderLocked(null));
+    return { gender: parsed.data, nextChangeAt: nextGenderChange(changedAt ?? user.genderChangedAt) };
   });
 };
 

@@ -131,6 +131,8 @@ interface Props {
   look: AvatarLook;
   name: string;
   gender?: UserGender | null;
+  /** Set while the gender cannot change; says until when. */
+  genderLockedNote?: string | null;
   canRename?: boolean;
   onClose: () => void;
   onSave: (look: AvatarLook, gender?: UserGender | null, nextName?: string) => void;
@@ -141,6 +143,7 @@ export function AvatarStudio({
   look,
   name,
   gender = null,
+  genderLockedNote = null,
   canRename = false,
   onClose,
   onSave,
@@ -385,6 +388,7 @@ export function AvatarStudio({
                 type="button"
                 className="studio-gender-btn"
                 aria-pressed={draftGender === null}
+                disabled={Boolean(genderLockedNote) && gender !== null}
                 onClick={() => pickGender(null)}
               >
                 <span>{c.genderAll}</span>
@@ -394,6 +398,7 @@ export function AvatarStudio({
                 className="studio-gender-btn"
                 data-gender="male"
                 aria-pressed={draftGender === 'male'}
+                disabled={Boolean(genderLockedNote) && gender !== 'male'}
                 onClick={() => pickGender('male')}
               >
                 <IconMale width={14} height={14} />
@@ -404,6 +409,7 @@ export function AvatarStudio({
                 className="studio-gender-btn"
                 data-gender="female"
                 aria-pressed={draftGender === 'female'}
+                disabled={Boolean(genderLockedNote) && gender !== 'female'}
                 onClick={() => pickGender('female')}
               >
                 <IconFemale width={14} height={14} />
@@ -411,6 +417,8 @@ export function AvatarStudio({
               </button>
             </div>
           </div>
+
+          {genderLockedNote && <p className="studio-gender-note">{genderLockedNote}</p>}
 
           <div className="studio-tabs" data-tab={studioTab} role="tablist" aria-label={c.title}>
             <span className="studio-tab-indicator" aria-hidden="true" />

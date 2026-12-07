@@ -99,22 +99,33 @@ export async function saveMyUsername(alias: string): Promise<string> {
   return body.alias;
 }
 
-export async function loadMyGender(): Promise<UserGender | null> {
-  const res = await fetch(`${API}/profile/gender`, { headers: authHeaders(), cache: 'no-store' });
-  if (!res.ok) throw new Error(`Could not load gender (${res.status})`);
-  const body = await res.json();
-  return body?.gender === 'male' || body?.gender === 'female' ? body.gender : null;
+export interface GenderState {
+  gender: UserGender | null;
+  /** When it may change again, or null when it may change now. */
+  nextChangeAt: string | null;
 }
 
-export async function saveMyGender(gender: UserGender | null): Promise<UserGender | null> {
+function genderState(body: { gender?: unknown; nextChangeAt?: unknown } | null): GenderState {
+  return {
+    gender: body?.gender === 'male' || body?.gender === 'female' ? body.gender : null,
+    nextChangeAt: typeof body?.nextChangeAt === 'string' ? body.nextChangeAt : null,
+  };
+}
+
+export async function loadMyGender(): Promise<GenderState> {
+  const res = await fetch(`${API}/profile/gender`, { headers: authHeaders(), cache: 'no-store' });
+  if (!res.ok) throw new Error(`Could not load gender (${res.status})`);
+  return genderState(await res.json());
+}
+
+export async function saveMyGender(gender: UserGender | null): Promise<GenderState> {
   const res = await fetch(`${API}/profile/gender`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ gender }),
   });
   if (!res.ok) throw await problem(res, `Could not save gender (${res.status}).`);
-  const body = await res.json();
-  return body?.gender === 'male' || body?.gender === 'female' ? body.gender : null;
+  return genderState(await res.json());
 }
 
 function localPreviewFeed(): Confession[] {

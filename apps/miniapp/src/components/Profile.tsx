@@ -12,7 +12,7 @@ import {
   writeGender,
   type UserGender,
 } from '../storage';
-import { loadMyGender, loadMyUsername, saveMyGender, saveMyUsername } from '../api';
+import { failureNote, loadMyGender, loadMyUsername, saveMyGender, saveMyUsername } from '../api';
 import { loadReactionsReceived, type ReactionsReceived } from '../stats';
 import { reactionMeta } from '../data';
 import { ReactionBadge } from './Reactions';
@@ -64,6 +64,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
   const [alias, setAlias] = useState<string | null>(() => ensureAlias());
   const [gender, setGender] = useState<UserGender | null>(() => readGender());
   const [savingGender, setSavingGender] = useState(false);
+  const [genderNextChange, setGenderNextChange] = useState<string | null>(null);
   const [look, setLook] = useState<AvatarLook>(() =>
     ensureAvatarLook(tgUser?.id ? String(tgUser.id) : alias ?? ensureAlias()),
   );
@@ -133,10 +134,13 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         if (active) setAliasReady(false);
       });
     loadMyGender()
-      .then((serverGender) => {
-        if (!active || serverGender === null) return;
-        writeGender(serverGender);
-        setGender(serverGender);
+      .then((server) => {
+        if (!active) return;
+        setGenderNextChange(server.nextChangeAt);
+        // An account that never chose keeps what this device has; a removed choice stays removed.
+        if (server.gender === null && !server.nextChangeAt) return;
+        writeGender(server.gender);
+        setGender(server.gender);
       })
       .catch(() => {
         /* keep local gender setting if server is offline */
@@ -195,7 +199,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         invitePaused: 'በአስተዳዳሪ ተቆሟል',
         inviteMeta: `${referral.points} ነጥብ · ${referral.confirmed.length} ተቀላቅለዋል`,
         genderLabel: 'ጾታ',
-        genderSub: 'ሚስጥራዊ · ለተማሪ ምስልዎ ብቻ',
+        genderSub: 'ሚስጥራዊ · በ30 ቀን አንድ ጊዜ መቀየር ይቻላል',
         male: 'ወንድ',
         female: 'ሴት',
         language: 'ቋንቋ',
@@ -241,7 +245,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         invitePaused: 'Paused by moderators',
         inviteMeta: `${referral.points} points · ${referral.confirmed.length} joined`,
         genderLabel: 'Gender',
-        genderSub: 'Private · updates default student avatar',
+        genderSub: 'Private · can change once every 30 days',
         male: 'Male',
         female: 'Female',
         language: 'Language',
@@ -312,39 +316,56 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
     onToast(lang === 'am' ? 'አዲስ ምስል ተመርጧል' : 'New avatar look applied');
   }
 
-  async function selectGender(option: UserGender) {
-    if (savingGender) return;
-    const next: UserGender | null = gender === option ? null : option;
-    haptic('success');
-    setGender(next);
-    writeGender(next);
-    if (next) {
-      setLook((current) => lookForGender(current, next));
+  const genderLockedUntil = genderNextChange && Date.parse(genderNextChange) > Date.now()
+    ? new Date(genderNextChange).toLocaleDateString(lang === 'am' ? 'am-ET' : 'en-GB', { day: 'numeric', month: 'long' })
+    : null;
+  const genderLockedNote = genderLockedUntil
+    ? (lang === 'am' ? `ጾታን እንደገና መቀየር የሚችሉት ${genderLockedUntil} ነው` : `You can change gender again on ${genderLockedUntil}`)
+    : null;
+
+  /* Saves a new gender, asking first when it would use up the month's change. False when nothing was saved. */
+  async function changeGender(next: UserGender | null): Promise<boolean> {
+    if (savingGender || next === gender) return false;
+    if (genderLockedNote) {
+      haptic('error');
+      onToast(genderLockedNote);
+      return false;
     }
-    const label = next === 'male' ? t.male : next === 'female' ? t.female : null;
-    onToast(
-      label
-        ? (lang === 'am' ? `ጾታ፦ ${label}` : `Profile set to ${label}`)
-        : (lang === 'am' ? 'የጾታ ምርጫ ተነስቷል' : 'Gender preference cleared'),
-    );
+    const question = lang === 'am'
+      ? 'ጾታ መቀየር የሚቻለው በ30 ቀን አንድ ጊዜ ብቻ ነው። ይቀየር?'
+      : 'You can change your gender only once every 30 days. Change it now?';
+    if (gender && !window.confirm(question)) return false;
     setSavingGender(true);
     try {
       const saved = await saveMyGender(next);
-      writeGender(saved);
-      setGender(saved);
-    } catch {
-      /* kept locally even when offline */
+      writeGender(saved.gender);
+      setGender(saved.gender);
+      setGenderNextChange(saved.nextChangeAt);
+      return true;
+    } catch (cause) {
+      haptic('error');
+      onToast(failureNote(cause, lang === 'am' ? 'ጾታ አልተቀመጠም፤ እንደገና ይሞክሩ' : 'Gender was not saved. Try again.', {
+        gender_locked: lang === 'am' ? 'ጾታ መቀየር የሚቻለው በ30 ቀን አንድ ጊዜ ነው' : 'You can change your gender once every 30 days.',
+      }));
+      return false;
     } finally {
       setSavingGender(false);
     }
   }
 
+  async function selectGender(option: UserGender) {
+    // Tapping the one already chosen does nothing, so a stray tap cannot use up the change.
+    if (!(await changeGender(option))) return;
+    haptic('success');
+    setLook((current) => lookForGender(current, option));
+    const label = option === 'male' ? t.male : t.female;
+    onToast(lang === 'am' ? `ጾታ፦ ${label}` : `Profile set to ${label}`);
+  }
+
   async function saveLook(next: AvatarLook, nextGender?: UserGender | null, nextName?: string) {
     setLook(next);
     if (nextGender !== undefined && nextGender !== gender) {
-      setGender(nextGender);
-      writeGender(nextGender);
-      void saveMyGender(nextGender).catch(() => undefined);
+      await changeGender(nextGender);
     }
     if (nextName && nextName !== alias) {
       try {
@@ -476,6 +497,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                     className="you-gender-opt"
                     data-gender="male"
                     aria-pressed={gender === 'male'}
+                    disabled={savingGender || Boolean(genderLockedNote)}
                     onClick={() => void selectGender('male')}
                   >
                     <IconMale width={13} height={13} />
@@ -486,6 +508,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                     className="you-gender-opt"
                     data-gender="female"
                     aria-pressed={gender === 'female'}
+                    disabled={savingGender || Boolean(genderLockedNote)}
                     onClick={() => void selectGender('female')}
                   >
                     <IconFemale width={13} height={13} />
@@ -652,7 +675,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
             <span className="you-row-icon" data-tone="rose"><IconUser width={17} height={17} /></span>
             <span className="you-row-copy">
               <strong>{t.genderLabel}</strong>
-              <small>{t.genderSub}</small>
+              <small>{genderLockedNote ?? t.genderSub}</small>
             </span>
             <div className="you-gender-seg" role="group" aria-label={t.genderLabel}>
               <button
@@ -660,7 +683,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                 className="you-gender-opt"
                 data-gender="male"
                 aria-pressed={gender === 'male'}
-                disabled={savingGender}
+                disabled={savingGender || Boolean(genderLockedNote)}
                 onClick={() => void selectGender('male')}
               >
                 <IconMale width={13} height={13} />
@@ -671,7 +694,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                 className="you-gender-opt"
                 data-gender="female"
                 aria-pressed={gender === 'female'}
-                disabled={savingGender}
+                disabled={savingGender || Boolean(genderLockedNote)}
                 onClick={() => void selectGender('female')}
               >
                 <IconFemale width={13} height={13} />
@@ -793,6 +816,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
           look={look}
           name={name}
           gender={gender}
+          genderLockedNote={genderLockedNote}
           canRename={aliasReady}
           onClose={() => setStudioOpen(false)}
           onSave={(nextLook, nextGender, nextName) => void saveLook(nextLook, nextGender, nextName)}

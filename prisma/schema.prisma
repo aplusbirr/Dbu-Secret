@@ -42,6 +42,8 @@ model User {
   alias         String?   @unique
   aliasKey      String?   @unique @map("alias_key")
   gender        String?
+  /// When the gender was last changed (not first chosen). It can change once every 30 days.
+  genderChangedAt DateTime? @map("gender_changed_at")
   language      String    @default("en")
   /// Whether this student gets a message each time a confession is published (🔕 in the bot turns it off).
   /// Messages about their own confessions always arrive.

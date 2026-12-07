@@ -266,9 +266,9 @@ describe('profile gender setting', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     try {
-      expect(await loadMyGender()).toBe('male');
-      expect(await saveMyGender('female')).toBe('female');
-      expect(await saveMyGender(null)).toBeNull();
+      expect(await loadMyGender()).toEqual({ gender: 'male', nextChangeAt: null });
+      expect(await saveMyGender('female')).toEqual({ gender: 'female', nextChangeAt: null });
+      expect(await saveMyGender(null)).toEqual({ gender: null, nextChangeAt: null });
     } finally {
       vi.unstubAllGlobals();
     }
