@@ -4,18 +4,45 @@ type P = SVGProps<SVGSVGElement>;
 
 function S({ children, ...p }: P & { children: React.ReactNode }) {
   return (
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...p}>
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.05" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...p}>
       {children}
     </svg>
   );
 }
 
 export const IconHome = (p: P) => (
-  <S {...p}><path d="M4 10.5 12 4l8 6.5" /><path d="M6 9.5V20h12V9.5" /></S>
+  <S {...p}>
+    <path d="M3.5 10.5 12 3.8l8.5 6.7" />
+    <path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5" />
+    <path d="M10 20.5v-5.2a1.3 1.3 0 0 1 1.3-1.3h1.4a1.3 1.3 0 0 1 1.3 1.3v5.2" />
+  </S>
+);
+
+export const IconHomeFilled = (p: P) => (
+  <S {...p} strokeWidth="1.9">
+    <path d="M4 10.2 12 3.8l8 6.4V19a1.8 1.8 0 0 1-1.8 1.8H14.5v-5.3a1.5 1.5 0 0 0-1.5-1.5h-2a1.5 1.5 0 0 0-1.5 1.5v5.3H5.8A1.8 1.8 0 0 1 4 19v-8.8Z" fill="currentColor" fillOpacity="0.22" />
+    <path d="M3.5 10.5 12 3.8l8.5 6.7" strokeWidth="2.2" />
+    <path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5" />
+    <path d="M10 20.5v-5.2a1.3 1.3 0 0 1 1.3-1.3h1.4a1.3 1.3 0 0 1 1.3 1.3v5.2" />
+  </S>
 );
 
 export const IconGrid = (p: P) => (
-  <S {...p}><rect x="4" y="4" width="6.5" height="6.5" rx="2" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="2" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="2" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2" /></S>
+  <S {...p}>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="2.1" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="2.1" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="2.1" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2.1" />
+  </S>
+);
+
+export const IconGridFilled = (p: P) => (
+  <S {...p} strokeWidth="2">
+    <rect x="4" y="4" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.24" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="2.1" fill="currentColor" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.24" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.24" />
+  </S>
 );
 
 export const IconUser = (p: P) => (
@@ -23,7 +50,7 @@ export const IconUser = (p: P) => (
 );
 
 export const IconPlus = (p: P) => (
-  <S {...p} strokeWidth="2.2"><path d="M12 5v14M5 12h14" /></S>
+  <S {...p} strokeWidth="2.4"><path d="M12 5v14M5 12h14" /></S>
 );
 
 export const IconHeart = (p: P) => (
@@ -35,11 +62,14 @@ export const IconHeartFilled = (p: P) => (
 );
 
 export const IconComment = (p: P) => (
-  <S {...p}><path d="M20 12a7.5 7.5 0 0 1-7.5 7.5H9l-4 3v-3.4A7.5 7.5 0 0 1 12.5 4.5 7.5 7.5 0 0 1 20 12Z" /></S>
+  <S {...p}><path d="M20 11.8a7.5 7.5 0 0 1-7.5 7.5H9.2L4.8 22v-3.5A7.5 7.5 0 0 1 12.5 4.5 7.5 7.5 0 0 1 20 11.8Z" fill="currentColor" fillOpacity="0.1" /></S>
 );
 
 export const IconShare = (p: P) => (
-  <S {...p}><path d="M12 15V4" /><path d="m8 8 4-4 4 4" /><path d="M5 14v5h14v-5" /></S>
+  <S {...p}>
+    <path d="M14 5l6 6-6 6" />
+    <path d="M20 11H10.5A6.5 6.5 0 0 0 4 17.5V19" />
+  </S>
 );
 
 export const IconThumbsDown = (p: P) => (
@@ -74,7 +104,10 @@ export const IconLock = (p: P) => (
 );
 
 export const IconShield = (p: P) => (
-  <S {...p}><path d="M12 3.5 5 6.5v5.2c0 4.2 2.9 7 7 8.8 4.1-1.8 7-4.6 7-8.8V6.5L12 3.5Z" /><path d="m9 12 2 2 4-4" /></S>
+  <S {...p}>
+    <path d="M12 3.5 5 6.5v5.2c0 4.2 2.9 7 7 8.8 4.1-1.8 7-4.6 7-8.8V6.5L12 3.5Z" fill="currentColor" fillOpacity="0.15" />
+    <path d="m9 12 2 2 4-4" />
+  </S>
 );
 
 export const IconCheck = (p: P) => (
@@ -114,11 +147,33 @@ export const IconPlay = (p: P) => (
 );
 
 export const IconFlame = (p: P) => (
-  <S {...p}><path d="M12 3s5 4 5 9a5 5 0 0 1-10 0c0-2 1-3.5 2-5 .5 1.5 1.5 2.5 2.5 3 .8-2.5.5-5 .5-7Z" /></S>
+  <S {...p}><path d="M12 3s5 4 5 9a5 5 0 0 1-10 0c0-2 1-3.5 2-5 .5 1.5 1.5 2.5 2.5 3 .8-2.5.5-5 .5-7Z" fill="currentColor" fillOpacity="0.16" /></S>
 );
 
 export const IconSparkle = (p: P) => (
-  <S {...p}><path d="M12 4l1.8 4.8L18.5 10l-4.7 1.8L12 16.5l-1.8-4.7L5.5 10l4.7-1.2L12 4Z" /><path d="M18 16.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" /></S>
+  <S {...p}>
+    <path d="M12 3.8l1.9 4.9 4.9 1.5-4.9 1.9L12 17l-1.9-4.9-4.9-1.9 4.9-1.5L12 3.8Z" fill="currentColor" fillOpacity="0.18" />
+    <path d="M18.2 16.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" fill="currentColor" stroke="none" />
+  </S>
+);
+
+export const IconRefresh = (p: P) => (
+  <S {...p}>
+    <path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" />
+    <path d="M4 3.5V8h4.5" />
+    <path d="M4 13a8 8 0 0 0 14.6 4.5L20 16" />
+    <path d="M20 20.5V16h-4.5" />
+  </S>
+);
+
+export const IconShuffle = (p: P) => (
+  <S {...p}>
+    <path d="M16 4h4v4" />
+    <path d="M4 19 20 4" />
+    <path d="M20 16v4h-4" />
+    <path d="M15 15l5 5" />
+    <path d="M4 5l5 5" />
+  </S>
 );
 
 export const IconSearch = (p: P) => (
@@ -185,93 +240,93 @@ export function CategoryIcon({ slug, ...p }: P & { slug: string }) {
   switch (slug) {
     case 'crush':
       return (
-        <S {...p}>
-          <path d="M12 20s-7-4.1-7-8.8A4.1 4.1 0 0 1 12 8.5a4.1 4.1 0 0 1 7 2.7C19 15.9 12 20 12 20Z" />
+        <S {...p} strokeWidth="2.1">
+          <path d="M12 20s-7-4.1-7-8.8A4.1 4.1 0 0 1 12 8.5a4.1 4.1 0 0 1 7 2.7C19 15.9 12 20 12 20Z" fill="currentColor" fillOpacity="0.2" />
           <path d="M18.5 3.5v3M17 5h3" />
         </S>
       );
     case 'love-relationships':
       return (
-        <S {...p}>
-          <path d="M8.5 18.5S3 15 3 10.7a3.2 3.2 0 0 1 5.5-2.1 3.2 3.2 0 0 1 5.5 2.1c0 4.3-5.5 7.8-5.5 7.8Z" />
+        <S {...p} strokeWidth="2.1">
+          <path d="M8.5 18.5S3 15 3 10.7a3.2 3.2 0 0 1 5.5-2.1 3.2 3.2 0 0 1 5.5 2.1c0 4.3-5.5 7.8-5.5 7.8Z" fill="currentColor" fillOpacity="0.2" />
           <path d="M15.8 14.5c2.7-1.7 5.2-3.8 5.2-6.3a2.6 2.6 0 0 0-4.4-1.8" />
         </S>
       );
     case 'sex':
       return (
-        <S {...p}>
-          <path d="M12 3s5 4 5 9a5 5 0 0 1-10 0c0-2 1-3.5 2-5 .5 1.5 1.5 2.5 2.5 3 .8-2.5.5-5 .5-7Z" />
+        <S {...p} strokeWidth="2.1">
+          <path d="M12 3s5 4 5 9a5 5 0 0 1-10 0c0-2 1-3.5 2-5 .5 1.5 1.5 2.5 2.5 3 .8-2.5.5-5 .5-7Z" fill="currentColor" fillOpacity="0.22" />
         </S>
       );
     case 'friendship':
       return (
-        <S {...p}>
-          <circle cx="9" cy="8.5" r="3" />
+        <S {...p} strokeWidth="2.1">
+          <circle cx="9" cy="8.5" r="3" fill="currentColor" fillOpacity="0.18" />
           <path d="M3.5 19c.7-2.8 2.7-4.3 5.5-4.3s4.8 1.5 5.5 4.3" />
-          <circle cx="16.5" cy="9.5" r="2.3" />
+          <circle cx="16.5" cy="9.5" r="2.3" fill="currentColor" fillOpacity="0.14" />
           <path d="M16 14.8c2 .3 3.7 1.5 4.5 3.7" />
         </S>
       );
     case 'school':
       return (
-        <S {...p}>
-          <path d="m2.5 9.5 9.5-4 9.5 4-9.5 4-9.5-4Z" />
+        <S {...p} strokeWidth="2.1">
+          <path d="m2.5 9.5 9.5-4 9.5 4-9.5 4-9.5-4Z" fill="currentColor" fillOpacity="0.2" />
           <path d="M6.5 11.3V16c0 1.6 2.5 2.8 5.5 2.8s5.5-1.2 5.5-2.8v-4.7" />
           <path d="M21.5 10v5" />
         </S>
       );
     case 'career':
       return (
-        <S {...p}>
-          <rect x="3.5" y="7" width="17" height="12" rx="2.5" />
+        <S {...p} strokeWidth="2.1">
+          <rect x="3.5" y="7" width="17" height="12" rx="2.5" fill="currentColor" fillOpacity="0.18" />
           <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" />
           <path d="M3.5 12h17" />
         </S>
       );
     case 'personal':
       return (
-        <S {...p}>
+        <S {...p} strokeWidth="2.1">
           <path d="M12 20v-9" />
-          <path d="M12 12c-4.5 0-7-2.5-7-6.5 4.5 0 7 2.5 7 6.5Z" />
-          <path d="M12 14c4.5 0 7-2.5 7-6.5-4.5 0-7 2.5-7 6.5Z" />
+          <path d="M12 12c-4.5 0-7-2.5-7-6.5 4.5 0 7 2.5 7 6.5Z" fill="currentColor" fillOpacity="0.2" />
+          <path d="M12 14c4.5 0 7-2.5 7-6.5-4.5 0-7 2.5-7 6.5Z" fill="currentColor" fillOpacity="0.16" />
         </S>
       );
     case 'family':
       return (
-        <S {...p}>
+        <S {...p} strokeWidth="2.1">
           <path d="M4 10.5 12 4l8 6.5" />
-          <path d="M6 9.5V20h12V9.5" />
+          <path d="M6 9.5V20h12V9.5" fill="currentColor" fillOpacity="0.16" />
           <path d="M10 20v-5.5h4V20" />
         </S>
       );
     case 'money':
       return (
-        <S {...p}>
-          <circle cx="12" cy="12" r="8" />
+        <S {...p} strokeWidth="2.1">
+          <circle cx="12" cy="12" r="8" fill="currentColor" fillOpacity="0.18" />
           <path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 1.9 0 2.4 5 1.3 5 3.9 0 1.2-1.1 2.2-2.6 2.2-1.2 0-2.2-.5-2.7-1.4" />
           <path d="M12 6.5v1.3M12 16.2v1.3" />
         </S>
       );
     case 'faith':
       return (
-        <S {...p}>
+        <S {...p} strokeWidth="2.1">
+          <circle cx="12" cy="8.5" r="2.8" fill="currentColor" fillOpacity="0.2" />
           <path d="M12 3v18M7.5 8.5h9" />
-          <circle cx="12" cy="8.5" r="2.2" />
         </S>
       );
     case 'funny':
       return (
-        <S {...p}>
-          <circle cx="12" cy="12" r="8" />
-          <path d="M8 13.8a4.3 4.3 0 0 0 8 0H8Z" />
-          <path d="M9 9.5h.01M15 9.5h.01" strokeWidth="2.6" />
+        <S {...p} strokeWidth="2.1">
+          <circle cx="12" cy="12" r="8" fill="currentColor" fillOpacity="0.16" />
+          <path d="M8 13.8a4.3 4.3 0 0 0 8 0H8Z" fill="currentColor" fillOpacity="0.25" />
+          <path d="M9 9.5h.01M15 9.5h.01" strokeWidth="2.8" />
         </S>
       );
     case 'other':
     default:
       return (
-        <S {...p}>
-          <path d="M12 4 4.5 8 12 12l7.5-4L12 4Z" />
+        <S {...p} strokeWidth="2.1">
+          <path d="M12 4 4.5 8 12 12l7.5-4L12 4Z" fill="currentColor" fillOpacity="0.2" />
           <path d="m4.5 12 7.5 4 7.5-4" />
           <path d="m4.5 16 7.5 4 7.5-4" />
         </S>

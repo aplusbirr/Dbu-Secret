@@ -6,7 +6,7 @@ import { reactTo } from '../api';
 import { usesDeviceComments } from '../commentThread';
 import { CommentsSheet } from './CommentsSheet';
 import { ConfessionMedia } from './ConfessionMedia';
-import { IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconEye, IconEyeOff, IconFlag, IconShare } from './Icons';
+import { CategoryIcon, IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconEye, IconEyeOff, IconFlag, IconShare } from './Icons';
 import { ReactionBadge } from './Reactions';
 import { ReportSheet } from './ReportSheet';
 import { ShareSheet } from './ShareSheet';
@@ -204,7 +204,10 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
           </span>
         </div>
         <span className="card-tags">
-          <span className="card-cat" data-cat={slug}>{lang === 'am' ? confession.categoryAm : confession.category}</span>
+          <span className="card-cat" data-cat={slug}>
+            <CategoryIcon slug={slug} width={13} height={13} />
+            <span>{lang === 'am' ? confession.categoryAm : confession.category}</span>
+          </span>
           {mature && <span className="card-mature">18+</span>}
         </span>
         {mature && (

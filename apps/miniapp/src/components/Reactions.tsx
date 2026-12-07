@@ -9,18 +9,20 @@ import type { ReactionKind } from '../data';
 function HahaGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-      <circle cx="12" cy="12" r="12" fill="#F6B928" />
+      <circle cx="12" cy="12" r="12" fill="#F8B51E" />
       <circle cx="12" cy="12" r="12" fill="url(#haha-shade)" />
-      <ellipse cx="8.6" cy="6.2" rx="4.6" ry="2.6" fill="#FFE9A8" opacity=".55" />
-      <path d="M7.1 10.4c1-1.6 3.1-1.6 4.1 0" fill="none" stroke="#5A3A00" strokeWidth="2" strokeLinecap="round" />
-      <path d="M12.8 10.4c1-1.6 3.1-1.6 4.1 0" fill="none" stroke="#5A3A00" strokeWidth="2" strokeLinecap="round" />
-      <path d="M7.4 13.2h9.2a4.6 4.6 0 0 1-9.2 0Z" fill="#5A3A00" />
-      <path d="M8.2 13.2h7.6v1.5H8.2Z" fill="#FFF6D8" />
-      <ellipse cx="12" cy="16.3" rx="1.7" ry="1.1" fill="#E4775C" />
+      <ellipse cx="8.6" cy="5.8" rx="4.8" ry="2.5" fill="#FFF2B8" opacity=".62" />
+      <ellipse cx="6.2" cy="13.2" rx="2.1" ry="1.2" fill="#F46B6B" opacity=".45" />
+      <ellipse cx="17.8" cy="13.2" rx="2.1" ry="1.2" fill="#F46B6B" opacity=".45" />
+      <path d="M7 10.4c1.1-1.8 3.2-1.8 4.2 0" fill="none" stroke="#533200" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M12.8 10.4c1-1.8 3.1-1.8 4.2 0" fill="none" stroke="#533200" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M7.2 13h9.6a4.8 4.8 0 0 1-9.6 0Z" fill="#533200" />
+      <path d="M8.1 13h7.8v1.6H8.1Z" fill="#FFF9E6" />
+      <ellipse cx="12" cy="16.4" rx="1.8" ry="1.15" fill="#EF6452" />
       <defs>
-        <radialGradient id="haha-shade" cx=".5" cy=".22" r=".95">
-          <stop offset="0" stopColor="#FFD75E" />
-          <stop offset="1" stopColor="#EDA310" stopOpacity=".55" />
+        <radialGradient id="haha-shade" cx=".5" cy=".2" r=".95">
+          <stop offset="0" stopColor="#FFE169" />
+          <stop offset="1" stopColor="#E5920A" stopOpacity=".6" />
         </radialGradient>
       </defs>
     </svg>
@@ -30,17 +32,21 @@ function HahaGlyph() {
 function SadGlyph() {
   return (
     <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-      <circle cx="12" cy="12" r="12" fill="#E8443A" />
+      <circle cx="12" cy="12" r="12" fill="#F2724B" />
       <circle cx="12" cy="12" r="12" fill="url(#sad-shade)" />
-      <ellipse cx="8.6" cy="6.2" rx="4.6" ry="2.6" fill="#FFB9B2" opacity=".5" />
-      <circle cx="8.7" cy="10.2" r="1.55" fill="#5C0B06" />
-      <circle cx="15.3" cy="10.2" r="1.55" fill="#5C0B06" />
-      <path d="M8.1 17.2c1-2 6.8-2 7.8 0" fill="none" stroke="#5C0B06" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M17.4 12.4c1.6.7 2.3 2 1.8 3.2-.5 1.2-1.9 1.8-3.1 1.2l1.3-4.4Z" fill="#FFF3F1" stroke="#5C0B06" strokeWidth=".9" strokeLinejoin="round" />
+      <ellipse cx="8.6" cy="5.8" rx="4.8" ry="2.5" fill="#FFD3C4" opacity=".55" />
+      <path d="M6.8 8.3c1.1-.4 2.1-1.1 2.7-1.9" fill="none" stroke="#5A1C0C" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M17.2 8.3c-1.1-.4-2.1-1.1-2.7-1.9" fill="none" stroke="#5A1C0C" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="8.7" cy="10.8" r="1.5" fill="#4B1406" />
+      <circle cx="15.3" cy="10.8" r="1.5" fill="#4B1406" />
+      <circle cx="8.2" cy="10.3" r=".48" fill="#FFF" />
+      <circle cx="14.8" cy="10.3" r=".48" fill="#FFF" />
+      <path d="M8.3 17.2c1.2-1.8 6.2-1.8 7.4 0" fill="none" stroke="#4B1406" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M16.8 12.6c1.2 1.1 1.7 2.2 1.1 3.1a1.45 1.45 0 0 1-2.5-.2c-.3-.8.3-1.8 1.4-2.9Z" fill="#CFEAFF" />
       <defs>
-        <radialGradient id="sad-shade" cx=".5" cy=".22" r=".95">
-          <stop offset="0" stopColor="#FF7A6E" />
-          <stop offset="1" stopColor="#B32219" stopOpacity=".55" />
+        <radialGradient id="sad-shade" cx=".5" cy=".2" r=".95">
+          <stop offset="0" stopColor="#FF9E7A" />
+          <stop offset="1" stopColor="#C93F1E" stopOpacity=".6" />
         </radialGradient>
       </defs>
     </svg>

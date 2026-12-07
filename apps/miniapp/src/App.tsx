@@ -4,7 +4,7 @@ import './refresh.css';
 import { Feed } from './components/Feed';
 import { TabBar, type Tab } from './components/TabBar';
 import { UserAvatar } from './components/UserAvatar';
-import { IconGlobe, IconGrid, IconHome, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
+import { IconGlobe, IconGrid, IconGridFilled, IconHome, IconHomeFilled, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
 import { loadFeed, loadMyUsername } from './api';
@@ -245,7 +245,7 @@ export default function App() {
               aria-current={tab === 'feed' ? 'page' : undefined}
               onClick={() => changeTab('feed')}
             >
-              <IconHome width={16} height={16} />
+              {tab === 'feed' ? <IconHomeFilled width={16} height={16} /> : <IconHome width={16} height={16} />}
               <span>{lang === 'am' ? 'ዜና' : 'Feed'}</span>
             </button>
             <button
@@ -258,7 +258,7 @@ export default function App() {
               aria-current={tab === 'explore' ? 'page' : undefined}
               onClick={() => changeTab('explore')}
             >
-              <IconGrid width={16} height={16} />
+              {tab === 'explore' ? <IconGridFilled width={16} height={16} /> : <IconGrid width={16} height={16} />}
               <span>{lang === 'am' ? 'ምድብ' : 'Browse'}</span>
             </button>
             <button

@@ -15,6 +15,7 @@ import { ensureAlias } from '../storage';
 import { haptic, useTelegramBack } from '../telegram';
 import { ConfessionCard } from './ConfessionCard';
 import {
+  CategoryIcon,
   IconCamera,
   IconChevron,
   IconClose,
@@ -393,7 +394,7 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
       />
     ) : activeTopic ? (
       <EmptyState
-        icon={<span className="bx-empty-emoji">{activeTopic.emoji}</span>}
+        icon={<CategoryIcon slug={activeTopic.slug} width={26} height={26} />}
         title={t.emptyTopic}
         hint={t.emptyTopicHint}
         action={onCompose ? { label: t.write(topicLabel), onClick: () => onCompose(activeTopic.slug) } : undefined}
@@ -434,7 +435,9 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
             {t.allTopics}
           </button>
           <div className="bx-hero-main">
-            <span className="bx-hero-emoji" aria-hidden="true">{activeTopic.emoji}</span>
+            <span className="bx-hero-emoji" aria-hidden="true">
+              <CategoryIcon slug={activeTopic.slug} width={28} height={28} />
+            </span>
             <div className="bx-hero-text">
               <h1 className="bx-hero-title" id="bx-hero-title">{topicLabel}</h1>
               {(counts || activeTopic.mature) && (
@@ -619,7 +622,9 @@ function TopicTile({ category, lang, count, onOpen }: {
 }) {
   return (
     <button type="button" className="bx-topic" style={accent(category.slug)} onClick={onOpen}>
-      <span className="bx-topic-emoji" aria-hidden="true">{category.emoji}</span>
+      <span className="bx-topic-emoji" aria-hidden="true">
+        <CategoryIcon slug={category.slug} width={20} height={20} />
+      </span>
       <span className="bx-topic-text">
         <span className="bx-topic-name">{topicName(category, lang)}</span>
         {count === undefined ? (
@@ -653,7 +658,7 @@ function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
       <button type="button" className="bx-row-open" onClick={onOpen}>
         <span className="bx-row-meta">
           <span className="bx-row-cat">
-            <span aria-hidden="true">{category?.emoji}</span>
+            <CategoryIcon slug={category?.slug ?? 'other'} width={13} height={13} />
             <span className="bx-row-cat-name">
               {category ? topicName(category, lang) : lang === 'am' ? post.categoryAm : post.category}
             </span>

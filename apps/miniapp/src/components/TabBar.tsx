@@ -1,5 +1,5 @@
 import type { AvatarLook } from '../avatar';
-import { IconGrid, IconHome, IconPlus, IconUser } from './Icons';
+import { IconGrid, IconGridFilled, IconHome, IconHomeFilled, IconPlus, IconUser } from './Icons';
 import { UserAvatar } from './UserAvatar';
 
 export type Tab = 'feed' | 'explore' | 'profile';
@@ -26,7 +26,7 @@ export function TabBar({ tab, onChange, onCompose, lang, avatarLook }: Props) {
         aria-current={tab === 'feed' ? 'page' : undefined}
         onClick={() => onChange('feed')}
       >
-        <IconHome width={21} height={21} />
+        {tab === 'feed' ? <IconHomeFilled width={22} height={22} /> : <IconHome width={22} height={22} />}
         <span>{label('Feed', 'ዜና')}</span>
       </button>
       <button
@@ -36,7 +36,7 @@ export function TabBar({ tab, onChange, onCompose, lang, avatarLook }: Props) {
         aria-current={tab === 'explore' ? 'page' : undefined}
         onClick={() => onChange('explore')}
       >
-        <IconGrid width={21} height={21} />
+        {tab === 'explore' ? <IconGridFilled width={22} height={22} /> : <IconGrid width={22} height={22} />}
         <span>{label('Browse', 'ምድብ')}</span>
       </button>
       <button

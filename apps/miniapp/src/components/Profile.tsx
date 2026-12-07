@@ -38,6 +38,7 @@ import {
   IconPencil,
   IconShare,
   IconShield,
+  IconShuffle,
   IconSparkle,
 } from './Icons';
 
@@ -459,13 +460,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
                   <span>{t.editName}</span>
                 </button>
                 <button type="button" className="you-tool-btn" onClick={shuffleIdentity}>
-                  <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="16 3 21 3 21 8" />
-                    <line x1="4" y1="20" x2="21" y2="3" />
-                    <polyline points="21 16 21 21 16 21" />
-                    <line x1="15" y1="15" x2="21" y2="21" />
-                    <line x1="4" y1="4" x2="9" y2="9" />
-                  </svg>
+                  <IconShuffle width={14} height={14} />
                   <span>{t.shuffle}</span>
                 </button>
                 <button
@@ -590,7 +585,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
               onLang(lang === 'en' ? 'am' : 'en');
             }}
           >
-            <span className="you-row-icon"><IconGlobe width={17} height={17} /></span>
+            <span className="you-row-icon" data-tone="blue"><IconGlobe width={17} height={17} /></span>
             <span className="you-row-copy">
               <strong>{t.language}</strong>
               <small>{t.languageSub}</small>
@@ -606,7 +601,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
             aria-checked={alertsOn}
             onClick={toggleAlerts}
           >
-            <span className="you-row-icon"><IconBell width={17} height={17} /></span>
+            <span className="you-row-icon" data-tone="amber"><IconBell width={17} height={17} /></span>
             <span className="you-row-copy">
               <strong>{t.alerts}</strong>
               <small>{t.alertsSub}</small>
@@ -629,7 +624,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
               setPrivacyTab('identity');
             }}
           >
-            <span className="you-row-icon"><IconLock width={17} height={17} /></span>
+            <span className="you-row-icon" data-tone="green"><IconLock width={17} height={17} /></span>
             <span className="you-row-copy">
               <strong>{t.privacy}</strong>
               <small>{t.privacySub}</small>
@@ -646,7 +641,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
               setPrivacyTab('rules');
             }}
           >
-            <span className="you-row-icon"><IconShield width={17} height={17} /></span>
+            <span className="you-row-icon" data-tone="purple"><IconShield width={17} height={17} /></span>
             <span className="you-row-copy">
               <strong>{t.rules}</strong>
               <small>{t.rulesSub}</small>

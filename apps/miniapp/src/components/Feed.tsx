@@ -3,7 +3,7 @@ import { loadFeed, loadPostByNumber, readCachedFeed } from '../api';
 import { categories, type Confession } from '../data';
 import { linkFocus, withLinkedPost, type LinkLookup } from '../linkedPost';
 import { ConfessionCard } from './ConfessionCard';
-import { IconBookmark, IconChevron, IconClose, IconLock, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
+import { CategoryIcon, IconBookmark, IconChevron, IconClose, IconFlame, IconLock, IconRefresh, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
 import { FeedSkeleton } from './Skeletons';
 import { readHeroConfig, subscribeHeroConfig, type HeroConfig } from '../heroConfig';
 import { haptic } from '../telegram';
@@ -292,7 +292,10 @@ export function Feed({
             <span className="hero-crest" aria-hidden="true">
               <img src="/dbu-secret-logo-128.png" alt="" width={40} height={40} referrerPolicy="no-referrer" />
             </span>
-            <span className="hero-eyebrow">{heroCopy.eyebrow}</span>
+            <span className="hero-eyebrow">
+              <IconShield width={13} height={13} />
+              <span>{heroCopy.eyebrow}</span>
+            </span>
           </div>
 
           <h1 className="hero-title">
@@ -357,13 +360,15 @@ export function Feed({
             setActive(null);
           }}
         >
-          {lang === 'am' ? 'ሁሉም' : 'All'}
+          <IconSparkle width={14} height={14} />
+          <span>{lang === 'am' ? 'ሁሉም' : 'All'}</span>
         </button>
         {categories.map((c) => (
           <button
             type="button"
             key={c.slug}
             className="chip"
+            data-cat={c.slug}
             role="tab"
             aria-selected={active === c.slug}
             data-active={active === c.slug}
@@ -372,7 +377,8 @@ export function Feed({
               setActive(active === c.slug ? null : c.slug);
             }}
           >
-            {lang === 'am' ? c.am : c.en}
+            <CategoryIcon slug={c.slug} width={14} height={14} />
+            <span>{lang === 'am' ? c.am : c.en}</span>
           </button>
         ))}
       </div>
@@ -512,7 +518,8 @@ export function Feed({
               setSort('new');
             }}
           >
-            {lang === 'am' ? 'አዲስ' : 'Newest'}
+            <IconSparkle width={13} height={13} />
+            <span>{lang === 'am' ? 'አዲስ' : 'Newest'}</span>
           </button>
           <button
             type="button"
@@ -523,7 +530,8 @@ export function Feed({
               setSort('loved');
             }}
           >
-            {lang === 'am' ? 'ተወዳጅ' : 'Most loved'}
+            <IconFlame width={13} height={13} />
+            <span>{lang === 'am' ? 'ተወዳጅ' : 'Most loved'}</span>
           </button>
           <button
             type="button"
@@ -534,20 +542,25 @@ export function Feed({
               setSort('saved');
             }}
           >
-            {lang === 'am' ? 'የተቀመጡ' : 'Saved'}
-            {savedIds.length > 0 && ` (${savedIds.length})`}
+            <IconBookmark width={13} height={13} />
+            <span>
+              {lang === 'am' ? 'የተቀመጡ' : 'Saved'}
+              {savedIds.length > 0 && ` (${savedIds.length})`}
+            </span>
           </button>
         </div>
         <button
           type="button"
           className="feed-refresh"
+          data-loading={loading || undefined}
           onClick={() => {
             haptic('tap');
             setNonce((value) => value + 1);
           }}
           disabled={loading}
         >
-          {lang === 'am' ? 'አድስ' : 'Refresh'}
+          <IconRefresh width={14} height={14} />
+          <span>{lang === 'am' ? 'አድስ' : 'Refresh'}</span>
         </button>
       </div>
 
@@ -695,7 +708,10 @@ export function Feed({
                 setActive(null);
               }}
             >
-              <span>{lang === 'am' ? 'ሁሉም ልጥፎች' : 'All confessions'}</span>
+              <span className="rail-board-label">
+                <span className="rail-board-icon"><IconSparkle width={13} height={13} /></span>
+                <span>{lang === 'am' ? 'ሁሉም ልጥፎች' : 'All confessions'}</span>
+              </span>
               <b>{loading ? '·' : items.length}</b>
             </button>
             {categories.slice(0, 8).map((c) => (
@@ -703,13 +719,17 @@ export function Feed({
                 type="button"
                 key={c.slug}
                 className="rail-board-row"
+                data-cat={c.slug}
                 data-active={active === c.slug}
                 onClick={() => {
                   haptic('tap');
                   setActive(active === c.slug ? null : c.slug);
                 }}
               >
-                <span>{lang === 'am' ? c.am : c.en}</span>
+                <span className="rail-board-label">
+                  <span className="rail-board-icon"><CategoryIcon slug={c.slug} width={13} height={13} /></span>
+                  <span>{lang === 'am' ? c.am : c.en}</span>
+                </span>
                 <b>{loading ? '·' : (categoryCounts[c.slug] ?? 0)}</b>
               </button>
             ))}
