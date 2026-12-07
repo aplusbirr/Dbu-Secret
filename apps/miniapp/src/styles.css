@@ -1755,6 +1755,10 @@ textarea::placeholder {
     0 4px 12px -6px color-mix(in srgb, var(--tint) 60%, transparent);
 }
 
+.react[data-pop='true'] {
+  z-index: 8;
+}
+
 .react[data-pop='true'] .rbadge {
   animation: badge-pop 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }

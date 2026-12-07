@@ -9,109 +9,111 @@ export type ParticlePattern = 'star' | 'rise' | 'fountain' | 'drip' | 'rain' | '
 export interface BurstSpec {
   /** How long the floating emoji stays, entrance and exit included. */
   ms: number;
-  /** The emoji's own movement, repeated while it floats. */
+  /** The emoji's own 3D movement, repeated while it floats. */
   move: { frames: Keyframe[]; ms: number };
-  particles: { pattern: ParticlePattern; count: number; colors: string[]; shape: 'dot' | 'heart' | 'drop' };
+  particles: { pattern: ParticlePattern; count: number; colors: string[]; shape: 'dot' | 'heart' | 'drop' | 'blob' };
 }
 
 export const burstSpec: Record<ReactionKind, BurstSpec> = {
   like: {
-    ms: 1600,
+    ms: 1750,
     move: {
-      ms: 800,
+      ms: 820,
       frames: [
-        { transform: 'rotate(0deg) scale(1)' },
-        { transform: 'rotate(-18deg) scale(0.92)', offset: 0.25 },
-        { transform: 'rotate(10deg) scale(1.2)', offset: 0.55 },
-        { transform: 'rotate(0deg) scale(1)' },
+        { transform: 'perspective(460px) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) rotateX(12deg) rotateY(-22deg) rotateZ(-18deg) scale3d(0.94, 0.94, 1)', offset: 0.24 },
+        { transform: 'perspective(460px) translateZ(18px) rotateX(-10deg) rotateY(16deg) rotateZ(12deg) scale3d(1.24, 1.24, 1)', offset: 0.54 },
+        { transform: 'perspective(460px) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
       ],
     },
-    particles: { pattern: 'star', count: 10, colors: ['#ffd54a', '#4aa8ff', '#ffffff'], shape: 'dot' },
+    particles: { pattern: 'star', count: 12, colors: ['#ffd54a', '#4aa8ff', '#ffffff'], shape: 'dot' },
   },
   love: {
-    ms: 1900,
-    // Two quick beats, then a rest, like a heart.
+    ms: 2000,
+    // Two quick 3D heartbeats, then a rest, like a real pulsing heart.
     move: {
-      ms: 850,
+      ms: 860,
       frames: [
-        { transform: 'scale(1)' },
-        { transform: 'scale(1.22)', offset: 0.14 },
-        { transform: 'scale(1.02)', offset: 0.28 },
-        { transform: 'scale(1.16)', offset: 0.42 },
-        { transform: 'scale(1)', offset: 0.62 },
-        { transform: 'scale(1)' },
+        { transform: 'perspective(460px) scale3d(1, 1, 1) rotateY(0deg)' },
+        { transform: 'perspective(460px) translateZ(20px) scale3d(1.26, 1.26, 1) rotateY(-12deg)', offset: 0.14 },
+        { transform: 'perspective(460px) scale3d(1.02, 1.02, 1) rotateY(4deg)', offset: 0.28 },
+        { transform: 'perspective(460px) translateZ(24px) scale3d(1.22, 1.22, 1) rotateY(12deg)', offset: 0.44 },
+        { transform: 'perspective(460px) scale3d(1, 1, 1) rotateY(0deg)', offset: 0.64 },
+        { transform: 'perspective(460px) scale3d(1, 1, 1) rotateY(0deg)' },
       ],
     },
-    particles: { pattern: 'rise', count: 9, colors: ['#ff3b6b', '#ff7a9c', '#ffb3c6'], shape: 'heart' },
+    particles: { pattern: 'rise', count: 11, colors: ['#ff2e63', '#ff7597', '#ffb3c6'], shape: 'heart' },
   },
   dislike: {
-    ms: 1600,
+    ms: 1700,
     move: {
       ms: 800,
       frames: [
-        { transform: 'translateY(0) rotate(0deg)' },
-        { transform: 'translateY(-10px) rotate(12deg)', offset: 0.3 },
-        { transform: 'translateY(9px) rotate(-8deg) scale(1.1, 0.9)', offset: 0.55 },
-        { transform: 'translateY(0) rotate(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, -10px, 8px) rotateX(-14deg) rotateY(16deg) rotateZ(12deg)', offset: 0.28 },
+        { transform: 'perspective(460px) translate3d(0, 11px, 14px) rotateX(20deg) rotateY(-12deg) rotateZ(-9deg) scale3d(1.12, 0.9, 1)', offset: 0.56 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg)' },
       ],
     },
-    particles: { pattern: 'puff', count: 8, colors: ['#9aa6bb', '#c3ccda'], shape: 'dot' },
+    particles: { pattern: 'puff', count: 10, colors: ['#8e9cb2', '#c3ccda', '#5b677d'], shape: 'dot' },
   },
   haha: {
-    ms: 2000,
+    ms: 2200,
+    // Expressive 3D head-back laugh rocking side to side like Telegram reactions.
     move: {
-      ms: 460,
+      ms: 480,
       frames: [
-        { transform: 'translateY(0) rotate(0deg)' },
-        { transform: 'translateY(-11px) rotate(-9deg) scale(0.96, 1.06)', offset: 0.3 },
-        { transform: 'translateY(2px) rotate(0deg) scale(1.08, 0.92)', offset: 0.55 },
-        { transform: 'translateY(-7px) rotate(8deg)', offset: 0.78 },
-        { transform: 'translateY(0) rotate(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(-2px, -12px, 16px) rotateX(-16deg) rotateY(-22deg) rotateZ(-14deg) scale3d(0.95, 1.08, 1)', offset: 0.26 },
+        { transform: 'perspective(460px) translate3d(0, 4px, 10px) rotateX(10deg) rotateY(0deg) rotateZ(0deg) scale3d(1.12, 0.9, 1)', offset: 0.52 },
+        { transform: 'perspective(460px) translate3d(2px, -10px, 16px) rotateX(-14deg) rotateY(22deg) rotateZ(12deg) scale3d(0.96, 1.07, 1)', offset: 0.78 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
       ],
     },
-    particles: { pattern: 'fountain', count: 10, colors: ['#4fc3ff', '#a5e1ff'], shape: 'drop' },
+    particles: { pattern: 'fountain', count: 14, colors: ['#35b9ff', '#8ee0ff', '#1685e5'], shape: 'drop' },
   },
   sad: {
-    ms: 2000,
+    ms: 2050,
     move: {
       ms: 1400,
       frames: [
-        { transform: 'translateY(0) rotate(0deg)' },
-        { transform: 'translateY(7px) rotate(-6deg) scale(1.03, 0.95)', offset: 0.45 },
-        { transform: 'translateY(5px) rotate(-4deg)', offset: 0.7 },
-        { transform: 'translateY(0) rotate(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, 8px, 10px) rotateX(18deg) rotateY(-12deg) rotateZ(-7deg) scale3d(1.04, 0.94, 1)', offset: 0.44 },
+        { transform: 'perspective(460px) translate3d(0, 6px, 8px) rotateX(12deg) rotateY(8deg) rotateZ(-4deg)', offset: 0.72 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg)' },
       ],
     },
-    particles: { pattern: 'drip', count: 5, colors: ['#5ab8ff', '#bfe6ff'], shape: 'drop' },
+    particles: { pattern: 'drip', count: 7, colors: ['#42b2ff', '#bfe6ff'], shape: 'drop' },
   },
   cry: {
-    ms: 2100,
-    // Sobbing: a fast sideways shudder.
+    ms: 2200,
+    // Sobbing: fast 3D shudder with forward head tilt.
     move: {
-      ms: 300,
+      ms: 320,
       frames: [
-        { transform: 'translateX(0) scale(1)' },
-        { transform: 'translateX(-4px) scale(1.04, 0.97)', offset: 0.25 },
-        { transform: 'translateX(4px) scale(0.98, 1.03)', offset: 0.75 },
-        { transform: 'translateX(0) scale(1)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateY(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(-5px, 2px, 12px) rotateX(12deg) rotateY(-14deg) scale3d(1.06, 0.96, 1)', offset: 0.25 },
+        { transform: 'perspective(460px) translate3d(5px, 2px, 12px) rotateX(12deg) rotateY(14deg) scale3d(0.97, 1.05, 1)', offset: 0.75 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateY(0deg) scale3d(1, 1, 1)' },
       ],
     },
-    particles: { pattern: 'rain', count: 14, colors: ['#3fa9ff', '#8fd0ff', '#d4efff'], shape: 'drop' },
+    particles: { pattern: 'rain', count: 16, colors: ['#3fa9ff', '#8fd0ff', '#d4efff'], shape: 'drop' },
   },
   vomit: {
-    // The longest: the face has to swell before it lets go.
+    // Swells and leans forward in 3D before unleashing a volumetric vomit splash.
     ms: 3000,
     move: {
-      ms: 1500,
+      ms: 1450,
       frames: [
-        { transform: 'translateY(0) scale(1) rotate(0deg)' },
-        { transform: 'translateY(0) scale(1.05, 0.95) rotate(-5deg)', offset: 0.2 },
-        { transform: 'translateY(-4px) scale(0.94, 1.08) rotate(4deg)', offset: 0.4 },
-        { transform: 'translateY(5px) scale(1.14, 0.9) rotate(0deg)', offset: 0.55 },
-        { transform: 'translateY(0) scale(1) rotate(0deg)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(0, -2px, 6px) rotateX(-14deg) rotateY(-12deg) rotateZ(-6deg) scale3d(1.08, 0.93, 1)', offset: 0.2 },
+        { transform: 'perspective(460px) translate3d(0, -5px, 12px) rotateX(-8deg) rotateY(10deg) rotateZ(5deg) scale3d(0.93, 1.1, 1)', offset: 0.38 },
+        { transform: 'perspective(460px) translate3d(0, 9px, 22px) rotateX(24deg) rotateY(0deg) rotateZ(0deg) scale3d(1.18, 0.87, 1)', offset: 0.56 },
+        { transform: 'perspective(460px) translate3d(0, 5px, 14px) rotateX(14deg) rotateY(-6deg) rotateZ(-3deg) scale3d(1.08, 0.94, 1)', offset: 0.78 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale3d(1, 1, 1)' },
       ],
     },
-    particles: { pattern: 'splash', count: 16, colors: ['#76c92f', '#a6e04e', '#4e9b17'], shape: 'dot' },
+    particles: { pattern: 'splash', count: 20, colors: ['#86de31', '#bef264', '#409914'], shape: 'blob' },
   },
 };
 

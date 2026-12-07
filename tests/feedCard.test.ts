@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { emptyReactions, type Confession } from '../apps/miniapp/src/data';
 import { ConfessionCard } from '../apps/miniapp/src/components/ConfessionCard';
+import { ReactionBadge } from '../apps/miniapp/src/components/Reactions';
+import { burstSpec } from '../apps/miniapp/src/reactions/motion';
 
 const baseConfession = (overrides: Partial<Confession> = {}): Confession => ({
   id: 'feed-card-1',
@@ -71,5 +73,12 @@ describe('feed confession card', () => {
     expect(html).toContain('data-kind="vomit"');
     expect(html).toContain('rbadge-vomit');
     expect(html).toContain('aria-label="Vomit, 0"');
+
+    const badgeVomit = renderToStaticMarkup(createElement(ReactionBadge, { kind: 'vomit' }));
+    expect(badgeVomit).toContain('rbadge-vomit');
+    expect(badgeVomit).toContain('<img');
+    expect(burstSpec.vomit.particles.shape).toBe('blob');
+    expect(burstSpec.vomit.move.frames.some((frame) => String(frame.transform).includes('perspective('))).toBe(true);
+    expect(burstSpec.haha.move.frames.some((frame) => String(frame.transform).includes('perspective('))).toBe(true);
   });
 });

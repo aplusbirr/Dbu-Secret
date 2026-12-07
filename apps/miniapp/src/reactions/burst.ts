@@ -10,7 +10,7 @@ import { reactionArt } from './art';
 import { burstSpec, particleFrames } from './motion';
 import { loadAnimation } from './player';
 
-const SIZE = 104;
+const SIZE = 120;
 const MAX_ON_SCREEN = 3;
 const live = new Map<Element, () => void>();
 
@@ -72,29 +72,57 @@ export function playBurst(anchor: HTMLElement, kind: ReactionKind): void {
     return;
   }
 
-  // Springs out of the button, floats, then drifts up and away.
-  const rest = (scale: number, lift = 0) => `translate(0px, ${lift}px) scale(${scale})`;
+  // Springs out of the button with 3D perspective lift, floats, then drifts up and away.
+  const rest = (scale: number, lift = 0, z = 0) => `perspective(480px) translate3d(0px, ${lift}px, ${z}px) scale(${scale})`;
   flight.animate(
     [
-      { transform: `translate(${dx}px, ${dy}px) scale(0.2)`, opacity: 0, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' },
-      { transform: rest(1.18, -8), opacity: 1, offset: 240 / ms, easing: 'ease-in-out' },
-      { transform: rest(0.94, 3), opacity: 1, offset: 380 / ms, easing: 'ease-in-out' },
-      { transform: rest(1), opacity: 1, offset: 500 / ms },
-      { transform: rest(1), opacity: 1, offset: 1 - 320 / ms, easing: 'ease-in' },
-      { transform: rest(0.6, -34), opacity: 0 },
+      { transform: `perspective(480px) translate3d(${dx}px, ${dy}px, -40px) scale(0.22)`, opacity: 0, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' },
+      { transform: rest(1.22, -10, 26), opacity: 1, offset: 240 / ms, easing: 'ease-in-out' },
+      { transform: rest(0.95, 3, 8), opacity: 1, offset: 380 / ms, easing: 'ease-in-out' },
+      { transform: rest(1.03, 0, 14), opacity: 1, offset: 500 / ms },
+      { transform: rest(1.03, 0, 14), opacity: 1, offset: 1 - 320 / ms, easing: 'ease-in' },
+      { transform: rest(0.58, -38, -20), opacity: 0 },
     ],
     { duration: ms, fill: 'both' },
   );
-  body.animate(spec.move.frames, { duration: spec.move.ms, delay: 260, iterations: Math.max(1, Math.floor((ms - 560) / spec.move.ms)), easing: 'ease-in-out' });
+  body.animate(spec.move.frames, { duration: spec.move.ms, delay: 240, iterations: Math.max(1, Math.floor((ms - 520) / spec.move.ms)), easing: 'ease-in-out' });
   glow.animate(
     [
       { transform: 'scale(0.3)', opacity: 0 },
-      { transform: 'scale(1.15)', opacity: 0.85, offset: 0.2 },
-      { transform: 'scale(1)', opacity: 0.55, offset: 0.7 },
-      { transform: 'scale(1.3)', opacity: 0 },
+      { transform: 'scale(1.22)', opacity: 0.92, offset: 0.2 },
+      { transform: 'scale(1.02)', opacity: 0.65, offset: 0.7 },
+      { transform: 'scale(1.38)', opacity: 0 },
     ],
     { duration: ms, fill: 'both' },
   );
+
+  // Volumetric 3D liquid stream under the mouth for vomit.
+  if (kind === 'vomit') {
+    const jet = element('rx-vomit-jet', root);
+    jet.animate(
+      [
+        { transform: 'translate(-50%, 6px) scale3d(0.2, 0.1, 1)', opacity: 0 },
+        { transform: 'translate(-50%, 16px) scale3d(0.95, 0.85, 1)', opacity: 0.95, offset: 0.22 },
+        { transform: 'translate(-50%, 24px) scale3d(1.18, 1.25, 1)', opacity: 0.95, offset: 0.55 },
+        { transform: 'translate(-50%, 42px) scale3d(0.85, 1.05, 1)', opacity: 0 },
+      ],
+      { duration: 1550, delay: 380, easing: 'cubic-bezier(0.2, 0.8, 0.35, 1)', fill: 'both' },
+    );
+  }
+
+  // Extra 3D sparkle glints for celebratory reactions.
+  if (kind === 'haha' || kind === 'like' || kind === 'love') {
+    for (let s = 0; s < 4; s += 1) {
+      const sparkle = element('rx-particle rx-sparkle', root);
+      sparkle.style.color = kind === 'love' ? '#ffd1df' : '#fff3a1';
+      sparkle.animate(particleFrames('star', s * 2 + 1, 8), {
+        duration: 850 + s * 90,
+        delay: 260 + s * 95,
+        easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)',
+        fill: 'both',
+      });
+    }
+  }
 
   const { count, colors, pattern, shape } = spec.particles;
   for (let i = 0; i < count; i += 1) {

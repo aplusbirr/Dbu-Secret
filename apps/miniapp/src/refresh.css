@@ -902,16 +902,25 @@ html.dark .app .react-gender[data-gender='female'] {
   padding: 0 11px 0 6px;
   border: 1.5px solid var(--hairline);
   background: var(--surface);
-  box-shadow: none;
+  overflow: visible;
+  box-shadow:
+    inset 0 1px 0 var(--react-sheen),
+    0 2px 6px -4px var(--react-shadow);
   transition:
     background-color 160ms ease,
     border-color 160ms ease,
+    box-shadow 160ms ease,
     transform 160ms var(--ease-out);
 }
 
 .app .react .rbadge {
   width: 24px;
   height: 24px;
+}
+
+.app .react .rbadge-hero {
+  width: 44px;
+  height: 44px;
 }
 
 .app .react .rbadge svg {
@@ -937,7 +946,8 @@ html.dark .app .react-gender[data-gender='female'] {
 }
 
 .app .react:hover {
-  background: var(--chip);
+  background: color-mix(in srgb, var(--surface) 92%, var(--tint, var(--tg-button)));
+  border-color: color-mix(in srgb, var(--tint, var(--tg-button)) 34%, var(--hairline));
 }
 
 .app .react:active {
@@ -945,12 +955,15 @@ html.dark .app .react-gender[data-gender='female'] {
 }
 
 .app .react[data-active='true'] {
-  border-color: color-mix(in srgb, var(--tg-button) 45%, transparent);
-  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--tint, var(--tg-button)) 48%, transparent);
+  background: color-mix(in srgb, var(--tint, var(--tg-button)) 13%, var(--surface));
+  box-shadow:
+    inset 0 1px 0 var(--react-sheen),
+    0 4px 12px -6px color-mix(in srgb, var(--tint, var(--tg-button)) 55%, transparent);
 }
 
 .app .react[data-active='true'] .react-count {
-  color: var(--tg-button);
+  color: color-mix(in srgb, var(--tint, var(--tg-button)) 78%, var(--tg-heading));
 }
 
 /* Actions: content-sized and spread evenly under a hairline, so longer
