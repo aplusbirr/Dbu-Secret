@@ -5,7 +5,7 @@ const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn() },
   comment: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-  report: { create: vi.fn() },
+  report: { create: vi.fn(), count: vi.fn(async () => 0) },
 }));
 
 vi.mock('@dbu/database', () => ({

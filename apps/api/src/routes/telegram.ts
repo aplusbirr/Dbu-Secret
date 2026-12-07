@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '@dbu/database';
 import { env } from '../env.js';
@@ -93,13 +94,20 @@ function getBot() {
   return botInstance;
 }
 
+/** Compares in constant time, so response timing says nothing about the secret. */
+function sameSecret(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false;
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
 export const telegramRoutes: FastifyPluginAsync = async (app) => {
   app.post('/webhook', async (req, reply) => {
     if (!env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_BOT_TOKEN) {
       return void reply.status(503).send({ error: { code: 'webhook_not_configured', message: 'Telegram webhook is not configured.', requestId: 'n/a' } });
     }
     const secret = req.headers['x-telegram-bot-api-secret-token'];
-    if (secret !== env.TELEGRAM_WEBHOOK_SECRET) {
+    if (!sameSecret(secret, env.TELEGRAM_WEBHOOK_SECRET)) {
       return void reply.status(401).send({ error: { code: 'unauthorized', message: 'Bad secret', requestId: 'n/a' } });
     }
     const bot = getBot();

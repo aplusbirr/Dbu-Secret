@@ -12,6 +12,7 @@ import {
   signedUrlForKey,
   streamDiskObject,
 } from './objectStorage.js';
+import { stripMetadata } from './stripMetadata.js';
 
 export type CommentMediaMime = (typeof COMMENT_MEDIA_MIMES)[number];
 export type CommentMediaKind = 'photo' | 'voice';
@@ -95,7 +96,8 @@ export function decodeCommentMedia(input: { mime: string; data: string; seconds?
   const seconds = kind === 'voice' && typeof input.seconds === 'number'
     ? Math.max(1, Math.min(60, Math.round(input.seconds)))
     : undefined;
-  return { bytes, info: { kind, mime, size: bytes.length, seconds } };
+  const clean = stripMetadata(mime, bytes);
+  return { bytes: clean, info: { kind, mime, size: clean.length, seconds } };
 }
 
 export async function saveCommentMedia(id: string, media: ReturnType<typeof decodeCommentMedia>) {

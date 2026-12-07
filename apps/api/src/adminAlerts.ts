@@ -7,7 +7,7 @@ import { postTallies, type PostTally } from './queueDetails.js';
 import { reactionsReceived, type ReactionsReceived } from './reactionStats.js';
 import { callTelegram, escapeHtml, ReusableAttachment, visibleLength } from './telegramApi.js';
 import { ensureUsername } from './userAliases.js';
-import { botAlertRecipients } from './botAdmins.js';
+import { botAlertRecipients, botModeratorIds } from './botAdmins.js';
 
 /*
  * The Telegram alert admins get for every new confession: the attachment
@@ -60,6 +60,8 @@ export interface AlertInput {
   openReports: number;
   author: AlertAuthor | null;
   consoleUrl: string;
+  /** For moderators: the sender's Telegram account is left out. */
+  hideIdentity?: boolean;
 }
 
 export interface AlertButton {
@@ -130,10 +132,13 @@ function reportsLabel(count: number): string {
   return count === 1 ? '1 open report' : `${count} open reports`;
 }
 
-function authorLines(author: AlertAuthor | null): string[] {
+function authorLines(author: AlertAuthor | null, hideIdentity = false): string[] {
   if (!author) return ['👤 <b>Author:</b> unknown, the account no longer exists'];
-  const lines = ['👤 <b>Author</b> <i>(admins only)</i>', `<b>Shown to students as:</b> ${escapeHtml(author.shownAs ?? 'not set yet')}`];
-  if (author.telegramId > 0n) {
+  const heading = hideIdentity ? '👤 <b>Author</b> <i>(Telegram account visible to admins only)</i>' : '👤 <b>Author</b> <i>(admins only)</i>';
+  const lines = [heading, `<b>Shown to students as:</b> ${escapeHtml(author.shownAs ?? 'not set yet')}`];
+  if (hideIdentity) {
+    // nothing that names the person
+  } else if (author.telegramId > 0n) {
     const handle = author.username ? `@${escapeHtml(author.username)}` : 'no @username';
     lines.push(`<b>Telegram:</b> ${[handle, author.name ? escapeHtml(author.name) : null].filter(Boolean).join(' · ')}`);
     lines.push(`<b>Telegram ID:</b> <code>${author.telegramId}</code>`);
@@ -171,7 +176,7 @@ function details(input: AlertInput): string {
       ? `🚩 <b>Reports:</b> ${reportsLabel(input.openReports)}`
       : `⏳ <b>Queue:</b> ${input.waiting} waiting · ${reportsLabel(input.openReports)}`,
     '',
-    ...authorLines(input.author),
+    ...authorLines(input.author, input.hideIdentity),
   ].join('\n');
 }
 
@@ -203,7 +208,7 @@ function keyboard(input: AlertInput): AlertButton[][] {
   const author = input.author;
   const authorRow: AlertButton[] = author
     ? [
-        ...(author.telegramId > 0n
+        ...(author.telegramId > 0n && !input.hideIdentity
           ? [{ text: '👤 Author’s account', callback_data: `mod:usr:${author.userId}` }]
           : []),
         { text: '💬 Their replies', callback_data: `mod:rep:${author.userId}` },
@@ -348,7 +353,7 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
       author ? (author.alias ? Promise.resolve(author.alias) : ensureUsername(author.id).catch(() => null)) : Promise.resolve(null),
     ]);
 
-    const messages = adminAlertMessages({
+    const card: AlertInput = {
       confessionId: confession.id,
       createdAt: confession.createdAt,
       content: confession.content,
@@ -375,12 +380,15 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
           }
         : null,
       consoleUrl: env.ADMIN_URL,
-    });
+    };
+    const messages = adminAlertMessages(card);
+    const redacted = adminAlertMessages({ ...card, hideIdentity: true });
+    const moderators = await botModeratorIds();
 
     const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, 'alerts') : null;
     // One admin at a time, so the attachment is uploaded once and its copy reused.
     for (const chatId of recipients) {
-      await alertOne(chatId, messages, attachment, unreadable);
+      await alertOne(chatId, moderators.has(chatId) ? redacted : messages, attachment, unreadable);
     }
   } catch (error) {
     console.warn(`[alerts] Could not alert admins about confession ${input.confessionId}: ${(error as Error).message}`);
@@ -435,7 +443,9 @@ export async function alertAdminsCommentMedia(commentId: string): Promise<void> 
     const body = comment.content.trim()
       ? `\n\n${escapeHtml(comment.content.trim().slice(0, 500))}`
       : '';
-    const caption = `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? ' · as Author' : ''}\n${escapeHtml(who)}${body}`;
+    const captionFrom = (sender: string) =>
+      `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? ' · as Author' : ''}\n${escapeHtml(sender)}${body}`;
+    const moderators = await botModeratorIds();
     const repliesUrl = new URL(env.ADMIN_URL);
     repliesUrl.searchParams.set('section', 'replies');
     const keyboard = {
@@ -457,6 +467,7 @@ export async function alertAdminsCommentMedia(commentId: string): Promise<void> 
       : null;
 
     for (const chatId of recipients) {
+      const caption = captionFrom(moderators.has(chatId) ? author?.alias ?? 'Anonymous student' : who);
       const sent = attachment ? await attachment.send(chatId, caption, keyboard) : 'file-refused';
       if (sent === 'sent' || sent === 'chat-refused') continue;
       await callTelegram(

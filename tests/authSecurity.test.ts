@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prismaMock = vi.hoisted(() => ({
   admin: { findUnique: vi.fn() },
+  auditLog: { count: vi.fn(async () => 0), create: vi.fn(async () => ({})) },
   $queryRaw: vi.fn(),
 }));
 

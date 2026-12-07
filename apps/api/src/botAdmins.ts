@@ -57,3 +57,12 @@ export async function botStaffAccessFor(telegramId: string | number | bigint | u
   const config = await readBotAdminsConfig();
   return resolveBotStaffAccess(telegramId, env.ADMIN_TELEGRAM_IDS ?? [], config);
 }
+
+/** Bot moderators, who help review but are not shown who sent anything. */
+export async function botModeratorIds(): Promise<Set<string>> {
+  const config = await readBotAdminsConfig();
+  const roots = new Set(env.ADMIN_TELEGRAM_IDS ?? []);
+  return new Set(
+    config.admins.filter((admin) => admin.role === 'moderator' && !roots.has(admin.telegramId)).map((admin) => admin.telegramId),
+  );
+}

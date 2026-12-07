@@ -18,7 +18,7 @@ const prismaMock = vi.hoisted(() => ({
     updateMany: vi.fn(),
     update: vi.fn(),
   },
-  report: { create: vi.fn() },
+  report: { create: vi.fn(), count: vi.fn(async () => 0) },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
   $transaction: vi.fn(),

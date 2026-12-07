@@ -192,7 +192,7 @@ describe('attachments in object storage', () => {
     const slot = await createUploadSlot({ owner: '42', mime: 'video/quicktime', size: 1234, secret: SECRET });
     expect(slot).not.toBeNull();
     const url = new URL(slot!.url);
-    expect(`${url.origin}${url.pathname}`).toBe(`https://storage.test/confession-media/confessions/${slot!.id}`);
+    expect(`${url.origin}${url.pathname}`).toBe(`https://storage.test/confession-media/uploads/${slot!.id}`);
     expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;content-type;host');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
     expect(url.searchParams.has('x-amz-checksum-crc32')).toBe(false);
@@ -208,7 +208,7 @@ describe('attachments in object storage', () => {
     const slot = await createUploadSlot({ owner: '42', mime: 'image/png', size: 128, secret: SECRET });
     expect(slot).not.toBeNull();
     const url = new URL(slot!.url);
-    expect(`${url.origin}${url.pathname}`).toBe(`https://exampleaccount.r2.cloudflarestorage.com/dbu-r2-media/confessions/${slot!.id}`);
+    expect(`${url.origin}${url.pathname}`).toBe(`https://exampleaccount.r2.cloudflarestorage.com/dbu-r2-media/uploads/${slot!.id}`);
     expect(url.searchParams.get('X-Amz-Credential')).toContain('/auto/s3/aws4_request');
   });
 
@@ -239,6 +239,22 @@ describe('attachments in object storage', () => {
     send.mockClear();
     expect(await mediaInfo(id)).toEqual({ type: 'image', mime: 'image/png', size: PNG.length });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('moves a finished upload out of reach of its link, without its location', async () => {
+    const id = '36363636-3636-4363-8363-363636363636';
+    const text = Buffer.from('GPS-9.67N');
+    const chunk = Buffer.alloc(12 + text.length);
+    chunk.writeUInt32BE(text.length, 0);
+    chunk.write('tEXt', 4);
+    text.copy(chunk, 8);
+    // IHDR ends at byte 33; the private chunk goes right after it.
+    const located = Buffer.concat([PNG.subarray(0, 33), chunk, PNG.subarray(33)]);
+    bucket.set(`uploads/${id}`, { body: located, type: 'image/png' });
+
+    expect(await claimUpload(id)).toEqual({ type: 'image', mime: 'image/png', size: PNG.length });
+    expect(bucket.has(`uploads/${id}`)).toBe(false);
+    expect(bucket.get(`confessions/${id}`)?.body.equals(PNG)).toBe(true);
   });
 
   it('deletes an upload whose bytes do not match its type, and reports a missing one', async () => {

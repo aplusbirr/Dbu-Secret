@@ -306,6 +306,7 @@ async function activeAdmin(request, reply, superAdminOnly = false, adminOnly = f
 var MAX_ATTEMPTS = 8;
 var WINDOW_MS = 10 * 60 * 1e3;
 var MAX_TRACKED_KEYS = 5e3;
+var MAX_FAILURES_EVERYWHERE = 20;
 var DUMMY_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 var attempts = /* @__PURE__ */ new Map();
 function getBucket(key, now) {
@@ -354,8 +355,14 @@ var authRoutes = async (app) => {
     }
     const now = Date.now();
     const ipKey = `ip:${req.ip || "unknown"}`;
-    const userKey = `user:${parsed.data.username.trim().toLowerCase()}`;
-    const blockedFor = retryAfterSeconds(ipKey, userKey, now);
+    const username = parsed.data.username.trim().toLowerCase();
+    const userKey = `user:${username}`;
+    const failure = { action: "login_failed", entity: "admin_login", entityId: username };
+    let blockedFor = retryAfterSeconds(ipKey, userKey, now);
+    if (blockedFor === null) {
+      const failures = await prisma.auditLog.count({ where: { ...failure, createdAt: { gte: new Date(now - WINDOW_MS) } } });
+      if (failures >= MAX_FAILURES_EVERYWHERE) blockedFor = Math.ceil(WINDOW_MS / 1e3);
+    }
     if (blockedFor !== null) {
       reply.header("Retry-After", String(blockedFor));
       return void reply.status(429).send({
@@ -371,6 +378,7 @@ var authRoutes = async (app) => {
     if (!admin || !admin.isActive || !passwordMatches) {
       recordFailure(ipKey, now);
       recordFailure(userKey, now);
+      await prisma.auditLog.create({ data: failure });
       return void reply.status(401).send({ error: { code: "unauthorized", message: "Invalid credentials", requestId: "n/a" } });
     }
     attempts.delete(ipKey);
@@ -665,6 +673,198 @@ async function streamDiskObject(diskPath, mime, size, req, reply) {
   return reply.header("Content-Length", end - start + 1).send(createReadStream(diskPath, { start: offset + start, end: offset + end }));
 }
 
+// apps/api/src/stripMetadata.ts
+function orientationSegment(orientation) {
+  const segment = Buffer.from([
+    255,
+    225,
+    0,
+    34,
+    69,
+    120,
+    105,
+    102,
+    0,
+    0,
+    // APP1 "Exif"
+    77,
+    77,
+    0,
+    42,
+    0,
+    0,
+    0,
+    8,
+    // TIFF header
+    0,
+    1,
+    // one tag: Orientation, SHORT, one value
+    1,
+    18,
+    0,
+    3,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]);
+  segment.writeUInt16BE(orientation, 28);
+  return segment;
+}
+function exifOrientation(data) {
+  if (data.length < 14 || data.toString("latin1", 0, 6) !== "Exif\0\0") return null;
+  const tiff = data.subarray(6);
+  const little = tiff.toString("ascii", 0, 2) === "II";
+  const u16 = (at) => little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at);
+  const directory2 = little ? tiff.readUInt32LE(4) : tiff.readUInt32BE(4);
+  if (directory2 + 2 > tiff.length) return null;
+  for (let at = directory2 + 2, left = u16(directory2); left > 0 && at + 12 <= tiff.length; at += 12, left -= 1) {
+    if (u16(at) === 274) return u16(at + 8);
+  }
+  return null;
+}
+function endOfScan(bytes, from) {
+  for (let at = bytes.indexOf(255, from); at !== -1 && at + 1 < bytes.length; at = bytes.indexOf(255, at + 1)) {
+    const next = bytes[at + 1];
+    if (next !== 0 && next !== 255 && !(next >= 208 && next <= 215)) return at;
+  }
+  return bytes.length;
+}
+function keepsSegment(marker, data) {
+  if (marker === 254) return false;
+  if (marker < 224 || marker > 239) return true;
+  if (marker === 224 || marker === 238) return true;
+  return marker === 226 && data.toString("latin1", 0, 12) === "ICC_PROFILE\0";
+}
+function stripJpeg(bytes) {
+  if (bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216) return bytes;
+  const kept = [bytes.subarray(0, 2)];
+  let at = 2;
+  while (at + 1 < bytes.length) {
+    if (bytes[at] !== 255) break;
+    const marker = bytes[at + 1];
+    if (marker === 255) {
+      at += 1;
+      continue;
+    }
+    if (marker === 217) {
+      kept.push(bytes.subarray(at, at + 2));
+      return Buffer.concat(kept);
+    }
+    if (at + 4 > bytes.length) break;
+    const end = at + 2 + bytes.readUInt16BE(at + 2);
+    if (end < at + 4 || end > bytes.length) break;
+    const data = bytes.subarray(at + 4, end);
+    if (marker === 218) {
+      const next = endOfScan(bytes, end);
+      kept.push(bytes.subarray(at, next));
+      at = next;
+      continue;
+    }
+    if (marker === 225) {
+      const orientation = exifOrientation(data);
+      if (orientation !== null && orientation >= 2 && orientation <= 8) kept.push(orientationSegment(orientation));
+    } else if (keepsSegment(marker, data)) {
+      kept.push(bytes.subarray(at, end));
+    }
+    at = end;
+  }
+  kept.push(bytes.subarray(at));
+  return Buffer.concat(kept);
+}
+var PNG_PRIVATE = /* @__PURE__ */ new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+function stripPng(bytes) {
+  const kept = [bytes.subarray(0, 8)];
+  let at = 8;
+  while (at + 12 <= bytes.length) {
+    const end = at + 12 + bytes.readUInt32BE(at);
+    if (end > bytes.length) break;
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    if (!PNG_PRIVATE.has(type)) kept.push(bytes.subarray(at, end));
+    at = end;
+    if (type === "IEND") return Buffer.concat(kept);
+  }
+  kept.push(bytes.subarray(at));
+  return Buffer.concat(kept);
+}
+function stripWebp(bytes) {
+  const kept = [];
+  let at = 12;
+  let removed = false;
+  while (at + 8 <= bytes.length) {
+    const size = bytes.readUInt32LE(at + 4);
+    const end = at + 8 + size + size % 2;
+    if (at + 8 + size > bytes.length) break;
+    const type = bytes.toString("latin1", at, at + 4);
+    if (type === "EXIF" || type === "XMP ") {
+      removed = true;
+    } else {
+      const chunk = Buffer.from(bytes.subarray(at, end));
+      if (type === "VP8X" && size >= 1) chunk[8] = chunk[8] & ~12;
+      kept.push(chunk);
+    }
+    at = end;
+  }
+  if (!removed) return bytes;
+  const body = Buffer.concat(kept);
+  const header = Buffer.from(bytes.subarray(0, 12));
+  header.writeUInt32LE(4 + body.length, 4);
+  return Buffer.concat([header, body]);
+}
+var BOX_CONTAINERS = /* @__PURE__ */ new Set(["moov", "trak", "mdia"]);
+var BOX_PRIVATE = /* @__PURE__ */ new Set(["udta", "meta", "uuid"]);
+function blankBoxes(bytes, from, to) {
+  let at = from;
+  while (at + 8 <= to) {
+    let size = bytes.readUInt32BE(at);
+    let header = 8;
+    if (size === 1 && at + 16 <= to) {
+      size = Number(bytes.readBigUInt64BE(at + 8));
+      header = 16;
+    } else if (size === 0) {
+      size = to - at;
+    }
+    if (size < header || at + size > to) return;
+    const type = bytes.toString("latin1", at + 4, at + 8);
+    if (BOX_PRIVATE.has(type)) {
+      bytes.write("free", at + 4, "latin1");
+      bytes.fill(0, at + header, at + size);
+    } else if (BOX_CONTAINERS.has(type)) {
+      blankBoxes(bytes, at + header, at + size);
+    }
+    at += size;
+  }
+}
+function stripMp4(bytes) {
+  const copy = Buffer.from(bytes);
+  blankBoxes(copy, 0, copy.length);
+  return copy;
+}
+function stripMetadata(mime, bytes) {
+  switch (mime) {
+    case "image/jpeg":
+      return stripJpeg(bytes);
+    case "image/png":
+      return stripPng(bytes);
+    case "image/webp":
+      return stripWebp(bytes);
+    case "video/mp4":
+    case "video/quicktime":
+    case "audio/mp4":
+      return stripMp4(bytes);
+    default:
+      return bytes;
+  }
+}
+
 // apps/api/src/media.ts
 var MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 var MB = 1024 * 1024;
@@ -715,7 +915,8 @@ function decodeMedia(media) {
   const problem = sizeProblem(type, bytes.length);
   if (problem) throw new MediaError(problem);
   if (!signatureMatches(media.mime, bytes)) throw new MediaError(MISMATCH);
-  return { bytes, info: { type, mime: media.mime, size: bytes.length } };
+  const clean = stripMetadata(media.mime, bytes);
+  return { bytes: clean, info: { type, mime: media.mime, size: clean.length } };
 }
 var current2 = null;
 function objectStore2() {
@@ -751,6 +952,10 @@ function checkId(id) {
 function objectKey(id) {
   checkId(id);
   return `confessions/${id}`;
+}
+function uploadKey(id) {
+  checkId(id);
+  return `uploads/${id}`;
 }
 function directory() {
   return resolve2(process.env.MEDIA_DIR ?? (process.env.VERCEL ? "/tmp/confession-media" : "var/confession-media"));
@@ -923,7 +1128,7 @@ async function createUploadSlot(input) {
   const id = randomUUID2();
   const url = await getSignedUrl2(
     store.client,
-    new PutObjectCommand2({ Bucket: store.settings.bucket, Key: objectKey(id), ContentType: input.mime, ContentLength: input.size }),
+    new PutObjectCommand2({ Bucket: store.settings.bucket, Key: uploadKey(id), ContentType: input.mime, ContentLength: input.size }),
     { expiresIn: UPLOAD_URL_TTL_SECONDS, signableHeaders: /* @__PURE__ */ new Set(["content-type", "content-length"]) }
   );
   const expires = Math.floor(Date.now() / 1e3) + UPLOAD_TOKEN_TTL_SECONDS;
@@ -946,32 +1151,44 @@ function verifyUploadToken(token, id, owner, secret, now = Date.now()) {
   const given = Buffer.from(signature);
   return expected.length === given.length && timingSafeEqual2(expected, given);
 }
+async function headIfPresent(store, Key) {
+  try {
+    return await store.client.send(new HeadObjectCommand2({ Bucket: store.settings.bucket, Key }));
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
 async function claimUpload(id) {
   const store = objectStore2();
   if (!store) throw new MediaError("Attachments are unavailable right now. Remove the file or try again later.");
   const Bucket = store.settings.bucket;
-  const Key = objectKey(id);
-  let head;
-  try {
-    head = await store.client.send(new HeadObjectCommand2({ Bucket, Key }));
-  } catch (error) {
-    if (isMissing(error)) throw new MediaError("The attachment did not finish uploading. Attach it again and resend.");
-    throw error;
+  let source = uploadKey(id);
+  let head = await headIfPresent(store, source);
+  if (!head) {
+    source = objectKey(id);
+    head = await headIfPresent(store, source);
   }
+  if (!head) throw new MediaError("The attachment did not finish uploading. Attach it again and resend.");
   const mime = head.ContentType;
-  const size = head.ContentLength ?? 0;
-  let problem = isMediaMime(mime) ? sizeProblem(mediaKind(mime), size) : UNSUPPORTED;
+  let problem = isMediaMime(mime) ? sizeProblem(mediaKind(mime), head.ContentLength ?? 0) : UNSUPPORTED;
+  let bytes = Buffer.alloc(0);
   if (!problem && isMediaMime(mime)) {
-    const start = await store.client.send(new GetObjectCommand2({ Bucket, Key, Range: "bytes=0-15" }));
-    const bytes = Buffer.from(await start.Body?.transformToByteArray() ?? []);
+    const object = await store.client.send(new GetObjectCommand2({ Bucket, Key: source }));
+    bytes = Buffer.from(await object.Body?.transformToByteArray() ?? []);
     if (!signatureMatches(mime, bytes)) problem = MISMATCH;
   }
   if (problem || !isMediaMime(mime)) {
     infoCache.delete(id);
-    await store.client.send(new DeleteObjectCommand2({ Bucket, Key })).catch(() => void 0);
+    await store.client.send(new DeleteObjectCommand2({ Bucket, Key: source })).catch(() => void 0);
     throw new MediaError(problem ?? UNSUPPORTED);
   }
-  return remember(id, { type: mediaKind(mime), mime, size });
+  const clean = stripMetadata(mime, bytes);
+  if (source !== objectKey(id) || !clean.equals(bytes)) {
+    await store.client.send(new PutObjectCommand2({ Bucket, Key: objectKey(id), Body: clean, ContentType: mime }));
+    if (source !== objectKey(id)) await store.client.send(new DeleteObjectCommand2({ Bucket, Key: source }));
+  }
+  return remember(id, { type: mediaKind(mime), mime, size: clean.length });
 }
 
 // apps/api/src/commentMedia.ts
@@ -1035,7 +1252,8 @@ function decodeCommentMedia(input) {
   }
   if (!commentSignatureMatches(mime, bytes)) throw new CommentMediaError(MISMATCH2);
   const seconds = kind === "voice" && typeof input.seconds === "number" ? Math.max(1, Math.min(60, Math.round(input.seconds))) : void 0;
-  return { bytes, info: { kind, mime, size: bytes.length, seconds } };
+  const clean = stripMetadata(mime, bytes);
+  return { bytes: clean, info: { kind, mime, size: clean.length, seconds } };
 }
 async function saveCommentMedia(id, media) {
   await saveObjectBytes(commentObjectKey(id), commentFilePath(id), media.info.mime, media.bytes);
@@ -1730,6 +1948,13 @@ async function botStaffAccessFor(telegramId) {
   const config = await readBotAdminsConfig();
   return resolveBotStaffAccess(telegramId, env.ADMIN_TELEGRAM_IDS ?? [], config);
 }
+async function botModeratorIds() {
+  const config = await readBotAdminsConfig();
+  const roots = new Set(env.ADMIN_TELEGRAM_IDS ?? []);
+  return new Set(
+    config.admins.filter((admin) => admin.role === "moderator" && !roots.has(admin.telegramId)).map((admin) => admin.telegramId)
+  );
+}
 
 // apps/api/src/adminAlerts.ts
 var CAPTION_LIMIT = 1024;
@@ -1779,10 +2004,12 @@ function reportsLabel(count) {
   if (count === 0) return "no open reports";
   return count === 1 ? "1 open report" : `${count} open reports`;
 }
-function authorLines(author) {
+function authorLines(author, hideIdentity = false) {
   if (!author) return ["\u{1F464} <b>Author:</b> unknown, the account no longer exists"];
-  const lines = ["\u{1F464} <b>Author</b> <i>(admins only)</i>", `<b>Shown to students as:</b> ${escapeHtml(author.shownAs ?? "not set yet")}`];
-  if (author.telegramId > 0n) {
+  const heading = hideIdentity ? "\u{1F464} <b>Author</b> <i>(Telegram account visible to admins only)</i>" : "\u{1F464} <b>Author</b> <i>(admins only)</i>";
+  const lines = [heading, `<b>Shown to students as:</b> ${escapeHtml(author.shownAs ?? "not set yet")}`];
+  if (hideIdentity) {
+  } else if (author.telegramId > 0n) {
     const handle = author.username ? `@${escapeHtml(author.username)}` : "no @username";
     lines.push(`<b>Telegram:</b> ${[handle, author.name ? escapeHtml(author.name) : null].filter(Boolean).join(" \xB7 ")}`);
     lines.push(`<b>Telegram ID:</b> <code>${author.telegramId}</code>`);
@@ -1811,7 +2038,7 @@ function details(input) {
     `\u{1F4CE} <b>Attachment:</b> ${input.media ? mediaLabel(input.media) : input.mediaUnreadable ? "Could not be loaded" : "None"}`,
     live ? `\u{1F6A9} <b>Reports:</b> ${reportsLabel(input.openReports)}` : `\u23F3 <b>Queue:</b> ${input.waiting} waiting \xB7 ${reportsLabel(input.openReports)}`,
     "",
-    ...authorLines(input.author)
+    ...authorLines(input.author, input.hideIdentity)
   ].join("\n");
 }
 function splitText(text, firstLimit, restLimit) {
@@ -1835,7 +2062,7 @@ function splitText(text, firstLimit, restLimit) {
 function keyboard(input) {
   const author = input.author;
   const authorRow = author ? [
-    ...author.telegramId > 0n ? [{ text: "\u{1F464} Author\u2019s account", callback_data: `mod:usr:${author.userId}` }] : [],
+    ...author.telegramId > 0n && !input.hideIdentity ? [{ text: "\u{1F464} Author\u2019s account", callback_data: `mod:usr:${author.userId}` }] : [],
     { text: "\u{1F4AC} Their replies", callback_data: `mod:rep:${author.userId}` }
   ] : [];
   const reports = {
@@ -1973,7 +2200,7 @@ async function alertAdminsNewConfession(input) {
       }),
       author ? author.alias ? Promise.resolve(author.alias) : ensureUsername(author.id).catch(() => null) : Promise.resolve(null)
     ]);
-    const messages = adminAlertMessages({
+    const card = {
       confessionId: confession.id,
       createdAt: confession.createdAt,
       content: confession.content,
@@ -1998,10 +2225,13 @@ async function alertAdminsNewConfession(input) {
         reactions: reactions.get(author.id)?.total ?? 0
       } : null,
       consoleUrl: env.ADMIN_URL
-    });
+    };
+    const messages = adminAlertMessages(card);
+    const redacted = adminAlertMessages({ ...card, hideIdentity: true });
+    const moderators = await botModeratorIds();
     const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, "alerts") : null;
     for (const chatId of recipients) {
-      await alertOne(chatId, messages, attachment, unreadable);
+      await alertOne(chatId, moderators.has(chatId) ? redacted : messages, attachment, unreadable);
     }
   } catch (error) {
     console.warn(`[alerts] Could not alert admins about confession ${input.confessionId}: ${error.message}`);
@@ -2046,8 +2276,9 @@ async function alertAdminsCommentMedia(commentId) {
     const body = comment.content.trim() ? `
 
 ${escapeHtml(comment.content.trim().slice(0, 500))}` : "";
-    const caption = `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? " \xB7 as Author" : ""}
-${escapeHtml(who)}${body}`;
+    const captionFrom = (sender) => `<b>${mediaTag}</b> on <b>${postTag}</b>${comment.asConfessor ? " \xB7 as Author" : ""}
+${escapeHtml(sender)}${body}`;
+    const moderators = await botModeratorIds();
     const repliesUrl = new URL(env.ADMIN_URL);
     repliesUrl.searchParams.set("section", "replies");
     const keyboard3 = {
@@ -2065,6 +2296,7 @@ ${escapeHtml(who)}${body}`;
       "alerts"
     ) : null;
     for (const chatId of recipients) {
+      const caption = captionFrom(moderators.has(chatId) ? author?.alias ?? "Anonymous student" : who);
       const sent = attachment ? await attachment.send(chatId, caption, keyboard3) : "file-refused";
       if (sent === "sent" || sent === "chat-refused") continue;
       await callTelegram(
@@ -2647,6 +2879,19 @@ function allowUpload(owner, now = Date.now()) {
   if (recentUploads.size >= 1e4) recentUploads.clear();
   recentUploads.set(owner, [...recent, now]);
   return true;
+}
+var REPORT_WINDOW_MS = 10 * 60 * 1e3;
+var REPORTS_PER_WINDOW = 5;
+async function reportingTooFast(reporterId) {
+  const recent = await prisma.report.count({
+    where: { reporterId, createdAt: { gte: new Date(Date.now() - REPORT_WINDOW_MS) } }
+  });
+  return recent >= REPORTS_PER_WINDOW;
+}
+var TOO_MANY_REPORTS = "You have sent several reports. Wait a few minutes before sending another.";
+async function worthAlerting(identity, confessionId) {
+  if (identity.isTelegram) return true;
+  return await prisma.report.count({ where: { confessionId, status: "open" } }) <= 1;
 }
 var publicFeedCache = /* @__PURE__ */ new Map();
 var PUBLIC_FEED_TTL_MS = 5e3;
@@ -3397,6 +3642,9 @@ var confessionRoutes = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
+    if (await reportingTooFast(user.id)) {
+      return reply.status(429).send(errorShape("rate_limited", TOO_MANY_REPORTS));
+    }
     const mediaNote = comment.mediaKind === "photo" ? "[Photo attachment]" : comment.mediaKind === "voice" ? `[Voice note${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ""}]` : "";
     const details2 = [
       `Comment ID: ${comment.id}`,
@@ -3413,11 +3661,13 @@ var confessionRoutes = async (app) => {
       },
       select: { id: true, status: true, createdAt: true }
     });
-    inBackground(notifyAdminsNewReport({
-      number: confession.confessionNumber,
-      reason: parsed.data.reason,
-      details: details2
-    }));
+    if (await worthAlerting(identity, id)) {
+      inBackground(notifyAdminsNewReport({
+        number: confession.confessionNumber,
+        reason: parsed.data.reason,
+        details: details2
+      }));
+    }
     return reply.status(201).send(report);
   });
   app.post("/:id/report", async (req, reply) => {
@@ -3457,6 +3707,9 @@ var confessionRoutes = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
+    if (await reportingTooFast(user.id)) {
+      return reply.status(429).send(errorShape("rate_limited", TOO_MANY_REPORTS));
+    }
     const report = await prisma.report.create({
       data: {
         confessionId: id,
@@ -3466,11 +3719,13 @@ var confessionRoutes = async (app) => {
       },
       select: { id: true, status: true, createdAt: true }
     });
-    inBackground(notifyAdminsNewReport({
-      number: confession.confessionNumber,
-      reason: parsed.data.reason,
-      details: parsed.data.details ?? null
-    }));
+    if (await worthAlerting(identity, id)) {
+      inBackground(notifyAdminsNewReport({
+        number: confession.confessionNumber,
+        reason: parsed.data.reason,
+        details: parsed.data.details ?? null
+      }));
+    }
     return reply.status(201).send(report);
   });
 };
@@ -3908,6 +4163,9 @@ var analyticsRoutes = async (app) => {
     };
   });
 };
+
+// apps/api/src/routes/telegram.ts
+import { createHash as createHash2, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 
 // apps/bot/src/index.ts
 import { randomBytes } from "node:crypto";
@@ -6824,13 +7082,18 @@ function getBot() {
   }
   return botInstance;
 }
+function sameSecret(given, expected) {
+  if (typeof given !== "string") return false;
+  const digest = (value) => createHash2("sha256").update(value).digest();
+  return timingSafeEqual3(digest(given), digest(expected));
+}
 var telegramRoutes = async (app) => {
   app.post("/webhook", async (req, reply) => {
     if (!env.TELEGRAM_WEBHOOK_SECRET || !env.TELEGRAM_BOT_TOKEN) {
       return void reply.status(503).send({ error: { code: "webhook_not_configured", message: "Telegram webhook is not configured.", requestId: "n/a" } });
     }
     const secret = req.headers["x-telegram-bot-api-secret-token"];
-    if (secret !== env.TELEGRAM_WEBHOOK_SECRET) {
+    if (!sameSecret(secret, env.TELEGRAM_WEBHOOK_SECRET)) {
       return void reply.status(401).send({ error: { code: "unauthorized", message: "Bad secret", requestId: "n/a" } });
     }
     const bot = getBot();
@@ -8086,10 +8349,15 @@ var profileRoutes = async (app) => {
   });
 };
 
+// apps/api/src/logging.ts
+var logSerializers = {
+  req: (request) => ({ method: request.method, url: request.url })
+};
+
 // apps/api/src/server.ts
 var SENSITIVE_PREFIXES = ["/api/v1/auth", "/api/v1/staff", "/api/v1/moderation", "/api/v1/reports"];
 async function buildApp() {
-  const app = Fastify({ logger: true, trustProxy: true });
+  const app = Fastify({ logger: { serializers: logSerializers }, trustProxy: true });
   await app.register(cors, {
     origin: env.APP_ORIGINS,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],

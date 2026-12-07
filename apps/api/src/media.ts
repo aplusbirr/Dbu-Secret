@@ -12,6 +12,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { resolveS3Settings } from './objectStorage.js';
+import { stripMetadata } from './stripMetadata.js';
 
 /*
  * Attachments are kept in S3-compatible object storage (the Neon
@@ -91,7 +92,8 @@ export function decodeMedia(media: { mime: string; data: string }): { bytes: Buf
   const problem = sizeProblem(type, bytes.length);
   if (problem) throw new MediaError(problem);
   if (!signatureMatches(media.mime, bytes)) throw new MediaError(MISMATCH);
-  return { bytes, info: { type, mime: media.mime, size: bytes.length } };
+  const clean = stripMetadata(media.mime, bytes);
+  return { bytes: clean, info: { type, mime: media.mime, size: clean.length } };
 }
 
 /* ---------- where attachments live ---------- */
@@ -152,6 +154,12 @@ function checkId(id: string) {
 function objectKey(id: string) {
   checkId(id);
   return `confessions/${id}`;
+}
+
+/* A direct upload waits here until its confession is submitted and it has been checked. */
+function uploadKey(id: string) {
+  checkId(id);
+  return `uploads/${id}`;
 }
 
 function directory() {
@@ -390,7 +398,7 @@ export async function createUploadSlot(input: {
   const id = randomUUID();
   const url = await getSignedUrl(
     store.client,
-    new PutObjectCommand({ Bucket: store.settings.bucket, Key: objectKey(id), ContentType: input.mime, ContentLength: input.size }),
+    new PutObjectCommand({ Bucket: store.settings.bucket, Key: uploadKey(id), ContentType: input.mime, ContentLength: input.size }),
     { expiresIn: UPLOAD_URL_TTL_SECONDS, signableHeaders: new Set(['content-type', 'content-length']) },
   );
   const expires = Math.floor(Date.now() / 1000) + UPLOAD_TOKEN_TTL_SECONDS;
@@ -415,37 +423,55 @@ export function verifyUploadToken(token: string, id: string, owner: string, secr
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
+async function headIfPresent(store: ObjectStore, Key: string) {
+  try {
+    return await store.client.send(new HeadObjectCommand({ Bucket: store.settings.bucket, Key }));
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
 /**
  * Confirms a direct upload arrived and is what it claims to be: an allowed
  * type, within the size limit, with matching leading bytes. Anything else is
  * deleted and reported as a MediaError.
+ *
+ * What passes is stored again, without its location and camera details, where
+ * the upload link cannot reach it, so the file cannot be swapped afterwards.
  */
 export async function claimUpload(id: string): Promise<MediaInfo> {
   const store = objectStore();
   if (!store) throw new MediaError('Attachments are unavailable right now. Remove the file or try again later.');
   const Bucket = store.settings.bucket;
-  const Key = objectKey(id);
 
-  let head;
-  try {
-    head = await store.client.send(new HeadObjectCommand({ Bucket, Key }));
-  } catch (error) {
-    if (isMissing(error)) throw new MediaError('The attachment did not finish uploading. Attach it again and resend.');
-    throw error;
+  // Already at its final key when the same upload is resent, or was sent through a link from an older release.
+  let source = uploadKey(id);
+  let head = await headIfPresent(store, source);
+  if (!head) {
+    source = objectKey(id);
+    head = await headIfPresent(store, source);
   }
+  if (!head) throw new MediaError('The attachment did not finish uploading. Attach it again and resend.');
 
   const mime = head.ContentType;
-  const size = head.ContentLength ?? 0;
-  let problem: string | null = isMediaMime(mime) ? sizeProblem(mediaKind(mime), size) : UNSUPPORTED;
+  let problem: string | null = isMediaMime(mime) ? sizeProblem(mediaKind(mime), head.ContentLength ?? 0) : UNSUPPORTED;
+  let bytes = Buffer.alloc(0);
   if (!problem && isMediaMime(mime)) {
-    const start = await store.client.send(new GetObjectCommand({ Bucket, Key, Range: 'bytes=0-15' }));
-    const bytes = Buffer.from((await start.Body?.transformToByteArray()) ?? []);
+    const object = await store.client.send(new GetObjectCommand({ Bucket, Key: source }));
+    bytes = Buffer.from((await object.Body?.transformToByteArray()) ?? []);
     if (!signatureMatches(mime, bytes)) problem = MISMATCH;
   }
   if (problem || !isMediaMime(mime)) {
     infoCache.delete(id);
-    await store.client.send(new DeleteObjectCommand({ Bucket, Key })).catch(() => undefined);
+    await store.client.send(new DeleteObjectCommand({ Bucket, Key: source })).catch(() => undefined);
     throw new MediaError(problem ?? UNSUPPORTED);
   }
-  return remember(id, { type: mediaKind(mime), mime, size });
+
+  const clean = stripMetadata(mime, bytes);
+  if (source !== objectKey(id) || !clean.equals(bytes)) {
+    await store.client.send(new PutObjectCommand({ Bucket, Key: objectKey(id), Body: clean, ContentType: mime }));
+    if (source !== objectKey(id)) await store.client.send(new DeleteObjectCommand({ Bucket, Key: source }));
+  }
+  return remember(id, { type: mediaKind(mime), mime, size: clean.length });
 }

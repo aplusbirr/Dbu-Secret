@@ -7,6 +7,8 @@ import { activeAdmin } from '../staffAuth.js';
 const MAX_ATTEMPTS = 8;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_TRACKED_KEYS = 5000;
+/* The counts above live in one server instance. Failures are also recorded in the database, per username. */
+const MAX_FAILURES_EVERYWHERE = 20;
 // Pre-computed bcrypt hash so missing-username checks run in the same time as wrong-password checks.
 const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
@@ -72,8 +74,14 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
     const now = Date.now();
     const ipKey = `ip:${req.ip || 'unknown'}`;
-    const userKey = `user:${parsed.data.username.trim().toLowerCase()}`;
-    const blockedFor = retryAfterSeconds(ipKey, userKey, now);
+    const username = parsed.data.username.trim().toLowerCase();
+    const userKey = `user:${username}`;
+    const failure = { action: 'login_failed', entity: 'admin_login', entityId: username };
+    let blockedFor = retryAfterSeconds(ipKey, userKey, now);
+    if (blockedFor === null) {
+      const failures = await prisma.auditLog.count({ where: { ...failure, createdAt: { gte: new Date(now - WINDOW_MS) } } });
+      if (failures >= MAX_FAILURES_EVERYWHERE) blockedFor = Math.ceil(WINDOW_MS / 1000);
+    }
     if (blockedFor !== null) {
       reply.header('Retry-After', String(blockedFor));
       return void reply.status(429).send({
@@ -90,6 +98,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!admin || !admin.isActive || !passwordMatches) {
       recordFailure(ipKey, now);
       recordFailure(userKey, now);
+      await prisma.auditLog.create({ data: failure });
       return void reply.status(401).send({ error: { code: 'unauthorized', message: 'Invalid credentials', requestId: 'n/a' } });
     }
 

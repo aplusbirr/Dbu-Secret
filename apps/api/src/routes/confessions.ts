@@ -202,6 +202,28 @@ function allowUpload(owner: string, now = Date.now()): boolean {
   return true;
 }
 
+/* Each report can message every admin, so one person gets a handful per ten minutes. */
+const REPORT_WINDOW_MS = 10 * 60 * 1000;
+const REPORTS_PER_WINDOW = 5;
+
+async function reportingTooFast(reporterId: string): Promise<boolean> {
+  const recent = await prisma.report.count({
+    where: { reporterId, createdAt: { gte: new Date(Date.now() - REPORT_WINDOW_MS) } },
+  });
+  return recent >= REPORTS_PER_WINDOW;
+}
+
+const TOO_MANY_REPORTS = 'You have sent several reports. Wait a few minutes before sending another.';
+
+/*
+ * A web visitor is a device id anyone can make up, as often as they like, so
+ * theirs only message admins for a post that had no report waiting.
+ */
+async function worthAlerting(identity: { isTelegram: boolean }, confessionId: string): Promise<boolean> {
+  if (identity.isTelegram) return true;
+  return (await prisma.report.count({ where: { confessionId, status: 'open' } })) <= 1;
+}
+
 const publicFeedCache = new Map<string, { value: unknown; expires: number }>();
 const PUBLIC_FEED_TTL_MS = 5_000;
 
@@ -1100,6 +1122,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
+    if (await reportingTooFast(user.id)) {
+      return reply.status(429).send(errorShape('rate_limited', TOO_MANY_REPORTS));
+    }
     const mediaNote = comment.mediaKind === 'photo'
       ? '[Photo attachment]'
       : comment.mediaKind === 'voice'
@@ -1120,11 +1145,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       },
       select: { id: true, status: true, createdAt: true },
     });
-    inBackground(notifyAdminsNewReport({
-      number: confession.confessionNumber,
-      reason: parsed.data.reason,
-      details,
-    }));
+    if (await worthAlerting(identity, id)) {
+      inBackground(notifyAdminsNewReport({
+        number: confession.confessionNumber,
+        reason: parsed.data.reason,
+        details,
+      }));
+    }
     return reply.status(201).send(report);
   });
 
@@ -1168,6 +1195,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
+    if (await reportingTooFast(user.id)) {
+      return reply.status(429).send(errorShape('rate_limited', TOO_MANY_REPORTS));
+    }
     const report = await prisma.report.create({
       data: {
         confessionId: id,
@@ -1177,11 +1207,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       },
       select: { id: true, status: true, createdAt: true },
     });
-    inBackground(notifyAdminsNewReport({
-      number: confession.confessionNumber,
-      reason: parsed.data.reason,
-      details: parsed.data.details ?? null,
-    }));
+    if (await worthAlerting(identity, id)) {
+      inBackground(notifyAdminsNewReport({
+        number: confession.confessionNumber,
+        reason: parsed.data.reason,
+        details: parsed.data.details ?? null,
+      }));
+    }
     return reply.status(201).send(report);
   });
 };

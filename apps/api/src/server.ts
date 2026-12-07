@@ -1,4 +1,4 @@
-import Fastify, { FastifyInstance } from 'fastify';
+import Fastify, { FastifyError, FastifyInstance } from 'fastify';
 import jwt from '@fastify/jwt';
 import cors from '@fastify/cors';
 import { randomUUID } from 'node:crypto';
@@ -17,11 +17,12 @@ import { profileRoutes } from './routes/profile.js';
 import { env } from './env.js';
 import { mediaStorage } from './media.js';
 import { backgroundMode } from './background.js';
+import { logSerializers } from './logging.js';
 
 const SENSITIVE_PREFIXES = ['/api/v1/auth', '/api/v1/staff', '/api/v1/moderation', '/api/v1/reports'];
 
 export async function buildApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: true, trustProxy: true });
+  const app = Fastify({ logger: { serializers: logSerializers }, trustProxy: true });
 
   await app.register(cors, {
     origin: env.APP_ORIGINS,
@@ -45,7 +46,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     done(null, payload);
   });
 
-  app.setErrorHandler((err, req, reply) => {
+  app.setErrorHandler<FastifyError>((err, req, reply) => {
     req.log.error(err);
     const status = err.statusCode ?? 500;
     void reply.status(status).send({
