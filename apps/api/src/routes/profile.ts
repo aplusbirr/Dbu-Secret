@@ -1,6 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import { prisma } from '@dbu/database';
-import { anonymousUsernameSchema } from '@dbu/validation';
+import { anonymousUsernameSchema, userGenderSchema } from '@dbu/validation';
 import { telegramProfileData } from '../telegramAuth.js';
 import { identityFrom } from '../requestIdentity.js';
 import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
@@ -55,5 +55,31 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       throw error;
     }
     return { alias: parsed.data };
+  });
+
+  app.get('/gender', async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { gender: true } });
+    const gender = user?.gender === 'male' || user?.gender === 'female' ? user.gender : null;
+    return { gender };
+  });
+
+  app.put('/gender', async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    const raw = (req.body as { gender?: unknown } | null)?.gender ?? null;
+    const parsed = userGenderSchema.safeParse(raw);
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape('validation_error', 'Choose Male or Female.'));
+    }
+
+    await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: { ...telegramProfileData(identity), gender: parsed.data },
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity), gender: parsed.data },
+      select: { id: true },
+    });
+    return { gender: parsed.data };
   });
 };

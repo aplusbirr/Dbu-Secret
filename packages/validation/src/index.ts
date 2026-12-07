@@ -8,6 +8,8 @@ export const confessionContentSchema = z
   .max(10000, { message: 'A confession must be 10,000 characters or fewer.' });
 
 export const categorySlugSchema = z.enum(CATEGORY_SLUGS);
+export const USER_GENDERS = ['male', 'female'] as const;
+export const userGenderSchema = z.enum(USER_GENDERS).nullable();
 export const anonymousUsernameSchema = z.string()
   .trim()
   .min(1, { message: 'Choose a username.' })

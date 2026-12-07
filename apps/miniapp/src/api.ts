@@ -1,5 +1,5 @@
 import { demoComments, demoFeed, emptyReactions, type CommentItem, type Confession, type ReactionKind, type Reactions } from './data';
-import { ensureAnonymousId, readHiddenConfessionIds, readOwnConfessions } from './storage';
+import { ensureAnonymousId, readHiddenConfessionIds, readOwnConfessions, type UserGender } from './storage';
 import { webApp } from './telegram';
 import type { ServerStatus } from './ownStatus';
 import { readAttachment } from './media';
@@ -96,6 +96,24 @@ export async function saveMyUsername(alias: string): Promise<string> {
   if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
   cachedUsername = body.alias;
   return body.alias;
+}
+
+export async function loadMyGender(): Promise<UserGender | null> {
+  const res = await fetch(`${API}/profile/gender`, { headers: authHeaders(), cache: 'no-store' });
+  if (!res.ok) throw new Error(`Could not load gender (${res.status})`);
+  const body = await res.json();
+  return body?.gender === 'male' || body?.gender === 'female' ? body.gender : null;
+}
+
+export async function saveMyGender(gender: UserGender | null): Promise<UserGender | null> {
+  const res = await fetch(`${API}/profile/gender`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ gender }),
+  });
+  if (!res.ok) throw await problem(res, `Could not save gender (${res.status}).`);
+  const body = await res.json();
+  return body?.gender === 'male' || body?.gender === 'female' ? body.gender : null;
 }
 
 function localPreviewFeed(): Confession[] {

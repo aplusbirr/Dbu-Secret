@@ -214,9 +214,30 @@ export function lookFromSeed(seed: string): AvatarLook {
   return { emoji, theme, pattern, frame };
 }
 
-export function randomizeLook(exclude?: AvatarLook): AvatarLook {
+export const MALE_AVATAR_EMOJIS = ['👨🏽', '👨🏾', '👨🏽‍🎓'] as const;
+export const FEMALE_AVATAR_EMOJIS = ['👩🏽', '👩🏾', '👩🏽‍🎓'] as const;
+
+export function defaultAvatarEmojiForGender(gender: 'male' | 'female'): string {
+  return gender === 'female' ? '👩🏽‍🎓' : '👨🏽‍🎓';
+}
+
+export function lookForGender(current: AvatarLook, gender: 'male' | 'female'): AvatarLook {
+  const opposite: readonly string[] = gender === 'female' ? MALE_AVATAR_EMOJIS : FEMALE_AVATAR_EMOJIS;
+  if (opposite.includes(current.emoji) || current.emoji === DEFAULT_LOOK.emoji) {
+    return { ...current, emoji: defaultAvatarEmojiForGender(gender) };
+  }
+  return current;
+}
+
+export function randomizeLook(exclude?: AvatarLook, gender?: 'male' | 'female' | null): AvatarLook {
+  const excluded: readonly string[] = gender === 'male'
+    ? FEMALE_AVATAR_EMOJIS
+    : gender === 'female'
+      ? MALE_AVATAR_EMOJIS
+      : [];
+  const pool = excluded.length > 0 ? AVATAR_EMOJIS.filter((emoji) => !excluded.includes(emoji)) : AVATAR_EMOJIS;
   for (let i = 0; i < 6; i += 1) {
-    const emoji = AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)] ?? DEFAULT_LOOK.emoji;
+    const emoji = pool[Math.floor(Math.random() * pool.length)] ?? DEFAULT_LOOK.emoji;
     const theme = AVATAR_THEMES[Math.floor(Math.random() * AVATAR_THEMES.length)]?.id ?? DEFAULT_LOOK.theme;
     const pattern = AVATAR_PATTERNS[Math.floor(Math.random() * AVATAR_PATTERNS.length)]?.id ?? DEFAULT_LOOK.pattern;
     const frame = AVATAR_FRAMES[Math.floor(Math.random() * AVATAR_FRAMES.length)]?.id ?? DEFAULT_LOOK.frame;

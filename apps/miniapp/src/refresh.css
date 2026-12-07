@@ -2514,3 +2514,123 @@ html[data-scheme='dark'] .app .you-row-icon[data-tone='purple'],
 html.dark .app .you-row-icon[data-tone='purple'] {
   color: #b499ec;
 }
+
+.app .you-row-icon[data-tone='rose'] {
+  background: color-mix(in srgb, #b83d63 15%, transparent);
+  color: #b83d63;
+}
+
+html[data-scheme='dark'] .app .you-row-icon[data-tone='rose'],
+html.dark .app .you-row-icon[data-tone='rose'] {
+  color: #ee89a5;
+}
+
+.app .you-gender-pill {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 750;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--tg-heading);
+}
+
+.app .you-gender-pill[data-gender='male'] {
+  color: #1f5a92;
+  background: color-mix(in srgb, #2b5eb3 12%, var(--surface));
+  border-color: color-mix(in srgb, #2b5eb3 24%, transparent);
+}
+
+.app .you-gender-pill[data-gender='female'] {
+  color: #982c56;
+  background: color-mix(in srgb, #b83d63 12%, var(--surface));
+  border-color: color-mix(in srgb, #b83d63 24%, transparent);
+}
+
+html[data-scheme='dark'] .app .you-gender-pill[data-gender='male'],
+html.dark .app .you-gender-pill[data-gender='male'] {
+  color: #8bb8ff;
+}
+
+html[data-scheme='dark'] .app .you-gender-pill[data-gender='female'],
+html.dark .app .you-gender-pill[data-gender='female'] {
+  color: #f59bb8;
+}
+
+.app .you-row-static {
+  cursor: default;
+}
+
+.app .you-row-static:hover {
+  background: transparent;
+}
+
+.app .you-gender-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-sunk);
+  flex-shrink: 0;
+}
+
+.app .you-gender-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tg-hint);
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.app .you-gender-opt:hover:not(:disabled) {
+  color: var(--tg-heading);
+}
+
+.app .you-gender-opt:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.app .you-gender-opt[aria-pressed='true'] {
+  background: var(--surface);
+  color: #ffffff;
+  box-shadow: 0 2px 8px -2px rgba(20, 18, 14, 0.22);
+}
+
+.app .you-gender-opt[data-gender='male'][aria-pressed='true'] {
+  background: linear-gradient(135deg, #1f5a92, #2b6eb8);
+}
+
+.app .you-gender-opt[data-gender='female'][aria-pressed='true'] {
+  background: linear-gradient(135deg, #982c56, #c94775);
+}
+
+@media (max-width: 420px) {
+  .app .you-row-static {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .app .you-row-static .you-row-copy {
+    min-width: calc(100% - 48px);
+  }
+
+  .app .you-row-static .you-gender-seg {
+    margin-left: 48px;
+  }
+}

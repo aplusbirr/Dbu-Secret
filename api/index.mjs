@@ -140,6 +140,8 @@ var COMMENT_FLOOD_LIMIT = { count: 15, windowMs: 6e4 };
 // packages/validation/src/index.ts
 var confessionContentSchema = z.string().trim().min(10, { message: "A confession must be at least 10 characters." }).max(1e4, { message: "A confession must be 10,000 characters or fewer." });
 var categorySlugSchema = z.enum(CATEGORY_SLUGS);
+var USER_GENDERS = ["male", "female"];
+var userGenderSchema = z.enum(USER_GENDERS).nullable();
 var anonymousUsernameSchema = z.string().trim().min(1, { message: "Choose a username." }).transform((value) => value.normalize("NFKC").replace(/\s+/g, " ")).pipe(z.string().min(1, { message: "Choose a username." }).max(24, { message: "Usernames must be 24 characters or fewer." }));
 var submitConfessionSchema = z.object({
   content: z.string().trim().max(1e4, { message: "A confession must be 10,000 characters or fewer." }).default(""),
@@ -5759,6 +5761,29 @@ var profileRoutes = async (app) => {
       throw error;
     }
     return { alias: parsed.data };
+  });
+  app.get("/gender", async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
+    const user = await prisma.user.findUnique({ where: { telegramId: identity.telegramId }, select: { gender: true } });
+    const gender = user?.gender === "male" || user?.gender === "female" ? user.gender : null;
+    return { gender };
+  });
+  app.put("/gender", async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
+    const raw = req.body?.gender ?? null;
+    const parsed = userGenderSchema.safeParse(raw);
+    if (!parsed.success) {
+      return reply.status(400).send(errorShape5("validation_error", "Choose Male or Female."));
+    }
+    await prisma.user.upsert({
+      where: { telegramId: identity.telegramId },
+      update: { ...telegramProfileData(identity), gender: parsed.data },
+      create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity), gender: parsed.data },
+      select: { id: true }
+    });
+    return { gender: parsed.data };
   });
 };
 

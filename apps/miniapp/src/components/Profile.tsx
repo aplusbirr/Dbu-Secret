@@ -4,18 +4,22 @@ import {
   ALIAS_MAX,
   ensureAlias,
   generateAnonName,
+  readGender,
   readOwnConfessions,
   readSavedIds,
   validateAlias,
   writeAlias,
+  writeGender,
+  type UserGender,
 } from '../storage';
-import { loadMyUsername, saveMyUsername } from '../api';
+import { loadMyGender, loadMyUsername, saveMyGender, saveMyUsername } from '../api';
 import { loadReactionsReceived, type ReactionsReceived } from '../stats';
 import { reactionMeta } from '../data';
 import { ReactionBadge } from './Reactions';
 import {
   avatarHandle,
   ensureAvatarLook,
+  lookForGender,
   randomizeLook,
   themeById,
   writeAvatarLook,
@@ -40,6 +44,7 @@ import {
   IconShield,
   IconShuffle,
   IconSparkle,
+  IconUser,
 } from './Icons';
 
 interface Props {
@@ -56,6 +61,8 @@ interface Props {
 export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAdmin, onOpenAdmin, initialPrivacyTab = null }: Props) {
   const fallbackName = lang === 'am' ? 'አስተዋጽኦ አድራጊ' : 'Anonymous student';
   const [alias, setAlias] = useState<string | null>(() => ensureAlias());
+  const [gender, setGender] = useState<UserGender | null>(() => readGender());
+  const [savingGender, setSavingGender] = useState(false);
   const [look, setLook] = useState<AvatarLook>(() =>
     ensureAvatarLook(tgUser?.id ? String(tgUser.id) : alias ?? ensureAlias()),
   );
@@ -132,6 +139,15 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       .catch(() => {
         if (active) setAliasReady(false);
       });
+    loadMyGender()
+      .then((serverGender) => {
+        if (!active || serverGender === null) return;
+        writeGender(serverGender);
+        setGender(serverGender);
+      })
+      .catch(() => {
+        /* keep local gender setting if server is offline */
+      });
     return () => { active = false; };
   }, []);
 
@@ -185,6 +201,10 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         invite: 'ጓደኞችን ጋብዝ',
         invitePaused: 'በአስተዳዳሪ ተቆሟል',
         inviteMeta: `${referral.points} ነጥብ · ${referral.confirmed.length} ተቀላቅለዋል`,
+        genderLabel: 'ጾታ',
+        genderSub: 'ሚስጥራዊ · ለተማሪ ምስልዎ ብቻ',
+        male: 'ወንድ',
+        female: 'ሴት',
         language: 'ቋንቋ',
         languageSub: 'የመተግበሪያው ቋንቋ',
         languageVal: 'አማርኛ',
@@ -229,6 +249,10 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         invite: 'Invite friends',
         invitePaused: 'Paused by moderators',
         inviteMeta: `${referral.points} points · ${referral.confirmed.length} joined`,
+        genderLabel: 'Gender',
+        genderSub: 'Private · updates default student avatar',
+        male: 'Male',
+        female: 'Female',
         language: 'Language',
         languageSub: 'App reading language',
         languageVal: 'English',
@@ -294,9 +318,36 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
 
   function shuffleIdentity() {
     haptic('success');
-    const next = randomizeLook(look);
+    const next = randomizeLook(look, gender);
     setLook(next);
     onToast(lang === 'am' ? 'አዲስ ምስል ተመርጧል' : 'New avatar look applied');
+  }
+
+  async function selectGender(option: UserGender) {
+    if (savingGender) return;
+    const next: UserGender | null = gender === option ? null : option;
+    haptic('success');
+    setGender(next);
+    writeGender(next);
+    if (next) {
+      setLook((current) => lookForGender(current, next));
+    }
+    const label = next === 'male' ? t.male : next === 'female' ? t.female : null;
+    onToast(
+      label
+        ? (lang === 'am' ? `ጾታ፦ ${label}` : `Profile set to ${label}`)
+        : (lang === 'am' ? 'የጾታ ምርጫ ተነስቷል' : 'Gender preference cleared'),
+    );
+    setSavingGender(true);
+    try {
+      const saved = await saveMyGender(next);
+      writeGender(saved);
+      setGender(saved);
+    } catch {
+      /* kept locally even when offline */
+    } finally {
+      setSavingGender(false);
+    }
   }
 
   function saveLook(next: AvatarLook) {
@@ -346,6 +397,12 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
             <span className="meta-sep" aria-hidden="true">·</span>
             <span>{lang === 'am' ? theme.am : theme.en}</span>
           </span>
+          {gender && (
+            <span className="you-gender-pill" data-gender={gender}>
+              <span aria-hidden="true">{gender === 'male' ? '♂' : '♀'}</span>
+              <span>{gender === 'male' ? t.male : t.female}</span>
+            </span>
+          )}
         </div>
 
         <div className="you-identity">
@@ -577,6 +634,38 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       <section className="you-group">
         <h2 className="you-group-title">{t.prefsGroup}</h2>
         <div className="you-list">
+          <div className="you-row you-row-static">
+            <span className="you-row-icon" data-tone="rose"><IconUser width={17} height={17} /></span>
+            <span className="you-row-copy">
+              <strong>{t.genderLabel}</strong>
+              <small>{t.genderSub}</small>
+            </span>
+            <div className="you-gender-seg" role="group" aria-label={t.genderLabel}>
+              <button
+                type="button"
+                className="you-gender-opt"
+                data-gender="male"
+                aria-pressed={gender === 'male'}
+                disabled={savingGender}
+                onClick={() => void selectGender('male')}
+              >
+                <span aria-hidden="true">♂</span>
+                <span>{t.male}</span>
+              </button>
+              <button
+                type="button"
+                className="you-gender-opt"
+                data-gender="female"
+                aria-pressed={gender === 'female'}
+                disabled={savingGender}
+                onClick={() => void selectGender('female')}
+              >
+                <span aria-hidden="true">♀</span>
+                <span>{t.female}</span>
+              </button>
+            </div>
+          </div>
+
           <button
             type="button"
             className="you-row"
@@ -692,6 +781,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
           onCleared={() => {
             const nextAlias = ensureAlias();
             setAlias(nextAlias);
+            setGender(null);
             setLook(ensureAvatarLook(nextAlias));
             setSavedCount(readSavedIds().length);
             setPrivacyTab(null);

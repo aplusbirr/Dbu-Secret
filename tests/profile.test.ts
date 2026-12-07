@@ -7,19 +7,26 @@ import {
   clearLocalProfile,
   readAlias,
   readComments,
+  readGender,
   readOwnConfessions,
   readReaction,
   removeOwnConfession,
   validateAlias,
   updateOwnConfession,
   writeAlias,
+  writeGender,
   writeReaction,
   appendComment,
 } from '../apps/miniapp/src/storage';
 import {
   AVATAR_THEMES,
   DEFAULT_LOOK,
+  FEMALE_AVATAR_EMOJIS,
+  MALE_AVATAR_EMOJIS,
   avatarHandle,
+  defaultAvatarEmojiForGender,
+  lookForGender,
+  randomizeLook,
   readAvatarLook,
   resolveThreadPersonas,
   themeById,
@@ -32,7 +39,7 @@ import {
   isMature,
   reactionMeta,
 } from '../apps/miniapp/src/data';
-import { loadMyUsername, saveMyUsername } from '../apps/miniapp/src/api';
+import { loadMyGender, loadMyUsername, saveMyGender, saveMyUsername } from '../apps/miniapp/src/api';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -218,5 +225,52 @@ describe('feed helpers', () => {
   it('zeroes all five reaction kinds', () => {
     expect(emptyReactions()).toEqual({ like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 });
     expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'dislike', 'haha', 'sad', 'cry']);
+  });
+});
+
+describe('profile gender setting', () => {
+  it('stores, clears, and switches default student avatars cleanly', () => {
+    expect(readGender()).toBeNull();
+    writeGender('female');
+    expect(readGender()).toBe('female');
+
+    const adjustedFemale = lookForGender(DEFAULT_LOOK, 'female');
+    expect(adjustedFemale.emoji).toBe(defaultAvatarEmojiForGender('female'));
+
+    const adjustedMale = lookForGender(adjustedFemale, 'male');
+    expect(adjustedMale.emoji).toBe(defaultAvatarEmojiForGender('male'));
+
+    // Keeps custom heritage/animal avatars intact when switching gender.
+    const fox = { ...DEFAULT_LOOK, emoji: '🦊' };
+    // DEFAULT_LOOK uses 🦊 so switch to another custom character:
+    const cross = { ...DEFAULT_LOOK, emoji: '✝️' };
+    expect(lookForGender(cross, 'female').emoji).toBe('✝️');
+
+    const maleShuffled = randomizeLook(undefined, 'male');
+    expect(FEMALE_AVATAR_EMOJIS.includes(maleShuffled.emoji as never)).toBe(false);
+    const femaleShuffled = randomizeLook(undefined, 'female');
+    expect(MALE_AVATAR_EMOJIS.includes(femaleShuffled.emoji as never)).toBe(false);
+    expect(fox.emoji).toBe('🦊');
+
+    clearLocalProfile();
+    expect(readGender()).toBeNull();
+  });
+
+  it('loads and saves gender via the profile API client', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const parsed = JSON.parse(String(init.body ?? '{}')) as { gender?: string | null };
+        return new Response(JSON.stringify({ gender: parsed.gender ?? null }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ gender: 'male' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      expect(await loadMyGender()).toBe('male');
+      expect(await saveMyGender('female')).toBe('female');
+      expect(await saveMyGender(null)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

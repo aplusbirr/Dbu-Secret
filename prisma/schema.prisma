@@ -41,6 +41,7 @@ model User {
   telegramLastName  String? @map("telegram_last_name")
   alias         String?   @unique
   aliasKey      String?   @unique @map("alias_key")
+  gender        String?
   language      String    @default("en")
   /// Whether this student gets a message each time a confession is published (🔕 in the bot turns it off).
   /// Messages about their own confessions always arrive.

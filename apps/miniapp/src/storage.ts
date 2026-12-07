@@ -119,6 +119,27 @@ export function toggleCommentLike(commentId: string): boolean {
 }
 
 /** Anonymous display name the reader picks for themselves. */
+export type UserGender = 'male' | 'female';
+
+const GENDER_KEY = 'gender';
+
+export function readGender(): UserGender | null {
+  const value = readJson<unknown>(GENDER_KEY, null);
+  return value === 'male' || value === 'female' ? value : null;
+}
+
+export function writeGender(gender: UserGender | null): void {
+  if (gender === null) {
+    try {
+      localStorage.removeItem(PREFIX + GENDER_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  writeJson(GENDER_KEY, gender);
+}
+
 export function readAlias(): string | null {
   const value = readJson<string | null>('alias', null);
   return typeof value === 'string' && value.trim() ? value : null;
@@ -397,7 +418,7 @@ export function clearComposerDraft(): void {
 
 /** Removes this device's reading profile, reactions and comments. */
 export function clearLocalProfile(): void {
-  for (const key of ['avatar', 'avatar-look', 'alias', 'reactions', 'comments', 'comment-likes', 'saved-ids']) {
+  for (const key of ['avatar', 'avatar-look', 'alias', 'gender', 'reactions', 'comments', 'comment-likes', 'saved-ids']) {
     try {
       localStorage.removeItem(PREFIX + key);
     } catch {
