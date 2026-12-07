@@ -38,6 +38,7 @@ function mapItem(raw: Record<string, any>): Confession {
     reactions: mapReactions(raw.reactions),
     comments: Number(raw.comments ?? 0),
     authorAlias: typeof raw.authorAlias === 'string' ? raw.authorAlias : undefined,
+    authorGender: raw.authorGender === 'male' || raw.authorGender === 'female' ? raw.authorGender : null,
     media: raw.media && ['image', 'video'].includes(raw.media.type)
       ? { type: raw.media.type, url: `${API}/confessions/${encodeURIComponent(String(raw.id))}/media` }
       : undefined,
@@ -477,7 +478,9 @@ function mapComment(raw: Record<string, unknown>, createdAt: string, confessionI
     replyToId: typeof raw.replyToId === 'string' ? raw.replyToId : undefined,
     media,
     likes: typeof raw.likes === 'number' ? raw.likes : 0,
+    dislikes: typeof raw.dislikes === 'number' ? raw.dislikes : 0,
     liked: raw.liked === true,
+    disliked: raw.disliked === true,
   };
 }
 
@@ -552,19 +555,49 @@ export async function loadComments(
   };
 }
 
-/** Likes or unlikes a comment for everyone. Returns the count the server now holds. */
+export interface CommentVoteResult {
+  likes: number;
+  dislikes: number;
+  liked: boolean;
+  disliked: boolean;
+}
+
+async function sendCommentVote(
+  confessionId: string,
+  commentId: string,
+  action: 'like' | 'dislike',
+  active: boolean,
+): Promise<CommentVoteResult> {
+  const res = await fetch(
+    `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}/${action}`,
+    { method: active ? 'PUT' : 'DELETE', headers: authHeaders() },
+  );
+  if (!res.ok) throw await problem(res, `Could not update the ${action} (${res.status}).`);
+  const body = await res.json();
+  return {
+    likes: Number(body.likes ?? 0),
+    dislikes: Number(body.dislikes ?? 0),
+    liked: body.liked === true,
+    disliked: body.disliked === true,
+  };
+}
+
+/** Likes or unlikes a comment for everyone. Returns the counts and states the server now holds. */
 export async function setCommentLike(
   confessionId: string,
   commentId: string,
   liked: boolean,
-): Promise<{ likes: number; liked: boolean }> {
-  const res = await fetch(
-    `${API}/confessions/${encodeURIComponent(confessionId)}/comments/${encodeURIComponent(commentId)}/like`,
-    { method: liked ? 'PUT' : 'DELETE', headers: authHeaders() },
-  );
-  if (!res.ok) throw await problem(res, `Could not update the like (${res.status}).`);
-  const body = await res.json();
-  return { likes: Number(body.likes ?? 0), liked: body.liked === true };
+): Promise<CommentVoteResult> {
+  return sendCommentVote(confessionId, commentId, 'like', liked);
+}
+
+/** Dislikes or undislikes a comment for everyone. Returns the counts and states the server now holds. */
+export async function setCommentDislike(
+  confessionId: string,
+  commentId: string,
+  disliked: boolean,
+): Promise<CommentVoteResult> {
+  return sendCommentVote(confessionId, commentId, 'dislike', disliked);
 }
 
 /** Comments seeded with the demo feed, so the thread is never blank offline. */
@@ -648,5 +681,17 @@ export async function reportConfession(input: {
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(body?.error?.message ?? `Report failed (${res.status})`);
+  }
+}
+
+export async function loadBotStaffAccess(): Promise<boolean> {
+  if (!webApp?.initData) return false;
+  try {
+    const res = await fetch(`${API}/profile/staff-access`, { headers: authHeaders() });
+    if (!res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return body?.isBotAdmin === true;
+  } catch {
+    return false;
   }
 }

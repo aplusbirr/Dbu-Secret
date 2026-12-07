@@ -104,7 +104,7 @@ describe('replying to a comment from Telegram', () => {
       where: { id: COMMENT, ...VISIBLE, confession: { status: 'published' } },
     }));
     const prompt = sent().at(-1)!;
-    expect(prompt.payload.text).toContain('💬 Replying to a comment on confession #0007');
+    expect(prompt.payload.text).toContain('💬 Replying to a comment on confession #7');
     expect(prompt.payload.text).toContain('It will appear under that comment');
     expect(prompt.payload.reply_markup).toMatchObject({ force_reply: true });
   });
@@ -132,7 +132,7 @@ describe('replying to a comment from Telegram', () => {
     });
     expect(onCommentPosted).toHaveBeenCalledWith('new-reply');
     const posted = sent().at(-1)!;
-    expect(posted.payload.text).toBe('✅ Your reply on confession #0007 has been posted.');
+    expect(posted.payload.text).toBe('✅ Your reply on confession #7 has been posted.');
     expect(posted.payload.reply_markup.inline_keyboard[0][0].web_app.url).toBe('https://app.example/?post=7&comment=new-reply');
     // The notices decide who hears about it; the bot does not message the confessor itself.
     expect(sent().some((call) => call.payload.chat_id === '5555')).toBe(false);

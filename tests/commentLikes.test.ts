@@ -5,7 +5,8 @@ const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), upsert: vi.fn() },
   confession: { findUnique: vi.fn() },
   comment: { findFirst: vi.fn() },
-  commentLike: { upsert: vi.fn(), deleteMany: vi.fn(), count: vi.fn() },
+  commentLike: { upsert: vi.fn(), deleteMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+  commentDislike: { upsert: vi.fn(), deleteMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
 }));
 
 vi.mock('@dbu/database', () => ({
@@ -46,6 +47,7 @@ import { confessionRoutes } from '../apps/api/src/routes/confessions';
 const CONFESSION = '11111111-1111-4111-8111-111111111111';
 const COMMENT = '22222222-2222-4222-8222-222222222222';
 const LIKE_URL = `/api/v1/confessions/${CONFESSION}/comments/${COMMENT}/like`;
+const DISLIKE_URL = `/api/v1/confessions/${CONFESSION}/comments/${COMMENT}/dislike`;
 const VISITOR = { 'x-anonymous-id': 'stable-liker' };
 
 let app: FastifyInstance;
@@ -59,6 +61,11 @@ beforeEach(async () => {
   prismaMock.commentLike.upsert.mockResolvedValue({});
   prismaMock.commentLike.deleteMany.mockResolvedValue({ count: 1 });
   prismaMock.commentLike.count.mockResolvedValue(4);
+  prismaMock.commentLike.findFirst.mockResolvedValue(null);
+  prismaMock.commentDislike.upsert.mockResolvedValue({});
+  prismaMock.commentDislike.deleteMany.mockResolvedValue({ count: 1 });
+  prismaMock.commentDislike.count.mockResolvedValue(0);
+  prismaMock.commentDislike.findFirst.mockResolvedValue(null);
   app = Fastify();
   await app.register(confessionRoutes, { prefix: '/api/v1/confessions' });
 });
@@ -68,11 +75,12 @@ afterEach(async () => {
 });
 
 describe('comment likes', () => {
-  it('likes a visible comment once', async () => {
+  it('likes a visible comment once and clears any prior dislike', async () => {
     const response = await app.inject({ method: 'PUT', url: LIKE_URL, headers: VISITOR });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ likes: 4, liked: true });
+    expect(response.json()).toEqual({ likes: 4, dislikes: 0, liked: true, disliked: false });
+    expect(prismaMock.commentDislike.deleteMany).toHaveBeenCalledWith({ where: { commentId: COMMENT, userId: 'user-2' } });
     expect(prismaMock.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         id: COMMENT,
@@ -104,7 +112,7 @@ describe('comment likes', () => {
 
     expect(response.statusCode).toBe(200);
     expect(prismaMock.commentLike.deleteMany).toHaveBeenCalledWith({ where: { commentId: COMMENT, userId: 'user-2' } });
-    expect(response.json()).toEqual({ likes: 3, liked: false });
+    expect(response.json()).toEqual({ likes: 3, dislikes: 0, liked: false, disliked: false });
   });
 
   it('unlikes for someone who never liked anything', async () => {
@@ -112,8 +120,35 @@ describe('comment likes', () => {
 
     const response = await app.inject({ method: 'DELETE', url: LIKE_URL, headers: VISITOR });
 
-    expect(response.json()).toEqual({ likes: 4, liked: false });
+    expect(response.json()).toEqual({ likes: 4, dislikes: 0, liked: false, disliked: false });
     expect(prismaMock.commentLike.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('dislikes a visible comment and clears any prior like', async () => {
+    prismaMock.commentLike.count.mockResolvedValue(2);
+    prismaMock.commentDislike.count.mockResolvedValue(1);
+
+    const response = await app.inject({ method: 'PUT', url: DISLIKE_URL, headers: VISITOR });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ likes: 2, dislikes: 1, liked: false, disliked: true });
+    expect(prismaMock.commentLike.deleteMany).toHaveBeenCalledWith({ where: { commentId: COMMENT, userId: 'user-2' } });
+    expect(prismaMock.commentDislike.upsert).toHaveBeenCalledWith({
+      where: { commentId_userId: { commentId: COMMENT, userId: 'user-2' } },
+      create: { commentId: COMMENT, userId: 'user-2' },
+      update: {},
+    });
+  });
+
+  it('undislikes a comment', async () => {
+    prismaMock.commentLike.count.mockResolvedValue(4);
+    prismaMock.commentDislike.count.mockResolvedValue(0);
+
+    const response = await app.inject({ method: 'DELETE', url: DISLIKE_URL, headers: VISITOR });
+
+    expect(response.statusCode).toBe(200);
+    expect(prismaMock.commentDislike.deleteMany).toHaveBeenCalledWith({ where: { commentId: COMMENT, userId: 'user-2' } });
+    expect(response.json()).toEqual({ likes: 4, dislikes: 0, liked: false, disliked: false });
   });
 
   it('asks who is liking', async () => {

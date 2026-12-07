@@ -160,7 +160,7 @@ describe('what the feed shows of each confession', () => {
     moderatorNote: 'Approved after a second look.',
     rejectionReason: null,
     createdAt: new Date('2026-12-06T10:00:00Z'),
-    author: { id: 'private-author-id', alias: 'Amber Falcon' },
+    author: { id: 'private-author-id', alias: 'Amber Falcon', gender: 'female' },
   };
 
   it("never gives a visitor the author's account id or the moderators' notes", async () => {
@@ -171,7 +171,12 @@ describe('what the feed shows of each confession', () => {
 
     expect(response.statusCode).toBe(200);
     const [item] = response.json().items;
-    expect(item).toMatchObject({ id: 'conf-private-1', confessionNumber: 31, authorAlias: 'Amber Falcon' });
+    expect(item).toMatchObject({
+      id: 'conf-private-1',
+      confessionNumber: 31,
+      authorAlias: 'Amber Falcon',
+      authorGender: 'female',
+    });
     expect(item).not.toHaveProperty('authorId');
     expect(item).not.toHaveProperty('moderatorNote');
     expect(item).not.toHaveProperty('rejectionReason');

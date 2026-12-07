@@ -1,4 +1,4 @@
-export type ReactionKind = 'like' | 'dislike' | 'haha' | 'sad' | 'cry';
+export type ReactionKind = 'like' | 'love' | 'dislike' | 'haha' | 'sad' | 'cry' | 'vomit';
 
 export type Reactions = Record<ReactionKind, number>;
 
@@ -18,8 +18,12 @@ export interface CommentItem {
   isLocal?: boolean;
   /** Upvote/helpful count. */
   likes?: number;
+  /** Downvote/disagree count. */
+  dislikes?: number;
   /** Whether the viewer liked it (from the server; device-only likes are kept apart). */
   liked?: boolean;
+  /** Whether the viewer disliked it (from the server; device-only dislikes are kept apart). */
+  disliked?: boolean;
   /** Display name of the comment this replies to (flat thread, one level deep). */
   replyTo?: string;
   /** Id of the thread's top-level comment when this is a reply. */
@@ -37,13 +41,13 @@ export interface Confession {
   number: number;
   content: string;
   authorAlias?: string;
+  authorGender?: 'male' | 'female' | null;
   category: string;
   categoryAm: string;
   createdAt: string;
   reactions: Reactions;
   comments: number;
   media?: { type: 'image' | 'video'; url: string };
-  /** 18+ boards stay hidden until the reader confirms their age. */
   mature?: boolean;
 }
 
@@ -83,23 +87,25 @@ export const demoFeed: Confession[] = [
   {
     id: 'demo-long-3',
     number: 24,
+    authorGender: 'male',
     content:
       'For three years we have caught the same 6:50 AM bajaj near Kebele 04 without ever exchanging more than "Morning" and handing coins toward the driver.\n\nIn first year I noticed you only because you always carried a faded blue notebook and insisted on sitting by the side window even when the Debre Birhan wind felt like ice. In second year we got caught outside the main gate during a sudden July downpour. You held your umbrella out just enough to cover half my shoulder without saying a word, and both of us pretended the rain wasn’t soaking our shoes.\n\nLast week, walking back from rehearsal for senior project defenses, you dropped your folder near the eucalyptus trees. When I picked it up and handed it back, you laughed and said, "You have been saving me since freshman year." My brain completely froze. All I managed to say was "No problem" and walk faster toward the library like I had somewhere urgent to be.\n\nGraduation clearance starts in three weeks. I keep writing out a message in my notes app and deleting it before I send anything. If you read DBU Secret and remember a rainy Tuesday by the gate with one broken umbrella — wait five extra minutes at the Kebele corner tomorrow. I promise I will finally learn your name before we both leave this town.',
     category: 'Love & Relationships',
     categoryAm: 'ፍቅር',
     createdAt: 'now',
-    reactions: { like: 412, dislike: 3, haha: 14, sad: 29, cry: 11 },
+    reactions: { like: 412, love: 186, dislike: 3, haha: 14, sad: 29, cry: 11, vomit: 1 },
     comments: 4,
   },
   {
     id: 'demo-long-4',
     number: 23,
+    authorGender: 'female',
     content:
       'በየወሩ ከቤት የሚላክልኝ የኪስ ገንዘብ ትንሽ ቢሆንም፣ ታናሽ እህቴ የ12ኛ ክፍል ብሔራዊ ፈተና ልትወስድ ስትዘጋጅ ግማሹን ወደ እሷ መላክ ጀመርኩ። ለእናቴ ምንም አልተናገርኩም፤ እህቴም በልዩ ጥናት መጽሐፍት እንዳታጣ ብዬ ብቻ ነበር።\n\nበግቢ ውስጥ ግን ቀናቱ ቀላል አልነበሩም። ጓደኞቼ ማታ ወደ ካፍቴሪያ ወይም ሻይ ቤት ሲጠሩኝ "ዛሬ ጾም ነኝ" ወይም "ቀድሜ በልቻለሁ" እያልኩ ብዙ ምሽቶችን በዳቦና በውሃ አሳልፌያለሁ። አንዳንድ ቀን ደግሞ የዶርም ክፍላችን ውስጥ መብራት ሲጠፋ በስልኬ ብርሃን እያነበብኩ ሆዴ ሲጮህ በዝምታ እስቅ ነበር።\n\nዛሬ ጠዋት እህቴ ደውላ የፈተናዋን ውጤት ስትነግረኝ በደስታ ድምጿ ተሰበረ። "ወንድሜ አንተ ባትረዳኝ ኖሮ እዚህ አልደርስም ነበር" ስትለኝ፣ ከግቢው የአትክልት ስፍራ ጀርባ ቆሜ ለአምስት ደቂቃ ያህል በዝምታ አለቀስኩ። ለማንም ያልተናገርኩት ድካሜ ሁሉ በአንድ ደቂቃ ውስጥ ዋጋ ያገኘ መሰለኝ።\n\nአንዳንድ ጊዜ እዚህ ግቢ ውስጥ እያንዳንዳችን ከፈተናና ከውጤት ውጪ የምንሸከመው ሌላ ጸጥ ያለ ኃላፊነት አለ። ዛሬ ግን ለመጀመሪያ ጊዜ ድካሜ ሳይሆን ኩራቴ በልጦብኛል።',
     category: 'Family',
     categoryAm: 'ቤተሰብ',
     createdAt: '4m',
-    reactions: { like: 528, dislike: 1, haha: 4, sad: 94, cry: 63 },
+    reactions: { like: 528, love: 245, dislike: 1, haha: 4, sad: 94, cry: 63, vomit: 0 },
     comments: 3,
   },
   {
@@ -110,7 +116,7 @@ export const demoFeed: Confession[] = [
     category: 'School',
     categoryAm: 'ትምህርት',
     createdAt: '9m',
-    reactions: { like: 641, dislike: 4, haha: 7, sad: 48, cry: 19 },
+    reactions: { like: 641, love: 172, dislike: 4, haha: 7, sad: 48, cry: 19, vomit: 1 },
     comments: 3,
   },
   {
@@ -121,7 +127,7 @@ export const demoFeed: Confession[] = [
     category: 'Friendship',
     categoryAm: 'ጓደኝነት',
     createdAt: '15m',
-    reactions: { like: 489, dislike: 2, haha: 23, sad: 112, cry: 37 },
+    reactions: { like: 489, love: 214, dislike: 2, haha: 23, sad: 112, cry: 37, vomit: 0 },
     comments: 2,
   },
   {
@@ -132,7 +138,7 @@ export const demoFeed: Confession[] = [
     category: 'Faith',
     categoryAm: 'እምነት',
     createdAt: '22m',
-    reactions: { like: 376, dislike: 5, haha: 2, sad: 41, cry: 24 },
+    reactions: { like: 376, love: 138, dislike: 5, haha: 2, sad: 41, cry: 24, vomit: 1 },
     comments: 2,
   },
   {
@@ -143,7 +149,7 @@ export const demoFeed: Confession[] = [
     category: 'Career',
     categoryAm: 'ሙያ',
     createdAt: '35m',
-    reactions: { like: 719, dislike: 3, haha: 9, sad: 57, cry: 18 },
+    reactions: { like: 719, love: 194, dislike: 3, haha: 9, sad: 57, cry: 18, vomit: 0 },
     comments: 3,
   },
   {
@@ -154,7 +160,7 @@ export const demoFeed: Confession[] = [
     category: 'School',
     categoryAm: 'ትምህርት',
     createdAt: '1m',
-    reactions: { like: 268, dislike: 4, haha: 19, sad: 88, cry: 7 },
+    reactions: { like: 268, love: 115, dislike: 4, haha: 19, sad: 88, cry: 7, vomit: 2 },
     comments: 3,
   },
   {
@@ -165,7 +171,7 @@ export const demoFeed: Confession[] = [
     category: 'Personal',
     categoryAm: 'የግል',
     createdAt: '3m',
-    reactions: { like: 143, dislike: 2, haha: 3, sad: 96, cry: 4 },
+    reactions: { like: 143, love: 64, dislike: 2, haha: 3, sad: 96, cry: 4, vomit: 1 },
     comments: 2,
   },
   {
@@ -176,7 +182,7 @@ export const demoFeed: Confession[] = [
     category: 'Friendship',
     categoryAm: 'ጓደኝነት',
     createdAt: '2m',
-    reactions: { like: 349, dislike: 2, haha: 41, sad: 4, cry: 2 },
+    reactions: { like: 349, love: 92, dislike: 2, haha: 41, sad: 4, cry: 2, vomit: 1 },
     comments: 2,
     media: { type: 'video', url: '/stock/demo-campus-clip.mp4' },
   },
@@ -188,7 +194,7 @@ export const demoFeed: Confession[] = [
     category: 'School',
     categoryAm: 'ትምህርት',
     createdAt: '5m',
-    reactions: { like: 187, dislike: 3, haha: 54, sad: 6, cry: 3 },
+    reactions: { like: 187, love: 38, dislike: 3, haha: 54, sad: 6, cry: 3, vomit: 2 },
     comments: 2,
     media: { type: 'image', url: '/stock/demo-library.jpg' },
   },
@@ -200,7 +206,7 @@ export const demoFeed: Confession[] = [
     category: 'Funny',
     categoryAm: 'አስቂኝ',
     createdAt: '26m',
-    reactions: { like: 431, dislike: 4, haha: 209, sad: 5, cry: 11 },
+    reactions: { like: 431, love: 52, dislike: 4, haha: 209, sad: 5, cry: 11, vomit: 6 },
     comments: 3,
     media: { type: 'image', url: '/stock/demo-canteen.jpg' },
   },
@@ -212,7 +218,7 @@ export const demoFeed: Confession[] = [
     category: 'Friendship',
     categoryAm: 'ጓደኝነት',
     createdAt: '1h',
-    reactions: { like: 612, dislike: 5, haha: 18, sad: 34, cry: 6 },
+    reactions: { like: 612, love: 230, dislike: 5, haha: 18, sad: 34, cry: 6, vomit: 1 },
     comments: 2,
     media: { type: 'image', url: '/stock/demo-campus.jpg' },
   },
@@ -224,7 +230,7 @@ export const demoFeed: Confession[] = [
     category: 'Love & Relationships',
     categoryAm: 'ፍቅር',
     createdAt: '12m',
-    reactions: { like: 298, dislike: 7, haha: 16, sad: 21, cry: 4 },
+    reactions: { like: 298, love: 164, dislike: 7, haha: 16, sad: 21, cry: 4, vomit: 2 },
     comments: 3,
   },
   {
@@ -235,7 +241,7 @@ export const demoFeed: Confession[] = [
     category: 'Funny',
     categoryAm: 'አስቂኝ',
     createdAt: '48m',
-    reactions: { like: 742, dislike: 5, haha: 168, sad: 3, cry: 3 },
+    reactions: { like: 742, love: 118, dislike: 5, haha: 168, sad: 3, cry: 3, vomit: 1 },
     comments: 2,
   },
   {
@@ -246,7 +252,7 @@ export const demoFeed: Confession[] = [
     category: 'Personal',
     categoryAm: 'የግል',
     createdAt: '2h',
-    reactions: { like: 402, dislike: 8, haha: 5, sad: 189, cry: 9 },
+    reactions: { like: 402, love: 109, dislike: 8, haha: 5, sad: 189, cry: 9, vomit: 3 },
     comments: 2,
   },
   {
@@ -257,7 +263,7 @@ export const demoFeed: Confession[] = [
     category: 'School',
     categoryAm: 'ትምህርት',
     createdAt: '4h',
-    reactions: { like: 215, dislike: 6, haha: 8, sad: 4, cry: 2 },
+    reactions: { like: 215, love: 49, dislike: 6, haha: 8, sad: 4, cry: 2, vomit: 2 },
     comments: 1,
   },
   {
@@ -268,7 +274,7 @@ export const demoFeed: Confession[] = [
     category: 'Career',
     categoryAm: 'ሙያ',
     createdAt: '7h',
-    reactions: { like: 470, dislike: 5, haha: 9, sad: 28, cry: 5 },
+    reactions: { like: 470, love: 141, dislike: 5, haha: 9, sad: 28, cry: 5, vomit: 1 },
     comments: 2,
   },
   {
@@ -279,7 +285,7 @@ export const demoFeed: Confession[] = [
     category: 'Funny',
     categoryAm: 'አስቂኝ',
     createdAt: '11h',
-    reactions: { like: 198, dislike: 5, haha: 66, sad: 2, cry: 3 },
+    reactions: { like: 198, love: 27, dislike: 5, haha: 66, sad: 2, cry: 3, vomit: 4 },
     comments: 2,
   },
   {
@@ -290,7 +296,7 @@ export const demoFeed: Confession[] = [
     category: 'Friendship',
     categoryAm: 'ጓደኝነት',
     createdAt: '1d',
-    reactions: { like: 703, dislike: 9, haha: 12, sad: 62, cry: 8 },
+    reactions: { like: 703, love: 312, dislike: 9, haha: 12, sad: 62, cry: 8, vomit: 1 },
     comments: 1,
   },
   {
@@ -301,7 +307,7 @@ export const demoFeed: Confession[] = [
     category: 'Career',
     categoryAm: 'ሙያ',
     createdAt: '1d',
-    reactions: { like: 851, dislike: 15, haha: 27, sad: 201, cry: 14 },
+    reactions: { like: 851, love: 205, dislike: 15, haha: 27, sad: 201, cry: 14, vomit: 5 },
     comments: 2,
   },
   {
@@ -312,7 +318,7 @@ export const demoFeed: Confession[] = [
     category: 'Crush',
     categoryAm: 'የልብ ስሜት',
     createdAt: '2d',
-    reactions: { like: 512, dislike: 6, haha: 74, sad: 9, cry: 5 },
+    reactions: { like: 512, love: 278, dislike: 6, haha: 74, sad: 9, cry: 5, vomit: 2 },
     comments: 4,
   },
   {
@@ -323,7 +329,7 @@ export const demoFeed: Confession[] = [
     category: 'Love & Sex · 18+',
     categoryAm: 'ፍቅርና ጾታ · 18+',
     createdAt: '2d',
-    reactions: { like: 688, dislike: 22, haha: 41, sad: 12, cry: 7 },
+    reactions: { like: 688, love: 153, dislike: 22, haha: 41, sad: 12, cry: 7, vomit: 14 },
     comments: 6,
     mature: true,
   },
@@ -335,7 +341,7 @@ export const demoFeed: Confession[] = [
     category: 'Money',
     categoryAm: 'ገንዘብ',
     createdAt: '3d',
-    reactions: { like: 397, dislike: 3, haha: 8, sad: 33, cry: 3 },
+    reactions: { like: 397, love: 121, dislike: 3, haha: 8, sad: 33, cry: 3, vomit: 1 },
     comments: 2,
   },
   {
@@ -346,7 +352,7 @@ export const demoFeed: Confession[] = [
     category: 'Family',
     categoryAm: 'ቤተሰብ',
     createdAt: '3d',
-    reactions: { like: 934, dislike: 5, haha: 6, sad: 288, cry: 16 },
+    reactions: { like: 934, love: 389, dislike: 5, haha: 6, sad: 288, cry: 16, vomit: 2 },
     comments: 5,
   },
 ];
@@ -443,12 +449,14 @@ export const demoComments: Record<string, CommentItem[]> = {
 
 export const reactionMeta: { kind: ReactionKind; en: string; am: string }[] = [
   { kind: 'like', en: 'Like', am: 'ወደድኩት' },
+  { kind: 'love', en: 'Love', am: 'በጣም ወደድኩት' },
   { kind: 'dislike', en: 'Dislike', am: 'አልወደድኩትም' },
   { kind: 'haha', en: 'Haha', am: 'አስቂኝ' },
   { kind: 'sad', en: 'Sad', am: 'አሳዘነኝ' },
   { kind: 'cry', en: 'Cry', am: 'አለቀስኩ' },
+  { kind: 'vomit', en: 'Vomit', am: 'ያስጠላል' },
 ];
 
 export function emptyReactions(): Reactions {
-  return { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 };
+  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 };
 }

@@ -66,7 +66,7 @@ describe('unique account usernames', () => {
     const result = await app.inject({ method: 'GET', url: '/reactions', headers: { 'x-telegram-init-data': 'valid-init-data' } });
 
     expect(result.statusCode).toBe(200);
-    expect(result.json()).toEqual({ total: 9, byKind: { like: 7, dislike: 0, haha: 0, sad: 0, cry: 2 } });
+    expect(result.json()).toEqual({ total: 9, byKind: { like: 7, love: 0, dislike: 0, haha: 0, sad: 0, cry: 2, vomit: 0 } });
     await app.close();
   });
 
@@ -76,7 +76,7 @@ describe('unique account usernames', () => {
     await app.register(profileRoutes);
 
     const none = await app.inject({ method: 'GET', url: '/reactions', headers: { 'x-telegram-init-data': 'valid-init-data' } });
-    expect(none.json()).toEqual({ total: 0, byKind: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 } });
+    expect(none.json()).toEqual({ total: 0, byKind: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 } });
     expect((await app.inject({ method: 'GET', url: '/reactions' })).statusCode).toBe(401);
     await app.close();
   });

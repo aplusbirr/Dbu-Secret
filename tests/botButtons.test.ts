@@ -382,7 +382,7 @@ describe('bot buttons', () => {
 
     await bot.handleUpdate(callbackUpdate(2, 5, 'confession:confirm:crush', DRAFT) as never);
     expect(prismaMock.createPublishedConfession).toHaveBeenCalledTimes(2);
-    expect(last('editMessageText').payload.text).toContain('#0042 is now live in the feed');
+    expect(last('editMessageText').payload.text).toContain('#42 is now live in the feed');
   });
 
   it('names the daily posting limit in the chat', async () => {
@@ -463,51 +463,6 @@ describe('bot buttons', () => {
   });
 });
 
-describe('new-confession messages', () => {
-  it('shows on /notifications what always arrives, with a switch for new-confession messages', async () => {
-    const bot = newBot();
-    await bot.handleUpdate(messageUpdate(1, 5, '/notifications') as never);
-
-    const screen = last('sendMessage');
-    expect(screen.payload.parse_mode).toBe('Markdown');
-    expect(screen.payload.text).toContain('About your own confessions — always on');
-    expect(screen.payload.text).toContain('New confessions — 🔔 *On*');
-    expect(screen.payload.text).not.toContain('blocking the bot');
-    expect(keyboard(screen)).toEqual([
-      [{ text: '🔕 Turn off new confessions', callback_data: 'alerts:off:screen' }],
-      [{ text: '🏠 Menu', callback_data: 'menu' }, { text: '✍️ Write a confession', callback_data: 'write' }],
-    ]);
-  });
-
-  it('turns them off from the 🔕 button on a new-confession message, and leaves that message as it was', async () => {
-    const bot = newBot();
-    await bot.handleUpdate(callbackUpdate(1, 5, 'alerts:off') as never);
-
-    expect(prismaMock.user.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { telegramId: USER.id },
-      update: { notifyNewConfessions: false },
-    }));
-    expect(last('answerCallbackQuery').payload.text).toBe('🔕 New-confession messages turned off');
-    expect(calls.map((call) => call.method)).not.toContain('editMessageText');
-    const screen = last('sendMessage');
-    expect(screen.payload.text).toContain('New confessions — 🔕 *Off*');
-    expect(keyboard(screen)[0]).toEqual([{ text: '🔔 Turn on new confessions', callback_data: 'alerts:on:screen' }]);
-  });
-
-  it('flips the switch on the notifications screen in place, in the student’s language', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ language: 'am', notifyNewConfessions: false });
-    const bot = newBot();
-    await bot.handleUpdate(callbackUpdate(1, 5, 'alerts:on:screen') as never);
-
-    expect(prismaMock.user.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { notifyNewConfessions: true } }));
-    expect(last('answerCallbackQuery').payload.text).toBe('🔔 የአዲስ ምስጢር ማሳወቂያዎች በርተዋል');
-    expect(calls.map((call) => call.method)).not.toContain('sendMessage');
-    const screen = last('editMessageText');
-    expect(screen.payload.text).toContain('አዲስ ምስጢሮች — 🔔 *በርቷል*');
-    expect(keyboard(screen)[0]).toEqual([{ text: '🔕 የአዲስ ምስጢር ማሳወቂያ አጥፋ', callback_data: 'alerts:off:screen' }]);
-  });
-});
-
 describe('staff on Telegram', () => {
   const CONSOLE = 'https://admin.example/admin';
   const section = (name: string) => `${CONSOLE}?section=${name}`;
@@ -533,6 +488,10 @@ describe('staff on Telegram', () => {
       [{ text: '💬 Replies', url: section('replies') }, { text: '👥 Users', url: section('users') }],
       [{ text: '📣 Broadcast', url: section('broadcast') }, { text: '🔘 Bot buttons', url: section('buttons') }],
       [{ text: '🧑‍💼 Staff accounts', url: section('staff') }, { text: '⚡ Auto-post · On', url: section('autopost') }],
+      [
+        { text: '👑 Bot admins · 1', callback_data: 'admins:list' },
+        { text: '➕ Add bot admin', callback_data: 'admins:add' },
+      ],
     ]);
   });
 
@@ -542,7 +501,7 @@ describe('staff on Telegram', () => {
 
     const staff = last('sendMessage');
     expect(staff.payload.text).toContain('Auto-post: *Off*');
-    expect(keyboard(staff).at(-1)).toEqual([
+    expect(keyboard(staff).at(-2)).toEqual([
       { text: '🧑‍💼 Staff accounts', url: section('staff') },
       { text: '⏸ Auto-post · Off', url: section('autopost') },
     ]);
@@ -596,7 +555,7 @@ describe('staff on Telegram', () => {
     await newBot().handleUpdate(callbackUpdate(1, 5, 'confession:confirm:crush', DRAFT) as never);
 
     const confirmation = last('editMessageText');
-    expect(confirmation.payload.text).toContain('#0042 is now live in the feed');
+    expect(confirmation.payload.text).toContain('#42 is now live in the feed');
     expect(keyboard(confirmation)[0]?.[0]?.web_app).toEqual({ url: 'https://app.example/?post=42' });
   });
 });
@@ -674,7 +633,7 @@ describe('syncBotMenu', () => {
     const commandCalls = calls.filter((call) => call.method === 'setMyCommands');
     expect(commandCalls.map((call) => call.payload.language_code)).toEqual([undefined, 'am']);
     expect(commandCalls[0]?.payload.commands.map((c: { command: string }) => c.command)).toEqual([
-      'start', 'submit', 'privacy', 'notifications', 'name', 'cancel', 'help',
+      'start', 'submit', 'privacy', 'name', 'cancel', 'help',
     ]);
     expect(last('setChatMenuButton').payload.menu_button).toEqual({
       type: 'web_app',

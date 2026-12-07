@@ -3,7 +3,7 @@ import { categoryBySlug, categoryOf, type Category, type Confession } from './da
 export type BrowseSort = 'latest' | 'top';
 
 export const totalReactions = (post: Confession) =>
-  post.reactions.like + post.reactions.dislike + post.reactions.haha + post.reactions.sad + post.reactions.cry;
+  post.reactions.like + post.reactions.love + post.reactions.dislike + post.reactions.haha + post.reactions.sad + post.reactions.cry + post.reactions.vomit;
 
 /**
  * Without a server (preview mode) the feed is this device's demo and own posts, unfiltered.

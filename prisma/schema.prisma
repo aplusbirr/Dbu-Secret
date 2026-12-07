@@ -53,10 +53,11 @@ model User {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  confessions   Confession[]
-  comments      Comment[]
-  commentLikes  CommentLike[]
-  reports       Report[]     @relation("Reporter")
+  confessions    Confession[]
+  comments       Comment[]
+  commentLikes   CommentLike[]
+  commentDislikes CommentDislike[]
+  reports        Report[]     @relation("Reporter")
   reportsAction Report[]     @relation("ReporterActioned")
   usernameClaims UsernameClaim[]
 
@@ -213,8 +214,9 @@ model Comment {
   parent     Comment?      @relation("CommentThread", fields: [parentId], references: [id], onDelete: Cascade)
   replies    Comment[]     @relation("CommentThread")
   replyTo    Comment?      @relation("CommentReplyTo", fields: [replyToId], references: [id], onDelete: Cascade)
-  answers    Comment[]     @relation("CommentReplyTo")
+  answers    Comment[]        @relation("CommentReplyTo")
   likes      CommentLike[]
+  dislikes   CommentDislike[]
 
   @@index([confessionId, createdAt])
   @@index([parentId])
@@ -234,6 +236,19 @@ model CommentLike {
   @@id([commentId, userId])
   @@index([userId])
   @@map("comment_likes")
+}
+
+model CommentDislike {
+  commentId String   @map("comment_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([commentId, userId])
+  @@index([userId])
+  @@map("comment_dislikes")
 }
 
 model Publication {

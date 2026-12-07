@@ -103,22 +103,21 @@ describe('admin alert messages', () => {
       expect(card, detail).toContain(detail);
     }
     expect(keyboard).toEqual([
-      [{ text: '🛡️ Review this confession', url: link({ review: ID }) }],
       [
-        { text: '✅ Approve', url: link({ review: ID, reviewAction: 'publish' }) },
-        { text: '❌ Reject', url: link({ review: ID, reviewAction: 'reject' }) },
+        { text: '✅ Approve', callback_data: `mod:pub:${ID}` },
+        { text: '❌ Reject', callback_data: `mod:rej:${ID}` },
       ],
       [
-        { text: '👤 Author’s account', url: link({ section: 'users', search: '123456789' }) },
-        { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-1', name: '@abebe' }) },
+        { text: '👤 Author’s account', callback_data: 'mod:usr:user-1' },
+        { text: '💬 Their replies', callback_data: 'mod:rep:user-1' },
       ],
       [
-        { text: '📋 Queue · 5', url: link({ section: 'queue' }) },
-        { text: '🚩 Reports · 2', url: link({ section: 'reports' }) },
+        { text: '📋 Queue · 5', callback_data: 'mod:q' },
+        { text: '🚩 Reports · 2', callback_data: 'mod:rpts' },
       ],
       [
-        { text: '📊 Overview', url: link({ section: 'overview' }) },
-        { text: '🗂 History', url: link({ section: 'history' }) },
+        { text: '📊 Overview', callback_data: 'mod:ov' },
+        { text: '🗂 History', callback_data: 'mod:hist' },
       ],
     ]);
   });
@@ -129,20 +128,20 @@ describe('admin alert messages', () => {
     vi.unstubAllEnvs();
     const card = texts[0]!;
 
-    expect(card).toContain('📢 <b>New confession published</b> · #0026');
+    expect(card).toContain('📢 <b>New confession published</b> · #26');
     expect(card).not.toContain('waiting for review');
     expect(card).toContain('<b>Reports:</b> 2 open reports');
     expect(card).not.toContain('5 waiting');
     expect(keyboard).toEqual([
       [{ text: '👀 View in the app', url: 'https://app.example.test/?post=26' }],
-      [{ text: '🗂 Remove or manage in History', url: link({ section: 'history' }) }],
+      [{ text: '🗑 Remove post', callback_data: `mod:rm:${ID}` }],
       [
-        { text: '👤 Author’s account', url: link({ section: 'users', search: '123456789' }) },
-        { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-1', name: '@abebe' }) },
+        { text: '👤 Author’s account', callback_data: 'mod:usr:user-1' },
+        { text: '💬 Their replies', callback_data: 'mod:rep:user-1' },
       ],
       [
-        { text: '🚩 Reports · 2', url: link({ section: 'reports' }) },
-        { text: '📊 Overview', url: link({ section: 'overview' }) },
+        { text: '🚩 Reports · 2', callback_data: 'mod:rpts' },
+        { text: '📊 Overview', callback_data: 'mod:ov' },
       ],
     ]);
   });
@@ -200,8 +199,8 @@ describe('admin alert messages', () => {
     expect(texts[0]).toContain('<b>Telegram:</b> none, this is a web visitor');
     expect(texts[0]).toContain('Banned');
     expect(texts[0]).not.toContain('Telegram ID');
-    expect(keyboard[2]).toEqual([
-      { text: '💬 Their replies', url: link({ section: 'replies', user: 'user-web', name: 'Bright River 512' }) },
+    expect(keyboard[1]).toEqual([
+      { text: '💬 Their replies', callback_data: 'mod:rep:user-web' },
     ]);
   });
 
@@ -315,7 +314,7 @@ describe('alerting admins', () => {
       expect.objectContaining({ select: expect.objectContaining({ status: true, confessionNumber: true }) }),
     );
     const text = String(field(calls[0]!, 'text'));
-    expect(text).toContain('New confession published</b> · #0026');
+    expect(text).toContain('New confession published</b> · #26');
     const buttons = (field(calls[0]!, 'reply_markup') as { inline_keyboard: Array<Array<{ text: string }>> }).inline_keyboard;
     expect(buttons[0]?.[0]?.text).toBe('👀 View in the app');
   });
@@ -333,7 +332,7 @@ describe('alerting admins', () => {
     expect(field(upload, 'chat_id')).toBe('111');
     expect(field(upload, 'photo')).toBeInstanceOf(Blob);
     expect(String(field(upload, 'caption'))).toContain('A short confession for the alert.');
-    expect(JSON.parse(String(field(upload, 'reply_markup'))).inline_keyboard[0][0].text).toBe('🛡️ Review this confession');
+    expect(JSON.parse(String(field(upload, 'reply_markup'))).inline_keyboard[0][0].text).toBe('✅ Approve');
     expect(field(calls[1]!, 'chat_id')).toBe('222');
     expect(field(calls[1]!, 'photo')).toBe('large');
   });

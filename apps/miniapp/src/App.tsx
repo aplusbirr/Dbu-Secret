@@ -7,7 +7,7 @@ import { UserAvatar } from './components/UserAvatar';
 import { IconGlobe, IconGrid, IconGridFilled, IconHome, IconHomeFilled, IconMoon, IconPlus, IconShield, IconSun, IconUser } from './components/Icons';
 import { applyTelegramTheme, botMiniAppLink, haptic, initTelegram, inTelegram, setScheme, tgUser, useTelegramBack, webApp } from './telegram';
 import { readJson, writeJson, writeAlias, ensureAlias } from './storage';
-import { loadFeed, loadMyUsername } from './api';
+import { loadBotStaffAccess, loadFeed, loadMyUsername } from './api';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
 import { readCommentLink } from './deepLink';
@@ -191,13 +191,25 @@ export default function App() {
     setComposing(true);
   };
 
-  // Staff only: moderators are listed in VITE_ADMIN_IDS inside Telegram.
+  // Staff only: check VITE_ADMIN_IDS immediately, plus live server bot-admin membership in Telegram.
   // Browser visitors use the dedicated /admin console directly.
   const adminIds = (import.meta.env.VITE_ADMIN_IDS ?? '')
     .split(',')
     .map((id) => id.trim())
     .filter(Boolean);
-  const isAdmin = inTelegram && adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
+  const envIsAdmin = inTelegram && adminIds.includes(String(webApp?.initDataUnsafe?.user?.id ?? ''));
+  const [serverIsAdmin, setServerIsAdmin] = useState(false);
+  useEffect(() => {
+    if (!inTelegram || envIsAdmin) return;
+    let active = true;
+    void loadBotStaffAccess().then((allowed) => {
+      if (active && allowed) setServerIsAdmin(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [envIsAdmin]);
+  const isAdmin = envIsAdmin || (inTelegram && serverIsAdmin);
   const initialPrivacyView = new URLSearchParams(window.location.search).get('view');
   const initialPrivacyTab = initialPrivacyView === 'privacy'
     ? 'identity'

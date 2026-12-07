@@ -91,11 +91,54 @@ function ThumbGlyph({ down }: { down?: boolean }) {
   );
 }
 
+function LoveGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+      <path
+        d="M12 19.6s-6.8-4-6.8-8.8a3.9 3.9 0 0 1 6.8-2.6 3.9 3.9 0 0 1 6.8 2.6c0 4.8-6.8 8.8-6.8 8.8Z"
+        fill="#fff"
+      />
+      <path
+        d="M8.8 8.4a2.3 2.3 0 0 0-1.9 2.2c0 .6.2 1.2.5 1.8"
+        fill="none"
+        stroke="rgb(255 182 198 / 0.55)"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function VomitGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+      <circle cx="12" cy="12" r="12" fill="#82D146" />
+      <circle cx="12" cy="12" r="12" fill="url(#vomit-shade)" />
+      <ellipse cx="8.6" cy="5.8" rx="4.8" ry="2.4" fill="#E3FFC2" opacity=".55" />
+      <path d="M6.4 7.8 9.8 9.5 6.8 11" fill="none" stroke="#1E4609" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17.6 7.8 14.2 9.5 17.2 11" fill="none" stroke="#1E4609" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      <ellipse cx="6.1" cy="12.6" rx="1.6" ry="1.1" fill="#46961B" opacity=".55" />
+      <ellipse cx="17.9" cy="12.6" rx="1.6" ry="1.1" fill="#46961B" opacity=".55" />
+      <path d="M7.6 13.8c1-1.3 7.8-1.3 8.8 0 .7.9.4 2.4-.5 2.7H8.1c-.9-.3-1.2-1.8-.5-2.7Z" fill="#1E4609" />
+      <path d="M8.7 15.2h6.6c.5 2.4 1.3 5.2 1.6 7.7a12 12 0 0 1-9.8 0c.3-2.5 1.1-5.3 1.6-7.7Z" fill="#4BAE27" />
+      <path d="M10.4 15.2h3.2c.2 2.4.5 5.4.7 8.1-.7.2-1.5.3-2.3.3s-1.6-.1-2.3-.3c.2-2.7.5-5.7.7-8.1Z" fill="#9EE854" opacity=".68" />
+      <defs>
+        <radialGradient id="vomit-shade" cx=".5" cy=".2" r=".95">
+          <stop offset="0" stopColor="#BAEE6D" />
+          <stop offset="1" stopColor="#489C1B" stopOpacity=".6" />
+        </radialGradient>
+      </defs>
+    </svg>
+  );
+}
+
 function Glyph({ kind }: { kind: ReactionKind }) {
   if (kind === 'like') return <ThumbGlyph />;
+  if (kind === 'love') return <LoveGlyph />;
   if (kind === 'dislike') return <ThumbGlyph down />;
   if (kind === 'haha') return <HahaGlyph />;
   if (kind === 'cry') return <CryGlyph />;
+  if (kind === 'vomit') return <VomitGlyph />;
   return <SadGlyph />;
 }
 

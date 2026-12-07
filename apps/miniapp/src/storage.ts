@@ -29,7 +29,7 @@ export function ensureAnonymousId(): string {
 }
 
 /** Reactions the live API could not record (no Telegram session / offline). */
-export type LocalReaction = 'like' | 'dislike' | 'haha' | 'sad' | 'cry';
+export type LocalReaction = 'like' | 'love' | 'dislike' | 'haha' | 'sad' | 'cry' | 'vomit';
 
 export function readReaction(confessionId: string): LocalReaction | null {
   const map = readJson<Record<string, LocalReaction>>('reactions', {});
@@ -98,9 +98,16 @@ export function deleteComment(confessionId: string, commentId: string): void {
 }
 
 const COMMENT_LIKES_KEY = 'comment-likes';
+const COMMENT_DISLIKES_KEY = 'comment-dislikes';
 
 export function readCommentLikes(): Record<string, boolean> {
   const raw = readJson<unknown>(COMMENT_LIKES_KEY, {});
+  if (!raw || typeof raw !== 'object') return {};
+  return raw as Record<string, boolean>;
+}
+
+export function readCommentDislikes(): Record<string, boolean> {
+  const raw = readJson<unknown>(COMMENT_DISLIKES_KEY, {});
   if (!raw || typeof raw !== 'object') return {};
   return raw as Record<string, boolean>;
 }
@@ -109,12 +116,41 @@ export function isCommentLiked(commentId: string): boolean {
   return Boolean(readCommentLikes()[commentId]);
 }
 
+export function isCommentDisliked(commentId: string): boolean {
+  return Boolean(readCommentDislikes()[commentId]);
+}
+
 export function toggleCommentLike(commentId: string): boolean {
   const map = { ...readCommentLikes() };
   const next = !map[commentId];
-  if (next) map[commentId] = true;
-  else delete map[commentId];
+  if (next) {
+    map[commentId] = true;
+    const dislikes = { ...readCommentDislikes() };
+    if (dislikes[commentId]) {
+      delete dislikes[commentId];
+      writeJson(COMMENT_DISLIKES_KEY, dislikes);
+    }
+  } else {
+    delete map[commentId];
+  }
   writeJson(COMMENT_LIKES_KEY, map);
+  return next;
+}
+
+export function toggleCommentDislike(commentId: string): boolean {
+  const map = { ...readCommentDislikes() };
+  const next = !map[commentId];
+  if (next) {
+    map[commentId] = true;
+    const likes = { ...readCommentLikes() };
+    if (likes[commentId]) {
+      delete likes[commentId];
+      writeJson(COMMENT_LIKES_KEY, likes);
+    }
+  } else {
+    delete map[commentId];
+  }
+  writeJson(COMMENT_DISLIKES_KEY, map);
   return next;
 }
 

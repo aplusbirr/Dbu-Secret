@@ -27,6 +27,7 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 // packages/database/src/index.ts
 var src_exports = {};
 __export(src_exports, {
+  BOT_ADMINS_SETTING_ID: () => BOT_ADMINS_SETTING_ID,
   POSTING_LIMITS: () => POSTING_LIMITS,
   PUBLISHING_SETTING_ID: () => PUBLISHING_SETTING_ID,
   PostingLimitError: () => PostingLimitError,
@@ -34,7 +35,10 @@ __export(src_exports, {
   createPublishedConfession: () => createPublishedConfession,
   nextConfessionNumber: () => nextConfessionNumber,
   prisma: () => prisma,
-  readAutoPublish: () => readAutoPublish
+  readAutoPublish: () => readAutoPublish,
+  readBotAdminsRaw: () => readBotAdminsRaw,
+  withBotAdminsTransaction: () => withBotAdminsTransaction,
+  writeBotAdminsRaw: () => writeBotAdminsRaw
 });
 __reExport(src_exports, client_star);
 import { PrismaClient } from "@prisma/client";
@@ -53,6 +57,37 @@ async function nextConfessionNumber(tx) {
   return (latest._max.confessionNumber ?? 0) + 1;
 }
 var PUBLISHING_SETTING_ID = "publishing";
+var BOT_ADMINS_SETTING_ID = "bot_admins";
+var BOT_ADMINS_LOCK = 0x444255424f544144n;
+async function readBotAdminsRaw(client = prisma) {
+  try {
+    if (typeof client?.$queryRaw !== "function") return null;
+    const rows = await client.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${BOT_ADMINS_SETTING_ID} LIMIT 1
+    `;
+    return rows?.[0]?.config ?? null;
+  } catch (error) {
+    console.warn(`[database] Could not read bot_admins setting: ${error.message}`);
+    return null;
+  }
+}
+async function writeBotAdminsRaw(config, tx) {
+  await tx.$executeRaw`
+    INSERT INTO bot_menu_settings (id, config, updated_at)
+    VALUES (${BOT_ADMINS_SETTING_ID}, ${JSON.stringify(config)}::jsonb, NOW())
+    ON CONFLICT (id) DO UPDATE
+    SET config = EXCLUDED.config, updated_at = NOW()
+  `;
+}
+async function withBotAdminsTransaction(work) {
+  return prisma.$transaction(async (tx) => {
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOT_ADMINS_LOCK})`;
+    }
+    const currentRaw = await readBotAdminsRaw(tx);
+    return work(tx, currentRaw);
+  });
+}
 async function readAutoPublish() {
   try {
     const rows = await prisma.$queryRaw`
@@ -189,7 +224,7 @@ var reportSchema = z.object({
   ]),
   details: z.string().trim().max(1e3).optional()
 });
-var REACTION_KINDS = ["like", "dislike", "haha", "sad", "cry"];
+var REACTION_KINDS = ["like", "love", "dislike", "haha", "sad", "cry", "vomit"];
 var reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS)
 });
@@ -423,6 +458,7 @@ var env = {
   ADMIN_ORIGIN: process.env.ADMIN_ORIGIN ?? "http://localhost:5173",
   APP_ORIGINS: (process.env.APP_ORIGINS ?? "https://dbu-secret-bot.vercel.app,http://localhost:3000,http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean),
   TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN ?? "",
+  TELEGRAM_BOT_USERNAME: (process.env.TELEGRAM_BOT_USERNAME ?? "dbusecretbot").trim().replace(/^@+/, ""),
   TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET ?? "",
   CHANNEL_ID: process.env.CHANNEL_ID ?? "",
   DISCUSSION_GROUP_ID: process.env.DISCUSSION_GROUP_ID ?? "",
@@ -1070,9 +1106,9 @@ function miniAppCommentUrl(number, commentId) {
 }
 
 // apps/api/src/reactionStats.ts
-var REACTION_KINDS2 = ["like", "dislike", "haha", "sad", "cry"];
+var REACTION_KINDS2 = ["like", "love", "dislike", "haha", "sad", "cry", "vomit"];
 function noReactions() {
-  return { total: 0, byKind: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 } };
+  return { total: 0, byKind: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 } };
 }
 async function reactionsReceived(authorIds) {
   const totals = /* @__PURE__ */ new Map();
@@ -1366,6 +1402,335 @@ async function updateUsername(userId, alias) {
   });
 }
 
+// packages/shared/src/botMenu.ts
+var BOT_MENU_BUTTON_IDS = ["open", "write", "privacy", "help", "channel", "language"];
+var DEFAULT_BOT_MENU_CONFIG = {
+  buttons: [
+    { id: "open", enabled: true, labelEn: "\u2728 Open DBU Secret", labelAm: "\u2728 DBU Secret \u12AD\u1348\u1275" },
+    { id: "write", enabled: true, labelEn: "\u270D\uFE0F Write a confession", labelAm: "\u270D\uFE0F \u121D\u1235\u1322\u122D \u133B\u134D" },
+    { id: "privacy", enabled: true, labelEn: "\u{1F512} Privacy", labelAm: "\u{1F512} \u130D\u120B\u12CA\u1290\u1275" },
+    { id: "help", enabled: true, labelEn: "\u2753 Help", labelAm: "\u2753 \u12A5\u1308\u12DB" },
+    { id: "channel", enabled: true, labelEn: "\u{1F4E3} Channel", labelAm: "\u{1F4E3} \u127B\u1293\u120D" },
+    { id: "language", enabled: true, labelEn: "\u{1F310} \u12A0\u121B\u122D\u129B", labelAm: "\u{1F310} English" }
+  ]
+};
+function validateBotMenuConfig(value) {
+  if (!value || typeof value !== "object" || !("buttons" in value) || !Array.isArray(value.buttons)) {
+    return { ok: false, message: "Provide a list of bot menu buttons." };
+  }
+  const submitted = value.buttons;
+  if (submitted.length !== BOT_MENU_BUTTON_IDS.length) {
+    return { ok: false, message: "All six built-in buttons must be provided." };
+  }
+  const byId = /* @__PURE__ */ new Map();
+  for (const item of submitted) {
+    if (!item || typeof item !== "object") {
+      return { ok: false, message: "Each button must have an ID, enabled state, and English and Amharic labels." };
+    }
+    const button = item;
+    if (typeof button.id !== "string" || !BOT_MENU_BUTTON_IDS.includes(button.id) || typeof button.enabled !== "boolean" || typeof button.labelEn !== "string" || typeof button.labelAm !== "string") {
+      return { ok: false, message: "Each button must have a valid ID, enabled state, and English and Amharic labels." };
+    }
+    if (byId.has(button.id)) {
+      return { ok: false, message: "Button IDs must be unique." };
+    }
+    for (const [label, language] of [[button.labelEn, "English"], [button.labelAm, "Amharic"]]) {
+      if (!label.trim() || label.length > 64) {
+        return { ok: false, message: `${language} button labels must be between 1 and 64 characters.` };
+      }
+    }
+    byId.set(button.id, {
+      id: button.id,
+      enabled: button.enabled,
+      labelEn: button.labelEn.trim(),
+      labelAm: button.labelAm.trim()
+    });
+  }
+  if (!byId.get("open")?.enabled && !byId.get("write")?.enabled) {
+    return { ok: false, message: "Keep at least one primary button enabled: Open app or Write a confession." };
+  }
+  return {
+    ok: true,
+    config: { buttons: BOT_MENU_BUTTON_IDS.map((id) => byId.get(id)) }
+  };
+}
+
+// packages/shared/src/botAdmins.ts
+var BOT_ADMINS_SETTING_ID2 = "bot_admins";
+var BOT_ADMIN_MAX = 50;
+var DEFAULT_BOT_ADMIN_ALERTS = {
+  confessions: true,
+  reports: true,
+  commentMedia: true
+};
+var DEFAULT_BOT_ADMINS_CONFIG = {
+  admins: []
+};
+var MAX_TELEGRAM_ID = 9223372036854775807n;
+function normalizeTelegramId(value) {
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 1) return null;
+    return String(value);
+  }
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!/^\d{1,19}$/.test(trimmed)) return null;
+  try {
+    const parsed = BigInt(trimmed);
+    if (parsed < 1n || parsed > MAX_TELEGRAM_ID) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+function normalizeTelegramUsername(value) {
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().replace(/^@+/, "");
+  if (!cleaned) return null;
+  if (!/^[a-zA-Z0-9_]{3,64}$/.test(cleaned)) return null;
+  return cleaned;
+}
+function parseEnvAdminIds(raw) {
+  if (!raw) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const part of raw.split(",")) {
+    const id = normalizeTelegramId(part);
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+function normalizeAlerts(raw) {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_BOT_ADMIN_ALERTS };
+  const obj = raw;
+  return {
+    confessions: obj.confessions !== false,
+    reports: obj.reports !== false,
+    commentMedia: obj.commentMedia !== false
+  };
+}
+function parseBotAdminsConfig(raw) {
+  if (!raw || typeof raw !== "object") return { admins: [] };
+  const list = raw.admins;
+  if (!Array.isArray(list)) return { admins: [] };
+  const seen = /* @__PURE__ */ new Set();
+  const admins = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry;
+    const telegramId = normalizeTelegramId(item.telegramId);
+    if (!telegramId || seen.has(telegramId)) continue;
+    seen.add(telegramId);
+    const role = item.role === "admin" ? "admin" : "moderator";
+    const rawLabel = typeof item.label === "string" ? item.label.trim().slice(0, 64) : "";
+    const username = normalizeTelegramUsername(item.username);
+    const label = rawLabel || (username ? `@${username}` : `Admin ${telegramId}`);
+    const addedBy = typeof item.addedBy === "string" && item.addedBy.trim() ? item.addedBy.trim().slice(0, 64) : null;
+    const addedAt = typeof item.addedAt === "string" && !Number.isNaN(Date.parse(item.addedAt)) ? item.addedAt : (/* @__PURE__ */ new Date(0)).toISOString();
+    admins.push({
+      telegramId,
+      label,
+      username,
+      role,
+      isActive: item.isActive !== false,
+      alerts: normalizeAlerts(item.alerts),
+      addedBy,
+      addedAt
+    });
+    if (admins.length >= BOT_ADMIN_MAX) break;
+  }
+  return { admins };
+}
+function validateBotAdminInput(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { ok: false, message: "Provide the bot admin details." };
+  }
+  const input = raw;
+  const telegramId = normalizeTelegramId(input.telegramId);
+  if (!telegramId) {
+    return { ok: false, message: "Enter a valid numeric Telegram ID." };
+  }
+  const username = input.username === void 0 || input.username === null || input.username === "" ? null : normalizeTelegramUsername(input.username);
+  if (input.username !== void 0 && input.username !== null && input.username !== "" && !username) {
+    return { ok: false, message: "Enter a valid Telegram @username (3\u201364 letters, numbers, or underscores)." };
+  }
+  const rawLabel = typeof input.label === "string" ? input.label.trim() : "";
+  if (rawLabel.length > 64) {
+    return { ok: false, message: "Display label must be 64 characters or fewer." };
+  }
+  const label = rawLabel || (username ? `@${username}` : `Admin ${telegramId}`);
+  const roleValue = input.role ?? "moderator";
+  if (roleValue !== "admin" && roleValue !== "moderator") {
+    return { ok: false, message: "Role must be admin or moderator." };
+  }
+  return {
+    ok: true,
+    value: {
+      telegramId,
+      label,
+      username,
+      role: roleValue,
+      isActive: input.isActive !== false,
+      alerts: normalizeAlerts(input.alerts)
+    }
+  };
+}
+function resolveBotAlertRecipients(envAdminIds, config, alertKind) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const raw of envAdminIds) {
+    const id = normalizeTelegramId(raw);
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  for (const admin of config.admins) {
+    if (!admin.isActive) continue;
+    if (alertKind && !admin.alerts[alertKind]) continue;
+    if (!seen.has(admin.telegramId)) {
+      seen.add(admin.telegramId);
+      out.push(admin.telegramId);
+    }
+  }
+  return out;
+}
+function resolveBotStaffAccess(telegramId, envAdminIds, config) {
+  const normalized = typeof telegramId === "bigint" ? normalizeTelegramId(telegramId.toString()) : normalizeTelegramId(telegramId);
+  if (!normalized) return { isStaff: false, role: null, record: null };
+  for (const raw of envAdminIds) {
+    if (normalizeTelegramId(raw) === normalized) {
+      return { isStaff: true, role: "root", record: null };
+    }
+  }
+  const record = config.admins.find((entry) => entry.telegramId === normalized) ?? null;
+  if (!record || !record.isActive) {
+    return { isStaff: false, role: null, record };
+  }
+  return { isStaff: true, role: record.role, record };
+}
+
+// packages/shared/src/index.ts
+var ANON_ADJECTIVES = [
+  "Quiet",
+  "Amber",
+  "Gentle",
+  "Brave",
+  "Silent",
+  "Golden",
+  "Curious",
+  "Restless",
+  "Kind",
+  "Steady",
+  "Hidden",
+  "Honest",
+  "Patient",
+  "Bright",
+  "Mellow",
+  "Wandering",
+  "Thoughtful",
+  "Cheerful",
+  "Serene",
+  "Bold",
+  "Warm",
+  "Distant",
+  "Dusty",
+  "Lucky",
+  "Clever",
+  "Shy",
+  "Calm",
+  "Northern",
+  "Sunny",
+  "Humble"
+];
+var ANON_NOUNS = [
+  "Cedar",
+  "Lark",
+  "River",
+  "Wolf",
+  "Falcon",
+  "Pine",
+  "Owl",
+  "Hill",
+  "Comet",
+  "Dove",
+  "Maple",
+  "Fox",
+  "Rain",
+  "Star",
+  "Breeze",
+  "Stone",
+  "Willow",
+  "Sparrow",
+  "Dawn",
+  "Cloud",
+  "Tiger",
+  "Meadow",
+  "Harbor",
+  "Lantern",
+  "Moss",
+  "Raven",
+  "Ocean",
+  "Ember",
+  "Wren",
+  "Acacia"
+];
+function anonymousNameFor(seed) {
+  let hash = 2166136261;
+  const text = String(seed);
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const adjective = ANON_ADJECTIVES[Math.abs(hash) % ANON_ADJECTIVES.length] ?? "Quiet";
+  const noun = ANON_NOUNS[Math.abs(hash >> 8) % ANON_NOUNS.length] ?? "Cedar";
+  const digits = String(100 + Math.abs(hash >> 16) % 900);
+  return `${adjective} ${noun} ${digits}`;
+}
+
+// apps/api/src/botAdmins.ts
+var BOT_ADMINS_LOCK2 = 0x444255424f544144n;
+async function readBotAdminsConfig(client = prisma) {
+  try {
+    if (typeof client?.$queryRaw !== "function") return { ...DEFAULT_BOT_ADMINS_CONFIG, admins: [] };
+    const rows = await client.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${BOT_ADMINS_SETTING_ID2} LIMIT 1
+    `;
+    return parseBotAdminsConfig(rows?.[0]?.config);
+  } catch (error) {
+    console.warn(`[botAdmins] Could not read bot_admins setting: ${error.message}`);
+    return { ...DEFAULT_BOT_ADMINS_CONFIG, admins: [] };
+  }
+}
+async function writeBotAdminsConfig(tx, config) {
+  await tx.$executeRaw`
+    INSERT INTO bot_menu_settings (id, config, updated_at)
+    VALUES (${BOT_ADMINS_SETTING_ID2}, ${JSON.stringify(config)}::jsonb, NOW())
+    ON CONFLICT (id) DO UPDATE
+    SET config = EXCLUDED.config, updated_at = NOW()
+  `;
+}
+async function withBotAdminsLock(work) {
+  return prisma.$transaction(async (tx) => {
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOT_ADMINS_LOCK2})`;
+    }
+    const current3 = await readBotAdminsConfig(tx);
+    return work(tx, current3);
+  });
+}
+async function botAlertRecipients(alertKind) {
+  const config = await readBotAdminsConfig();
+  return resolveBotAlertRecipients(env.ADMIN_TELEGRAM_IDS ?? [], config, alertKind);
+}
+async function botStaffAccessFor(telegramId) {
+  const config = await readBotAdminsConfig();
+  return resolveBotStaffAccess(telegramId, env.ADMIN_TELEGRAM_IDS ?? [], config);
+}
+
 // apps/api/src/adminAlerts.ts
 var CAPTION_LIMIT = 1024;
 var TEXT_LIMIT = 3500;
@@ -1435,7 +1800,7 @@ function authorLines(author) {
 function details(input) {
   const live = input.status === "published";
   const category = input.category ? `${escapeHtml(input.category.nameEn)} \xB7 ${escapeHtml(input.category.nameAm)}` : "None (shown as Other)";
-  const heading = live ? ["\u{1F4E2} <b>New confession published</b>", input.number ? `#${String(input.number).padStart(4, "0")}` : null].filter(Boolean).join(" \xB7 ") : "\u{1F4E5} <b>New confession waiting for review</b>";
+  const heading = live ? ["\u{1F4E2} <b>New confession published</b>", input.number ? `#${input.number}` : null].filter(Boolean).join(" \xB7 ") : "\u{1F4E5} <b>New confession waiting for review</b>";
   return [
     heading,
     `<b>Ref</b> <code>${reference(input.confessionId)}</code> \xB7 ${dateTime.format(input.createdAt)} (Addis Ababa)`,
@@ -1467,43 +1832,34 @@ function splitText(text, firstLimit, restLimit) {
   parts.push(rest);
   return parts;
 }
-function consoleLink(base, params) {
-  const url = new URL(base);
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return url.toString();
-}
-function writerLabel(author) {
-  if (author.telegramId > 0n) return author.username ? `@${author.username}` : author.name ?? `Telegram user ${author.telegramId}`;
-  return author.shownAs ?? "Web visitor";
-}
 function keyboard(input) {
-  const link = (params) => consoleLink(input.consoleUrl, params);
   const author = input.author;
   const authorRow = author ? [
-    // The Users page finds a Telegram account by its ID; web visitors can't be searched for.
-    ...author.telegramId > 0n ? [{ text: "\u{1F464} Author\u2019s account", url: link({ section: "users", search: String(author.telegramId) }) }] : [],
-    { text: "\u{1F4AC} Their replies", url: link({ section: "replies", user: author.userId, name: writerLabel(author) }) }
+    ...author.telegramId > 0n ? [{ text: "\u{1F464} Author\u2019s account", callback_data: `mod:usr:${author.userId}` }] : [],
+    { text: "\u{1F4AC} Their replies", callback_data: `mod:rep:${author.userId}` }
   ] : [];
-  const reports = { text: input.openReports > 0 ? `\u{1F6A9} Reports \xB7 ${input.openReports}` : "\u{1F6A9} Reports", url: link({ section: "reports" }) };
+  const reports = {
+    text: input.openReports > 0 ? `\u{1F6A9} Reports \xB7 ${input.openReports}` : "\u{1F6A9} Reports",
+    callback_data: "mod:rpts"
+  };
   if (input.status === "published") {
     return [
       [{ text: "\u{1F440} View in the app", url: miniAppPostUrl(input.number) }],
-      [{ text: "\u{1F5C2} Remove or manage in History", url: link({ section: "history" }) }],
+      [{ text: "\u{1F5D1} Remove post", callback_data: `mod:rm:${input.confessionId}` }],
       ...authorRow.length > 0 ? [authorRow] : [],
-      [reports, { text: "\u{1F4CA} Overview", url: link({ section: "overview" }) }]
+      [reports, { text: "\u{1F4CA} Overview", callback_data: "mod:ov" }]
     ];
   }
   return [
-    [{ text: "\u{1F6E1}\uFE0F Review this confession", url: link({ review: input.confessionId }) }],
     [
-      { text: "\u2705 Approve", url: link({ review: input.confessionId, reviewAction: "publish" }) },
-      { text: "\u274C Reject", url: link({ review: input.confessionId, reviewAction: "reject" }) }
+      { text: "\u2705 Approve", callback_data: `mod:pub:${input.confessionId}` },
+      { text: "\u274C Reject", callback_data: `mod:rej:${input.confessionId}` }
     ],
     ...authorRow.length > 0 ? [authorRow] : [],
-    [{ text: `\u{1F4CB} Queue \xB7 ${input.waiting}`, url: link({ section: "queue" }) }, reports],
+    [{ text: `\u{1F4CB} Queue \xB7 ${input.waiting}`, callback_data: "mod:q" }, reports],
     [
-      { text: "\u{1F4CA} Overview", url: link({ section: "overview" }) },
-      { text: "\u{1F5C2} History", url: link({ section: "history" }) }
+      { text: "\u{1F4CA} Overview", callback_data: "mod:ov" },
+      { text: "\u{1F5C2} History", callback_data: "mod:hist" }
     ]
   ];
 }
@@ -1574,7 +1930,9 @@ function noPosts() {
   return { total: 0, published: 0, rejected: 0, removed: 0, waiting: 0 };
 }
 async function alertAdminsNewConfession(input) {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients("confessions");
+  if (recipients.length === 0) return;
   try {
     const confession = await prisma.confession.findUnique({
       where: { id: input.confessionId },
@@ -1642,7 +2000,7 @@ async function alertAdminsNewConfession(input) {
       consoleUrl: env.ADMIN_URL
     });
     const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, "alerts") : null;
-    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+    for (const chatId of recipients) {
       await alertOne(chatId, messages, attachment, unreadable);
     }
   } catch (error) {
@@ -1650,7 +2008,9 @@ async function alertAdminsNewConfession(input) {
   }
 }
 async function alertAdminsCommentMedia(commentId) {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients("commentMedia");
+  if (recipients.length === 0) return;
   try {
     const comment = await prisma.comment.findUnique({
       where: { id: commentId },
@@ -1679,7 +2039,7 @@ async function alertAdminsCommentMedia(commentId) {
       return null;
     });
     const num = comment.confession.confessionNumber;
-    const postTag = num ? `#${String(num).padStart(4, "0")}` : "post";
+    const postTag = num ? `#${num}` : "post";
     const mediaTag = comment.mediaKind === "photo" ? "\u{1F4F7} Photo comment" : `\u{1F3A4} Voice comment${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ""}`;
     const author = comment.author;
     const who = !author ? "Unknown sender" : author.telegramId > 0n ? [author.telegramFirstName, author.telegramLastName].filter(Boolean).join(" ") + (author.telegramUsername ? ` (@${author.telegramUsername})` : ` (${String(author.telegramId)})`) : `Web visitor (${author.alias ?? author.id.slice(0, 8)})`;
@@ -1704,7 +2064,7 @@ ${escapeHtml(who)}${body}`;
       `comment-${comment.id.slice(0, 8)}`,
       "alerts"
     ) : null;
-    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+    for (const chatId of recipients) {
       const sent = attachment ? await attachment.send(chatId, caption, keyboard3) : "file-refused";
       if (sent === "sent" || sent === "chat-refused") continue;
       await callTelegram(
@@ -1739,7 +2099,6 @@ var COPY = {
     heading: (tag2) => `\u{1F4F0} <b>New confession</b> \xB7 <b>${tag2}</b>`,
     read: "\u{1F4D6} Read & react",
     reply: "\u{1F4AC} Reply",
-    stop: "\u{1F515} Stop these messages",
     rest: "<i>Tap \u{1F4D6} Read &amp; react to read the whole confession.</i>",
     attachment: "\u{1F4CE} <i>This confession has a photo or video. Tap \u{1F4D6} Read &amp; react to see it.</i>"
   },
@@ -1747,13 +2106,12 @@ var COPY = {
     heading: (tag2) => `\u{1F4F0} <b>\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D</b> \xB7 <b>${tag2}</b>`,
     read: "\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271",
     reply: "\u{1F4AC} \u121D\u120B\u123D \u12ED\u1235\u1321",
-    stop: "\u{1F515} \u12A5\u1290\u12DA\u1205\u1295 \u1218\u120D\u12A5\u12AD\u1276\u127D \u12EB\u1241\u1219",
     rest: "<i>\u1219\u1209\u12CD\u1295 \u1208\u121B\u1295\u1260\u1265 \xAB\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271\xBB\u1295 \u12ED\u1295\u12A9\u1362</i>",
     attachment: "\u{1F4CE} <i>\u12ED\u1205 \u121D\u1235\u1322\u122D \u134E\u1276 \u12C8\u12ED\u121D \u126A\u12F2\u12EE \u12A0\u1208\u12CD\u1362 \u1208\u121B\u12E8\u1275 \xAB\u{1F4D6} \u1208\u121B\u1295\u1260\u1265 \u12ED\u12AD\u1348\u1271\xBB\u1295 \u12ED\u1295\u12A9\u1362</i>"
   }
 };
 function tagOf(number) {
-  return `#${String(number).padStart(4, "0")}`;
+  return `#${number}`;
 }
 function shorten(text, room) {
   const hard = Math.max(1, room - 1);
@@ -1787,9 +2145,7 @@ function keyboard2(lang2, input) {
       [
         { text: copy.read, web_app: { url: miniAppPostUrl(input.number) } },
         { text: copy.reply, callback_data: `reply:${input.confessionId}` }
-      ],
-      // The bot's "alerts:off" action turns these messages off for this student.
-      [{ text: copy.stop, callback_data: "alerts:off" }]
+      ]
     ]
   };
 }
@@ -1797,8 +2153,7 @@ async function broadcastPublishedConfession(input) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
   try {
     const users = await prisma.user.findMany({
-      // Students who tapped 🔕 are left out; they still get messages about their own confessions.
-      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
+      where: { telegramId: { gt: 0n } },
       select: { telegramId: true, language: true }
     });
     const audience = users.filter((user) => user.telegramId !== input.authorTelegramId);
@@ -1874,7 +2229,7 @@ function preview(text, max = 160) {
   return flat.length > max ? `${flat.slice(0, max - 1)}\u2026` : flat;
 }
 function tag(number) {
-  return number ? `#${String(number).padStart(4, "0")}` : "your confession";
+  return number ? `#${number}` : "your confession";
 }
 async function deliver(telegramId, html, button, callbackButton) {
   if (!env.TELEGRAM_BOT_TOKEN || telegramId === null || telegramId === void 0) return false;
@@ -2074,7 +2429,9 @@ async function notifyAdminsNewSubmission(input) {
   await alertAdminsNewConfession(input);
 }
 async function notifyAdminsNewReport(input) {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients("reports");
+  if (recipients.length === 0) return;
   const note = input.details ? `
 <b>Details:</b> ${escapeHtml2(preview(input.details, 180))}` : "";
   const text = `\u{1F6A9} <b>New report received</b>
@@ -2082,7 +2439,7 @@ async function notifyAdminsNewReport(input) {
 <b>Confession:</b> ${tag(input.number)}
 <b>Reason:</b> ${escapeHtml2(input.reason)}${note}`;
   await Promise.allSettled(
-    env.ADMIN_TELEGRAM_IDS.map(
+    recipients.map(
       (id) => deliver(id, text, { label: "Review in Staff Console", url: env.ADMIN_URL })
     )
   );
@@ -2183,7 +2540,43 @@ function isAdmin(req) {
   return activeAdmin(req).then(Boolean);
 }
 function emptyTotals() {
-  return { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 };
+  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 };
+}
+var commentDislikesReady = null;
+async function ensureCommentDislikesTable() {
+  const exec = prisma.$executeRaw;
+  if (typeof exec !== "function") return;
+  if (!commentDislikesReady) {
+    commentDislikesReady = (async () => {
+      await prisma.$executeRaw`
+        CREATE TABLE IF NOT EXISTS comment_dislikes (
+          comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (comment_id, user_id)
+        )
+      `;
+      await prisma.$executeRaw`
+        CREATE INDEX IF NOT EXISTS comment_dislikes_user_id_idx ON comment_dislikes(user_id)
+      `;
+    })().catch((err) => {
+      commentDislikesReady = null;
+      throw err;
+    });
+  }
+  await commentDislikesReady;
+}
+function commentVoteTable(kind) {
+  return prisma[kind === "like" ? "commentLike" : "commentDislike"];
+}
+async function commentVoteCounts(commentId) {
+  const likesTable = commentVoteTable("like");
+  const dislikesTable = commentVoteTable("dislike");
+  const [likes, dislikes] = await Promise.all([
+    likesTable ? likesTable.count({ where: { commentId } }) : Promise.resolve(0),
+    dislikesTable ? dislikesTable.count({ where: { commentId } }) : Promise.resolve(0)
+  ]);
+  return { likes, dislikes };
 }
 async function reactionTotals(confessionIds) {
   const totals = /* @__PURE__ */ new Map();
@@ -2290,7 +2683,7 @@ var confessionRoutes = async (app) => {
         take: pageSize,
         include: {
           category: true,
-          author: { select: { id: true, alias: true } }
+          author: { select: { id: true, alias: true, gender: true } }
         }
       }),
       prisma.confession.count({ where })
@@ -2306,6 +2699,7 @@ var confessionRoutes = async (app) => {
           // Only staff get the author's account id and the moderators' notes; the console shows the notes.
           ...admin ? { authorId, moderatorNote, rejectionReason } : {},
           authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          authorGender: author?.gender === "male" || author?.gender === "female" ? author.gender : null,
           media: await mediaInfo(item.id),
           reactions: reactions.get(item.id) ?? emptyTotals(),
           comments: comments.get(item.id) ?? 0
@@ -2586,7 +2980,7 @@ var confessionRoutes = async (app) => {
     const { id } = req.params;
     const parsed = reactionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.status(400).send(errorShape("validation_error", "Pick like, dislike, haha, sad or cry."));
+      return reply.status(400).send(errorShape("validation_error", "Pick like, love, dislike, haha, sad, cry or vomit."));
     }
     const identity = identityFrom(req);
     if (!identity) {
@@ -2640,6 +3034,7 @@ var confessionRoutes = async (app) => {
       select: { id: true }
     }) : null;
     const asOf = Date.now();
+    await ensureCommentDislikesTable();
     const rows = await prisma.comment.findMany({
       where: { confessionId: id, ...VISIBLE_COMMENT, ...since ? { createdAt: { gte: new Date(since) } } : {} },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -2657,15 +3052,18 @@ var confessionRoutes = async (app) => {
         mediaMime: true,
         mediaSeconds: true,
         author: { select: { id: true, alias: true } },
-        _count: { select: { likes: true } },
-        // Whether the viewer liked each comment, in the same query.
-        ...viewer ? { likes: { where: { userId: viewer.id }, select: { userId: true } } } : {}
+        _count: { select: { likes: true, dislikes: true } },
+        // Whether the viewer liked or disliked each comment, in the same query.
+        ...viewer ? {
+          likes: { where: { userId: viewer.id }, select: { userId: true } },
+          dislikes: { where: { userId: viewer.id }, select: { userId: true } }
+        } : {}
       }
     });
     const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
-        const { author, _count, likes, asConfessor, parentId, replyToId, mediaKind: mediaKind2, mediaMime, mediaSeconds, ...publicItem } = item;
+        const { author, _count, likes, dislikes, asConfessor, parentId, replyToId, mediaKind: mediaKind2, mediaMime, mediaSeconds, ...publicItem } = item;
         return {
           ...publicItem,
           // An Author comment never carries the confessor's username.
@@ -2676,7 +3074,9 @@ var confessionRoutes = async (app) => {
           replyToId: replyToId ?? null,
           media: mediaKind2 ? { kind: mediaKind2, mime: mediaMime ?? null, seconds: mediaSeconds ?? null } : null,
           likes: _count?.likes ?? 0,
-          liked: Boolean(likes?.length)
+          dislikes: _count?.dislikes ?? 0,
+          liked: Boolean(likes?.length),
+          disliked: Boolean(dislikes?.length)
         };
       })),
       viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id),
@@ -2750,7 +3150,7 @@ var confessionRoutes = async (app) => {
     inBackground(removeCommentMedia(commentId).catch(() => void 0));
     return reply.status(204).send();
   });
-  app.put("/:id/comments/:commentId/like", async (req, reply) => {
+  const setCommentVote = async (req, reply, kind) => {
     const { id, commentId } = req.params;
     const identity = identityFrom(req);
     if (!identity) {
@@ -2767,40 +3167,60 @@ var confessionRoutes = async (app) => {
       select: { id: true, isBanned: true }
     });
     if (user.isBanned) {
-      return reply.status(403).send(errorShape("banned", "You cannot like comments right now."));
+      return reply.status(403).send(errorShape("banned", "You cannot react to comments right now."));
     }
     const comment = await prisma.comment.findFirst({
       where: { id: commentId, confessionId: id, ...VISIBLE_COMMENT },
       select: { id: true }
     });
     if (!comment) return reply.status(404).send(errorShape("not_found", "That comment is not available."));
-    if (typeof prisma.commentLike.createMany === "function") {
-      await prisma.commentLike.createMany({
+    await ensureCommentDislikesTable();
+    const opposite = commentVoteTable(kind === "like" ? "dislike" : "like");
+    const target = commentVoteTable(kind);
+    if (opposite) await opposite.deleteMany({ where: { commentId, userId: user.id } });
+    if (typeof target.createMany === "function") {
+      await target.createMany({
         data: [{ commentId, userId: user.id }],
         skipDuplicates: true
       });
     } else {
-      await prisma.commentLike.upsert({
+      await target.upsert({
         where: { commentId_userId: { commentId, userId: user.id } },
         create: { commentId, userId: user.id },
         update: {}
       });
     }
-    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: true };
-  });
-  app.delete("/:id/comments/:commentId/like", async (req, reply) => {
+    const counts = await commentVoteCounts(commentId);
+    return { ...counts, liked: kind === "like", disliked: kind === "dislike" };
+  };
+  const clearCommentVote = async (req, reply, kind) => {
     const { commentId } = req.params;
     const identity = identityFrom(req);
     if (!identity) {
       return reply.status(401).send(errorShape("unauthorized", "Reload the app and try again."));
     }
+    await ensureCommentDislikesTable();
     const user = await prisma.user.findUnique({
       where: { telegramId: identity.telegramId },
       select: { id: true }
     });
-    if (user) await prisma.commentLike.deleteMany({ where: { commentId, userId: user.id } });
-    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: false };
-  });
+    const target = commentVoteTable(kind);
+    const opposite = commentVoteTable(kind === "like" ? "dislike" : "like");
+    if (user && target) await target.deleteMany({ where: { commentId, userId: user.id } });
+    const hasOpposite = Boolean(
+      user && typeof opposite?.findFirst === "function" ? await opposite.findFirst({ where: { commentId, userId: user.id }, select: { userId: true } }) : false
+    );
+    const counts = await commentVoteCounts(commentId);
+    return {
+      ...counts,
+      liked: kind === "dislike" ? hasOpposite : false,
+      disliked: kind === "like" ? hasOpposite : false
+    };
+  };
+  app.put("/:id/comments/:commentId/like", (req, reply) => setCommentVote(req, reply, "like"));
+  app.delete("/:id/comments/:commentId/like", (req, reply) => clearCommentVote(req, reply, "like"));
+  app.put("/:id/comments/:commentId/dislike", (req, reply) => setCommentVote(req, reply, "dislike"));
+  app.delete("/:id/comments/:commentId/dislike", (req, reply) => clearCommentVote(req, reply, "dislike"));
   app.post("/:id/comments", { bodyLimit: 5 * 1024 * 1024 }, async (req, reply) => {
     const { id } = req.params;
     const parsed = commentSchema.safeParse(req.body);
@@ -2929,7 +3349,9 @@ var confessionRoutes = async (app) => {
       replyToId,
       media: decodedMedia ? { kind: decodedMedia.info.kind, mime: decodedMedia.info.mime, seconds: decodedMedia.info.seconds ?? null } : null,
       likes: 0,
-      liked: false
+      dislikes: 0,
+      liked: false,
+      disliked: false
     });
   });
   app.post("/:id/comments/:commentId/report", async (req, reply) => {
@@ -3480,140 +3902,10 @@ var analyticsRoutes = async (app) => {
 };
 
 // apps/bot/src/index.ts
+import { randomBytes } from "node:crypto";
 import { Telegraf, Markup, session } from "telegraf";
 import { resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
-
-// packages/shared/src/botMenu.ts
-var BOT_MENU_BUTTON_IDS = ["open", "write", "privacy", "help", "channel", "language"];
-var DEFAULT_BOT_MENU_CONFIG = {
-  buttons: [
-    { id: "open", enabled: true, labelEn: "\u2728 Open DBU Secret", labelAm: "\u2728 DBU Secret \u12AD\u1348\u1275" },
-    { id: "write", enabled: true, labelEn: "\u270D\uFE0F Write a confession", labelAm: "\u270D\uFE0F \u121D\u1235\u1322\u122D \u133B\u134D" },
-    { id: "privacy", enabled: true, labelEn: "\u{1F512} Privacy", labelAm: "\u{1F512} \u130D\u120B\u12CA\u1290\u1275" },
-    { id: "help", enabled: true, labelEn: "\u2753 Help", labelAm: "\u2753 \u12A5\u1308\u12DB" },
-    { id: "channel", enabled: true, labelEn: "\u{1F4E3} Channel", labelAm: "\u{1F4E3} \u127B\u1293\u120D" },
-    { id: "language", enabled: true, labelEn: "\u{1F310} \u12A0\u121B\u122D\u129B", labelAm: "\u{1F310} English" }
-  ]
-};
-function validateBotMenuConfig(value) {
-  if (!value || typeof value !== "object" || !("buttons" in value) || !Array.isArray(value.buttons)) {
-    return { ok: false, message: "Provide a list of bot menu buttons." };
-  }
-  const submitted = value.buttons;
-  if (submitted.length !== BOT_MENU_BUTTON_IDS.length) {
-    return { ok: false, message: "All six built-in buttons must be provided." };
-  }
-  const byId = /* @__PURE__ */ new Map();
-  for (const item of submitted) {
-    if (!item || typeof item !== "object") {
-      return { ok: false, message: "Each button must have an ID, enabled state, and English and Amharic labels." };
-    }
-    const button = item;
-    if (typeof button.id !== "string" || !BOT_MENU_BUTTON_IDS.includes(button.id) || typeof button.enabled !== "boolean" || typeof button.labelEn !== "string" || typeof button.labelAm !== "string") {
-      return { ok: false, message: "Each button must have a valid ID, enabled state, and English and Amharic labels." };
-    }
-    if (byId.has(button.id)) {
-      return { ok: false, message: "Button IDs must be unique." };
-    }
-    for (const [label, language] of [[button.labelEn, "English"], [button.labelAm, "Amharic"]]) {
-      if (!label.trim() || label.length > 64) {
-        return { ok: false, message: `${language} button labels must be between 1 and 64 characters.` };
-      }
-    }
-    byId.set(button.id, {
-      id: button.id,
-      enabled: button.enabled,
-      labelEn: button.labelEn.trim(),
-      labelAm: button.labelAm.trim()
-    });
-  }
-  if (!byId.get("open")?.enabled && !byId.get("write")?.enabled) {
-    return { ok: false, message: "Keep at least one primary button enabled: Open app or Write a confession." };
-  }
-  return {
-    ok: true,
-    config: { buttons: BOT_MENU_BUTTON_IDS.map((id) => byId.get(id)) }
-  };
-}
-
-// packages/shared/src/index.ts
-var ANON_ADJECTIVES = [
-  "Quiet",
-  "Amber",
-  "Gentle",
-  "Brave",
-  "Silent",
-  "Golden",
-  "Curious",
-  "Restless",
-  "Kind",
-  "Steady",
-  "Hidden",
-  "Honest",
-  "Patient",
-  "Bright",
-  "Mellow",
-  "Wandering",
-  "Thoughtful",
-  "Cheerful",
-  "Serene",
-  "Bold",
-  "Warm",
-  "Distant",
-  "Dusty",
-  "Lucky",
-  "Clever",
-  "Shy",
-  "Calm",
-  "Northern",
-  "Sunny",
-  "Humble"
-];
-var ANON_NOUNS = [
-  "Cedar",
-  "Lark",
-  "River",
-  "Wolf",
-  "Falcon",
-  "Pine",
-  "Owl",
-  "Hill",
-  "Comet",
-  "Dove",
-  "Maple",
-  "Fox",
-  "Rain",
-  "Star",
-  "Breeze",
-  "Stone",
-  "Willow",
-  "Sparrow",
-  "Dawn",
-  "Cloud",
-  "Tiger",
-  "Meadow",
-  "Harbor",
-  "Lantern",
-  "Moss",
-  "Raven",
-  "Ocean",
-  "Ember",
-  "Wren",
-  "Acacia"
-];
-function anonymousNameFor(seed) {
-  let hash = 2166136261;
-  const text = String(seed);
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const adjective = ANON_ADJECTIVES[Math.abs(hash) % ANON_ADJECTIVES.length] ?? "Quiet";
-  const noun = ANON_NOUNS[Math.abs(hash >> 8) % ANON_NOUNS.length] ?? "Cedar";
-  const digits = String(100 + Math.abs(hash >> 16) % 900);
-  return `${adjective} ${noun} ${digits}`;
-}
 
 // apps/bot/src/storage.ts
 var SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
@@ -3695,6 +3987,64 @@ function databaseStorage() {
     async release(key) {
       await prisma.botSession.deleteMany({ where: { key: claimKey(key) } });
     }
+  };
+}
+
+// apps/bot/src/botAdmins.ts
+var BOT_ADMINS_LOCK3 = 0x444255424f544144n;
+function envAdminTelegramIds() {
+  return parseEnvAdminIds(process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS);
+}
+async function readBotAdmins(client = prisma) {
+  try {
+    if (typeof client?.$queryRaw !== "function") return { ...DEFAULT_BOT_ADMINS_CONFIG, admins: [] };
+    const rows = await client.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${BOT_ADMINS_SETTING_ID2} LIMIT 1
+    `;
+    return parseBotAdminsConfig(rows?.[0]?.config);
+  } catch (error) {
+    console.warn(`[bot] Could not read bot_admins setting: ${error.message}`);
+    return { ...DEFAULT_BOT_ADMINS_CONFIG, admins: [] };
+  }
+}
+async function mutateBotAdmins(work) {
+  const run = async (tx) => {
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOT_ADMINS_LOCK3})`;
+    }
+    const current3 = await readBotAdmins(tx);
+    const outcome = await work(current3);
+    if (outcome.next && typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`
+        INSERT INTO bot_menu_settings (id, config, updated_at)
+        VALUES (${BOT_ADMINS_SETTING_ID2}, ${JSON.stringify(outcome.next)}::jsonb, NOW())
+        ON CONFLICT (id) DO UPDATE
+        SET config = EXCLUDED.config, updated_at = NOW()
+      `;
+    }
+    if (outcome.auditAction && typeof tx.auditLog?.create === "function") {
+      await tx.auditLog.create({
+        data: {
+          action: outcome.auditAction,
+          entity: "bot_admin",
+          entityId: outcome.auditEntityId ?? null
+        }
+      }).catch(() => void 0);
+    }
+    return outcome.result;
+  };
+  if (typeof prisma.$transaction === "function") {
+    return prisma.$transaction((tx) => run(tx));
+  }
+  return run(prisma);
+}
+async function getBotStaffAccess(telegramId) {
+  const envIds = envAdminTelegramIds();
+  const config = await readBotAdmins();
+  return {
+    ...resolveBotStaffAccess(telegramId, envIds, config),
+    envIds,
+    config
   };
 }
 
@@ -3790,23 +4140,12 @@ It is used to identify your posts in the app; your Telegram profile details are 
       `/start \u2014 open the welcome menu`,
       `/submit \u2014 submit a confession`,
       `/name \u2014 view your public display name`,
-      `/notifications \u2014 turn new-confession messages on or off`,
       `/privacy \u2014 read our privacy guidance`,
       `/cancel \u2014 cancel the current submission or reply`,
       // Escaped: in Telegram Markdown a bare "_" pair turns "en · /lang" into italics.
       `/lang\\_en \xB7 /lang\\_am \u2014 change language`
     ].join("\n"),
     language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
-    notifications: (on) => [
-      `*Bot notifications*`,
-      ``,
-      `About your own confessions \u2014 always on:`,
-      `\xB7 the bot confirms publication in this chat`,
-      `\xB7 when someone comments on it`,
-      ``,
-      on ? `New confessions \u2014 \u{1F514} *On*` : `New confessions \u2014 \u{1F515} *Off*`,
-      on ? `You get a message each time a confession is published.` : `You won\u2019t get a message when a confession is published.`
-    ].join("\n"),
     buttons: {
       open: "\u2728 Open DBU Secret",
       write: "\u270D\uFE0F Write a confession",
@@ -3827,9 +4166,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
       reply: "\u{1F4AC} Reply",
       viewComments: "\u{1F440} View comments",
       viewInApp: "\u{1F440} View in the app",
-      staff: "\u{1F6E1}\uFE0F Staff console",
-      alertsOff: "\u{1F515} Turn off new confessions",
-      alertsOn: "\u{1F514} Turn on new confessions"
+      staff: "\u{1F6E1}\uFE0F Staff console"
     },
     placeholders: {
       confession: "Type your confession\u2026",
@@ -3837,15 +4174,12 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 Sending\u2026",
-      alreadySent: "\u2705 Already sent",
-      alertsOff: "\u{1F515} New-confession messages turned off",
-      alertsOn: "\u{1F514} New-confession messages turned on"
+      alreadySent: "\u2705 Already sent"
     },
     commands: [
       { command: "start", description: "Welcome and main menu" },
       { command: "submit", description: "Write a confession" },
       { command: "privacy", description: "How your anonymity is protected" },
-      { command: "notifications", description: "Turn new-confession messages on or off" },
       { command: "name", description: "Your anonymous display name" },
       { command: "cancel", description: "Cancel what you are doing" },
       { command: "help", description: "All commands" }
@@ -3918,22 +4252,11 @@ It is used to identify your posts in the app; your Telegram profile details are 
       `/start \u2014 \u12E8\u1218\u130D\u1262\u12EB \u121D\u1293\u120C\u1295 \u12AD\u1348\u1275`,
       `/submit \u2014 \u121D\u1235\u1322\u122D \u12A0\u1245\u122D\u1265`,
       `/name \u2014 \u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u1205\u1295 \u1270\u1218\u120D\u12A8\u1275`,
-      `/notifications \u2014 \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u12A0\u1265\u122B \u12C8\u12ED\u121D \u12A0\u1325\u134B`,
       `/privacy \u2014 \u12E8\u130D\u120B\u12CA\u1290\u1275 \u1218\u1218\u122A\u12EB\u1295 \u12A0\u1295\u1265\u1265`,
       `/cancel \u2014 \u121B\u1245\u1228\u1262\u12EB\u1295 \u12C8\u12ED\u121D \u121D\u120B\u123D\u1295 \u1230\u122D\u12DD`,
       `/lang\\_en \xB7 /lang\\_am \u2014 \u124B\u1295\u124B \u1240\u12ED\u122D`
     ].join("\n"),
     language: (l) => l === "am" ? `\u124B\u1295\u124B\u12CD \u12C8\u12F0 \u12A0\u121B\u122D\u129B \u1270\u1240\u12ED\u122F\u120D\u1362` : `Language changed to English.`,
-    notifications: (on) => [
-      `*\u12E8\u1266\u1275 \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D*`,
-      ``,
-      `\u1235\u1208\u122B\u1235\u12CE \u121D\u1235\u1322\u122E\u127D \u2014 \u1201\u120D\u130A\u12DC \u12ED\u12F0\u122D\u1235\u12CE\u1273\u120D\u1366`,
-      `\xB7 \u1273\u1275\u121E \u1260\u12DA\u1205 \u12CD\u12ED\u12ED\u1275 \u12ED\u1228\u130B\u1308\u1325\u120D\u12CE\u1273\u120D`,
-      `\xB7 \u1260\u121D\u1235\u1322\u122D\u12CE \u120B\u12ED \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1232\u133B\u134D`,
-      ``,
-      on ? `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122E\u127D \u2014 \u{1F514} *\u1260\u122D\u1277\u120D*` : `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122E\u127D \u2014 \u{1F515} *\u1320\u134D\u1277\u120D*`,
-      on ? `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1260\u1273\u1270\u1218 \u1241\u1325\u122D \u1218\u120D\u12A5\u12AD\u1275 \u12ED\u12F0\u122D\u1235\u12CE\u1273\u120D\u1362` : `\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u1232\u1273\u1270\u121D \u1218\u120D\u12A5\u12AD\u1275 \u12A0\u12ED\u12F0\u122D\u1235\u12CE\u1275\u121D\u1362`
-    ].join("\n"),
     buttons: {
       open: "\u2728 DBU Secret \u12AD\u1348\u1275",
       write: "\u270D\uFE0F \u121D\u1235\u1322\u122D \u133B\u134D",
@@ -3954,9 +4277,7 @@ It is used to identify your posts in the app; your Telegram profile details are 
       reply: "\u{1F4AC} \u12A0\u1235\u1270\u12EB\u12E8\u1275 \u1235\u1325",
       viewComments: "\u{1F440} \u12A0\u1235\u1270\u12EB\u12E8\u1276\u127D\u1295 \u1270\u1218\u120D\u12A8\u1275",
       viewInApp: "\u{1F440} \u1260\u1218\u1270\u130D\u1260\u122A\u12EB\u12CD \u1270\u1218\u120D\u12A8\u1275",
-      staff: "\u{1F6E1}\uFE0F \u12E8\u12A0\u1235\u1270\u12F3\u12F3\u122A \u121B\u12D5\u12A8\u120D",
-      alertsOff: "\u{1F515} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB \u12A0\u1325\u134B",
-      alertsOn: "\u{1F514} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB \u12A0\u1265\u122B"
+      staff: "\u{1F6E1}\uFE0F \u12E8\u12A0\u1235\u1270\u12F3\u12F3\u122A \u121B\u12D5\u12A8\u120D"
     },
     placeholders: {
       confession: "\u121D\u1235\u1322\u122D\u12CE\u1295 \u12ED\u133B\u1349\u2026",
@@ -3964,15 +4285,12 @@ It is used to identify your posts in the app; your Telegram profile details are 
     },
     toasts: {
       sending: "\u23F3 \u1260\u1218\u120B\u12AD \u120B\u12ED\u2026",
-      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1270\u120D\u12B3\u120D",
-      alertsOff: "\u{1F515} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1320\u134D\u1270\u12CB\u120D",
-      alertsOn: "\u{1F514} \u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D \u1260\u122D\u1270\u12CB\u120D"
+      alreadySent: "\u2705 \u12A0\u1235\u1240\u12F5\u121E \u1270\u120D\u12B3\u120D"
     },
     commands: [
       { command: "start", description: "\u1218\u130D\u1262\u12EB\u1293 \u12CB\u1293 \u121D\u1293\u120C" },
       { command: "submit", description: "\u121D\u1235\u1322\u122D \u133B\u134D" },
       { command: "privacy", description: "\u1235\u121D-\u12A0\u120D\u1263\u1290\u1275\u12CE \u12A5\u1295\u12F4\u1275 \u12A5\u1295\u12F0\u121A\u1320\u1260\u1245" },
-      { command: "notifications", description: "\u12E8\u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1233\u12C8\u1242\u12EB\u12CE\u127D\u1295 \u12A0\u1265\u122B \u12C8\u12ED\u121D \u12A0\u1325\u134B" },
       { command: "name", description: "\u1260\u12ED\u134B \u12E8\u121A\u1273\u12ED \u1235\u121D\u12CE" },
       { command: "cancel", description: "\u12E8\u1300\u1218\u1229\u1275\u1295 \u1202\u12F0\u1275 \u1230\u122D\u12DD" },
       { command: "help", description: "\u1201\u1209\u121D \u1275\u12D5\u12DB\u12DE\u127D" }
@@ -3984,28 +4302,34 @@ function miniAppUrl2() {
   return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
 }
 function adminTelegramIds() {
-  return (process.env.ADMIN_TELEGRAM_IDS ?? process.env.VITE_ADMIN_IDS ?? "").split(",").map((value) => value.trim()).filter((value) => /^\d+$/.test(value));
-}
-function isStaff(ctx) {
-  return ctx.from !== void 0 && adminTelegramIds().includes(String(ctx.from.id));
+  return envAdminTelegramIds();
 }
 function adminConsoleUrl(params = {}) {
   const url = new URL(process.env.ADMIN_URL?.trim() || "https://dbu-secret-bot.vercel.app/admin");
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return url.toString();
 }
-async function staffConsole(openedFromMenu) {
-  const [waiting, openReports, autoPublish] = await Promise.all([
+function botUsernameFrom(ctx) {
+  return (ctx.botInfo?.username || process.env.TELEGRAM_BOT_USERNAME || "dbusecretbot").trim().replace(/^@+/, "");
+}
+async function staffConsole(openedFromMenu, role = "root") {
+  const [waiting, openReports, autoPublish, botAdminsConfig] = await Promise.all([
     prisma.confession.count({ where: { status: { in: ["pending", "under_review", "revision_requested"] } } }),
     prisma.report.count({ where: { status: "open" } }),
-    readAutoPublish()
+    readAutoPublish(),
+    readBotAdmins()
   ]);
+  const envIds = adminTelegramIds();
+  const activeBotAdmins = resolveBotAlertRecipients(envIds, botAdminsConfig).length;
+  const totalBotAdmins = (/* @__PURE__ */ new Set([...envIds, ...botAdminsConfig.admins.map((a) => a.telegramId)])).size;
+  const canManageBotAdmins = role === "root" || role === "admin";
   const open3 = (label, section) => Markup.button.url(label, adminConsoleUrl({ section }));
   const text = [
     "\u{1F6E1}\uFE0F *DBU Secret \xB7 Staff console*",
     "",
     `\u23F3 *${waiting}* waiting for review`,
     `\u{1F6A9} *${openReports}* open ${openReports === 1 ? "report" : "reports"}`,
+    `\u{1F451} *${activeBotAdmins}* bot ${activeBotAdmins === 1 ? "admin" : "admins"} active`,
     autoPublish ? "\u26A1 Auto-post: *On* (Telegram posts go live at once)" : "\u23F8 Auto-post: *Off* (every confession waits for approval)",
     "",
     "Choose a section to open it. Sign in first if the console asks."
@@ -4016,6 +4340,10 @@ async function staffConsole(openedFromMenu) {
     [open3("\u{1F4AC} Replies", "replies"), open3("\u{1F465} Users", "users")],
     [open3("\u{1F4E3} Broadcast", "broadcast"), open3("\u{1F518} Bot buttons", "buttons")],
     [open3("\u{1F9D1}\u200D\u{1F4BC} Staff accounts", "staff"), open3(autoPublish ? "\u26A1 Auto-post \xB7 On" : "\u23F8 Auto-post \xB7 Off", "autopost")],
+    canManageBotAdmins ? [
+      Markup.button.callback(`\u{1F451} Bot admins \xB7 ${totalBotAdmins}`, "admins:list"),
+      Markup.button.callback("\u2795 Add bot admin", "admins:add")
+    ] : [Markup.button.callback("\u{1F514} My alert settings", "admins:myalerts")],
     ...openedFromMenu ? [[Markup.button.callback(tr("en").buttons.back, "menu")]] : []
   ]);
   return { text, keyboard: keyboard3 };
@@ -4085,13 +4413,6 @@ function infoKeyboard(lang2, openedFrom) {
     Markup.button.callback(b.write, "write")
   ]]);
 }
-function alertsKeyboard(lang2, on) {
-  const b = tr(lang2).buttons;
-  return Markup.inlineKeyboard([
-    [on ? Markup.button.callback(b.alertsOff, "alerts:off:screen") : Markup.button.callback(b.alertsOn, "alerts:on:screen")],
-    [Markup.button.callback(b.menu, "menu"), Markup.button.callback(b.write, "write")]
-  ]);
-}
 function restartKeyboard(lang2) {
   const b = tr(lang2).buttons;
   return Markup.inlineKeyboard([[
@@ -4114,7 +4435,7 @@ function commentNoticeKeyboard(lang2, confession) {
   ]]);
 }
 function confessionTag(number, lang2) {
-  if (number) return `#${String(number).padStart(4, "0")}`;
+  if (number) return `#${number}`;
   return lang2 === "am" ? "\u12ED\u1205 \u121D\u1235\u1322\u122D" : "this confession";
 }
 function postingLimitOf2(error) {
@@ -4197,8 +4518,9 @@ async function ack(ctx, text, alert = false) {
   } catch {
   }
 }
-async function show(ctx, text, keyboard3, markdown = false) {
-  const extra = { ...markdown ? { parse_mode: "Markdown" } : {}, ...keyboard3 };
+async function show(ctx, text, keyboard3, parseMode = false) {
+  const mode = parseMode === true ? "Markdown" : parseMode === false ? void 0 : parseMode;
+  const extra = { ...mode ? { parse_mode: mode } : {}, ...keyboard3 };
   try {
     await ctx.editMessageText(text, extra);
   } catch (error) {
@@ -4220,17 +4542,35 @@ async function syncBotMenu(telegram) {
     console.warn(`[bot] Could not update the command list or menu button: ${error.message}`);
   }
 }
+var REJECT_REASONS = [
+  "Identifies someone",
+  "Harmful or abusive",
+  "Spam or advertising",
+  "Off-topic",
+  "Duplicate submission"
+];
+var CONFESSION_NUMBER_LOCK2 = 0x4442555345435245n;
+async function assignNextConfessionNumber(tx) {
+  if (typeof tx.$executeRaw === "function") {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CONFESSION_NUMBER_LOCK2})`;
+  }
+  const latest = await tx.confession.aggregate({
+    where: { confessionNumber: { not: null } },
+    _max: { confessionNumber: true }
+  });
+  return (latest._max.confessionNumber ?? 0) + 1;
+}
 async function notifyPollingSubscribers(token, confession) {
   try {
     const users = await prisma.user.findMany({
-      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
+      where: { telegramId: { gt: 0n } },
       select: { telegramId: true, language: true }
     });
     const audience = users.filter((user) => user.telegramId !== confession.authorTelegramId);
     if (audience.length === 0) return;
     const postUrl = new URL(process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL);
     postUrl.searchParams.set("post", String(confession.number));
-    const number = `#${String(confession.number).padStart(4, "0")}`;
+    const number = `#${confession.number}`;
     const excerpt = confession.content.trim().slice(0, 700);
     for (let index = 0; index < audience.length; index += 1) {
       const user = audience[index];
@@ -4278,29 +4618,356 @@ function createBot(token, options = {}) {
     const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
     return existing?.language === "am" ? "am" : "en";
   }
-  async function userAlerts(ctx) {
-    const existing = await prisma.user.findUnique({ where: { telegramId: ctx.from?.id ?? 0 } });
-    return { lang: existing?.language === "am" ? "am" : "en", on: existing?.notifyNewConfessions !== false };
-  }
-  async function setAlerts(ctx, on) {
-    const lang2 = await userLanguage(ctx);
-    await prisma.user.upsert({
-      where: { telegramId: ctx.from?.id ?? 0 },
-      update: { notifyNewConfessions: on },
-      create: { telegramId: ctx.from?.id ?? 0, language: lang2, notifyNewConfessions: on }
-    });
-    return lang2;
-  }
   function welcomeText(ctx, lang2) {
     return tr(lang2).welcome(anonymousNameFor(ctx.from?.id ?? 0));
   }
+  async function staffAccess(ctx) {
+    return getBotStaffAccess(ctx.from?.id);
+  }
   async function showWelcome(ctx, lang2) {
-    await ctx.reply(welcomeText(ctx, lang2), { parse_mode: "Markdown", ...await mainMenu(lang2, isStaff(ctx)) });
+    const access = await staffAccess(ctx);
+    await ctx.reply(welcomeText(ctx, lang2), { parse_mode: "Markdown", ...await mainMenu(lang2, access.isStaff) });
   }
   async function startWriting(ctx, lang2) {
     ctx.session.reply = void 0;
+    ctx.session.addBotAdmin = void 0;
     ctx.session.submit = { language: lang2 };
     await ctx.reply(tr(lang2).submitPrompt, Markup.forceReply().placeholder(tr(lang2).placeholders.confession));
+  }
+  const inviteStore = storage.sessions;
+  function alertSummaryIcons(alerts) {
+    const parts = [];
+    if (alerts.confessions) parts.push("\u{1F4DD}");
+    if (alerts.reports) parts.push("\u{1F6A9}");
+    if (alerts.commentMedia) parts.push("\u{1F4F7}");
+    return parts.length > 0 ? parts.join("") : "\u{1F515}";
+  }
+  function formatDisplayName(from) {
+    const full = [from.first_name, from.last_name].filter(Boolean).join(" ").trim();
+    if (full) return full.slice(0, 64);
+    if (from.username) return `@${from.username}`.slice(0, 64);
+    return `Admin ${from.id}`;
+  }
+  async function renderBotAdminsList(callerRole) {
+    const envIds = adminTelegramIds();
+    const config = await readBotAdmins();
+    const activeCount = resolveBotAlertRecipients(envIds, config).length;
+    const lines = [
+      "\u{1F451} <b>Bot Admins &amp; Support Team</b>",
+      `<i>${activeCount} active ${activeCount === 1 ? "admin" : "admins"} receiving Telegram alerts</i>`,
+      "",
+      "<b>Root admins (server env)</b>"
+    ];
+    if (envIds.length === 0) {
+      lines.push("\xB7 <i>None configured in ADMIN_TELEGRAM_IDS</i>");
+    } else {
+      for (const id of envIds) {
+        lines.push(`\xB7 \u{1F512} <code>${escapeHtml3(id)}</code> \xB7 Root`);
+      }
+    }
+    lines.push("", `<b>Added bot admins (${config.admins.length}/${BOT_ADMIN_MAX})</b>`);
+    if (config.admins.length === 0) {
+      lines.push("\xB7 <i>No added bot admins yet. Tap \u201CAdd bot admin\u201D or create an invite link below.</i>");
+    } else {
+      for (const admin of config.admins) {
+        const statusDot = admin.isActive ? "\u{1F7E2}" : "\u23F8";
+        const roleWord = admin.role === "admin" ? "Admin" : "Moderator";
+        const handle = admin.username ? ` (@${escapeHtml3(admin.username)})` : "";
+        lines.push(
+          `\xB7 ${statusDot} <b>${escapeHtml3(admin.label)}</b>${handle} \xB7 <code>${escapeHtml3(admin.telegramId)}</code> \xB7 ${roleWord} \xB7 ${alertSummaryIcons(admin.alerts)}`
+        );
+      }
+    }
+    const rows = [
+      [
+        Markup.button.callback("\u2795 Add bot admin", "admins:add"),
+        Markup.button.callback("\u{1F517} Invite link", "admins:invite")
+      ]
+    ];
+    for (const admin of config.admins.slice(0, 20)) {
+      const canManage = callerRole === "root" || admin.role === "moderator";
+      if (!canManage) continue;
+      const dot = admin.isActive ? "\u{1F7E2}" : "\u23F8";
+      const roleIcon = admin.role === "admin" ? "\u{1F451}" : "\u{1F6E1}\uFE0F";
+      const shortLabel = Array.from(admin.label).slice(0, 18).join("");
+      rows.push([
+        Markup.button.callback(`${dot} ${roleIcon} ${shortLabel}`, `admins:view:${admin.telegramId}`)
+      ]);
+    }
+    rows.push([
+      Markup.button.callback("\u{1F514} My alerts", "admins:myalerts"),
+      Markup.button.callback("\u25C0\uFE0F Back to console", "admin")
+    ]);
+    return { text: lines.join("\n"), keyboard: Markup.inlineKeyboard(rows) };
+  }
+  function renderBotAdminDetail(callerRole, admin) {
+    const roleLabel = admin.role === "admin" ? "\u{1F451} Bot Admin" : "\u{1F6E1}\uFE0F Support Moderator";
+    const statusLabel = admin.isActive ? "\u{1F7E2} Active" : "\u23F8 Paused";
+    const lines = [
+      `<b>${escapeHtml3(admin.label)}</b>`,
+      admin.username ? `@${escapeHtml3(admin.username)} \xB7 <code>${escapeHtml3(admin.telegramId)}</code>` : `ID: <code>${escapeHtml3(admin.telegramId)}</code>`,
+      "",
+      `<b>Role:</b> ${roleLabel}`,
+      `<b>Status:</b> ${statusLabel}`,
+      `<b>Alerts:</b> \u{1F4DD} Confessions ${admin.alerts.confessions ? "On" : "Off"} \xB7 \u{1F6A9} Reports ${admin.alerts.reports ? "On" : "Off"} \xB7 \u{1F4F7} Media ${admin.alerts.commentMedia ? "On" : "Off"}`,
+      admin.addedBy ? `<b>Added by:</b> ${escapeHtml3(admin.addedBy)}` : ""
+    ].filter(Boolean);
+    const rows = [
+      [
+        Markup.button.callback(admin.isActive ? "\u23F8 Pause admin" : "\u25B6\uFE0F Activate admin", `admins:toggle:${admin.telegramId}`),
+        ...callerRole === "root" ? [Markup.button.callback(admin.role === "admin" ? "\u{1F6E1}\uFE0F Set Moderator" : "\u{1F451} Set Admin", `admins:role:${admin.telegramId}`)] : []
+      ],
+      [
+        Markup.button.callback(`\u{1F4DD} Confessions: ${admin.alerts.confessions ? "On" : "Off"}`, `admins:alert:${admin.telegramId}:confessions`),
+        Markup.button.callback(`\u{1F6A9} Reports: ${admin.alerts.reports ? "On" : "Off"}`, `admins:alert:${admin.telegramId}:reports`)
+      ],
+      [
+        Markup.button.callback(`\u{1F4F7} Comment media: ${admin.alerts.commentMedia ? "On" : "Off"}`, `admins:alert:${admin.telegramId}:commentMedia`)
+      ],
+      [
+        Markup.button.callback("\u{1F514} Send test alert", `admins:test:${admin.telegramId}`)
+      ],
+      [
+        Markup.button.callback("\u{1F5D1} Remove admin", `admins:remove:${admin.telegramId}`),
+        Markup.button.callback("\u25C0\uFE0F All admins", "admins:list")
+      ]
+    ];
+    return { text: lines.join("\n"), keyboard: Markup.inlineKeyboard(rows) };
+  }
+  function renderMyAlerts(access) {
+    if (access.role === "root") {
+      return {
+        text: [
+          "\u{1F514} <b>My Bot Alerts</b>",
+          "",
+          "<b>Role:</b> \u{1F512} Root Admin (server configuration)",
+          "Root admins always receive all confession, report, and comment-media alerts."
+        ].join("\n"),
+        keyboard: Markup.inlineKeyboard([[Markup.button.callback("\u25C0\uFE0F Back to console", "admin")]])
+      };
+    }
+    const admin = access.record;
+    const lines = [
+      "\u{1F514} <b>My Bot Alerts</b>",
+      "",
+      `<b>Role:</b> ${admin.role === "admin" ? "\u{1F451} Bot Admin" : "\u{1F6E1}\uFE0F Support Moderator"}`,
+      `<b>New confessions:</b> ${admin.alerts.confessions ? "\u{1F7E2} On" : "\u{1F515} Off"}`,
+      `<b>Open reports:</b> ${admin.alerts.reports ? "\u{1F7E2} On" : "\u{1F515} Off"}`,
+      `<b>Photo &amp; voice comments:</b> ${admin.alerts.commentMedia ? "\u{1F7E2} On" : "\u{1F515} Off"}`
+    ];
+    const keyboard3 = Markup.inlineKeyboard([
+      [
+        Markup.button.callback(`\u{1F4DD} Confessions: ${admin.alerts.confessions ? "On" : "Off"}`, "admins:myalert:confessions"),
+        Markup.button.callback(`\u{1F6A9} Reports: ${admin.alerts.reports ? "On" : "Off"}`, "admins:myalert:reports")
+      ],
+      [Markup.button.callback(`\u{1F4F7} Comment media: ${admin.alerts.commentMedia ? "On" : "Off"}`, "admins:myalert:commentMedia")],
+      [Markup.button.callback("\u25C0\uFE0F Back to console", "admin")]
+    ]);
+    return { text: lines.join("\n"), keyboard: keyboard3 };
+  }
+  async function saveNewBotAdmin(input) {
+    return mutateBotAdmins((current3) => {
+      const existingIndex = current3.admins.findIndex((item) => item.telegramId === input.telegramId);
+      if (existingIndex !== -1) {
+        const existing = current3.admins[existingIndex];
+        const updated = {
+          ...existing,
+          label: input.label || existing.label,
+          username: input.username ?? existing.username,
+          role: input.role,
+          isActive: true
+        };
+        return {
+          next: { admins: current3.admins.map((item, idx) => idx === existingIndex ? updated : item) },
+          auditAction: "update_bot_admin",
+          auditEntityId: input.telegramId,
+          result: { status: "updated", record: updated }
+        };
+      }
+      if (current3.admins.length >= BOT_ADMIN_MAX) {
+        return { result: { status: "limit_reached" } };
+      }
+      const created = {
+        telegramId: input.telegramId,
+        label: input.label,
+        username: input.username,
+        role: input.role,
+        isActive: true,
+        alerts: { confessions: true, reports: true, commentMedia: true },
+        addedBy: input.addedBy,
+        addedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      return {
+        next: { admins: [...current3.admins, created] },
+        auditAction: "create_bot_admin",
+        auditEntityId: input.telegramId,
+        result: { status: "created", record: created }
+      };
+    });
+  }
+  async function resolveCandidateFromMessage(ctx, rawText) {
+    const msg = ctx.message;
+    const forwardedUser = msg?.forward_from ?? (msg?.forward_origin?.type === "user" ? msg.forward_origin.sender_user : void 0);
+    if (forwardedUser && typeof forwardedUser.id === "number") {
+      if (forwardedUser.is_bot) {
+        return { ok: false, message: "Bots cannot be added as admins. Send a human user ID or @username instead." };
+      }
+      const telegramId = normalizeTelegramId(forwardedUser.id);
+      if (!telegramId) return { ok: false, message: "Could not read a valid Telegram ID from that forwarded message." };
+      return {
+        ok: true,
+        telegramId,
+        label: formatDisplayName(forwardedUser),
+        username: normalizeTelegramUsername(forwardedUser.username)
+      };
+    }
+    if (msg?.forward_origin?.type === "hidden_user") {
+      return {
+        ok: false,
+        message: "That user hides their forwarded account ID in Telegram privacy settings. Send their numeric Telegram ID or share a \u{1F517} Invite link instead."
+      };
+    }
+    if (msg?.contact && typeof msg.contact.user_id === "number") {
+      const telegramId = normalizeTelegramId(msg.contact.user_id);
+      if (!telegramId) return { ok: false, message: "That contact is not linked to a Telegram account." };
+      return {
+        ok: true,
+        telegramId,
+        label: formatDisplayName({
+          id: telegramId,
+          first_name: msg.contact.first_name,
+          last_name: msg.contact.last_name
+        }),
+        username: null
+      };
+    }
+    const trimmed = (rawText ?? "").trim();
+    if (!trimmed) {
+      return { ok: false, message: "Send a numeric Telegram ID, a @username, or forward a message from the person you want to add." };
+    }
+    const numeric = normalizeTelegramId(trimmed);
+    if (numeric) {
+      let username = null;
+      let label = "";
+      const existing = await prisma.user.findUnique({
+        where: { telegramId: BigInt(numeric) },
+        select: { telegramUsername: true, telegramFirstName: true, telegramLastName: true }
+      }).catch(() => null);
+      if (existing) {
+        username = normalizeTelegramUsername(existing.telegramUsername);
+        label = [existing.telegramFirstName, existing.telegramLastName].filter(Boolean).join(" ").trim();
+      }
+      if (!label || !username) {
+        const chat = await ctx.telegram.getChat(numeric).catch(() => null);
+        if (chat && chat.type === "private") {
+          username = username ?? normalizeTelegramUsername(chat.username);
+          if (!label) {
+            label = [chat.first_name, chat.last_name].filter(Boolean).join(" ").trim();
+          }
+        }
+      }
+      return {
+        ok: true,
+        telegramId: numeric,
+        label: label || (username ? `@${username}` : `Admin ${numeric}`),
+        username
+      };
+    }
+    const uname = normalizeTelegramUsername(trimmed);
+    if (uname) {
+      const user = await prisma.user.findFirst({
+        where: { telegramId: { gt: 0n }, telegramUsername: { equals: uname, mode: "insensitive" } },
+        select: { telegramId: true, telegramUsername: true, telegramFirstName: true, telegramLastName: true }
+      }).catch(() => null);
+      if (!user) {
+        return {
+          ok: false,
+          message: `No user with @${uname} has opened the bot yet. Send their numeric Telegram ID or create a \u{1F517} Invite link instead.`
+        };
+      }
+      const telegramId = String(user.telegramId);
+      const resolvedUname = normalizeTelegramUsername(user.telegramUsername) ?? uname;
+      const label = [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ").trim() || `@${resolvedUname}`;
+      return { ok: true, telegramId, label, username: resolvedUname };
+    }
+    return { ok: false, message: "Enter a valid numeric Telegram ID (e.g. 123456789) or @username." };
+  }
+  async function handleAdminCandidate(ctx, rawText) {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      ctx.session.addBotAdmin = void 0;
+      return;
+    }
+    const candidate = await resolveCandidateFromMessage(ctx, rawText);
+    if (!candidate.ok) {
+      await ctx.reply(
+        `\u26A0\uFE0F ${candidate.message}
+
+Try again or send /cancel to stop.`,
+        Markup.inlineKeyboard([
+          [Markup.button.callback("\u{1F517} Create invite link instead", "admins:invite")],
+          [Markup.button.callback("\u2716\uFE0F Cancel", "admins:cancel")]
+        ])
+      );
+      return;
+    }
+    if (access.envIds.includes(candidate.telegramId)) {
+      ctx.session.addBotAdmin = void 0;
+      await ctx.reply(
+        `\u{1F512} <code>${escapeHtml3(candidate.telegramId)}</code> is already a Root Admin in the server environment.`,
+        {
+          parse_mode: "HTML",
+          ...Markup.inlineKeyboard([[Markup.button.callback("\u{1F451} Bot admins", "admins:list")]])
+        }
+      );
+      return;
+    }
+    const existing = access.config.admins.find((item) => item.telegramId === candidate.telegramId);
+    if (existing) {
+      ctx.session.addBotAdmin = void 0;
+      const canManage = access.role === "root" || existing.role === "moderator";
+      await ctx.reply(
+        `\u2139\uFE0F <b>${escapeHtml3(existing.label)}</b> (<code>${escapeHtml3(existing.telegramId)}</code>) is already listed as <b>${existing.role === "admin" ? "Admin" : "Moderator"}</b>.`,
+        {
+          parse_mode: "HTML",
+          ...Markup.inlineKeyboard([
+            ...canManage ? [[Markup.button.callback("\u2699\uFE0F Manage this admin", `admins:view:${existing.telegramId}`)]] : [],
+            [Markup.button.callback("\u{1F451} Bot admins", "admins:list")]
+          ])
+        }
+      );
+      return;
+    }
+    ctx.session.addBotAdmin = {
+      step: "await_role",
+      target: {
+        telegramId: candidate.telegramId,
+        label: candidate.label,
+        username: candidate.username
+      }
+    };
+    const roleButtons = access.role === "root" ? [
+      Markup.button.callback("\u{1F451} Add as Admin", "admins:confirm:admin"),
+      Markup.button.callback("\u{1F6E1}\uFE0F Add as Moderator", "admins:confirm:moderator")
+    ] : [Markup.button.callback("\u{1F6E1}\uFE0F Add as Moderator", "admins:confirm:moderator")];
+    await ctx.reply(
+      [
+        "\u{1F464} <b>Confirm new bot admin</b>",
+        "",
+        `<b>Name:</b> ${escapeHtml3(candidate.label)}`,
+        candidate.username ? `<b>Username:</b> @${escapeHtml3(candidate.username)}` : "",
+        `<b>Telegram ID:</b> <code>${escapeHtml3(candidate.telegramId)}</code>`,
+        "",
+        "Choose the access level to grant:"
+      ].filter(Boolean).join("\n"),
+      {
+        parse_mode: "HTML",
+        ...Markup.inlineKeyboard([
+          roleButtons,
+          [Markup.button.callback("\u2716\uFE0F Cancel", "admins:cancel")]
+        ])
+      }
+    );
   }
   async function submitDraft(ctx, slugFromButton) {
     const state = ctx.session.submit;
@@ -4379,26 +5046,506 @@ function createBot(token, options = {}) {
       create: { telegramId: ctx.from.id, language: ctx.from.language_code?.startsWith("am") ? "am" : "en" }
     });
     const lang2 = user.language === "am" ? "am" : "en";
+    const startPayload = ("startPayload" in ctx && typeof ctx.startPayload === "string" ? ctx.startPayload : "") || (ctx.message && "text" in ctx.message ? ctx.message.text.trim().split(/\s+/)[1] ?? "" : "");
+    if (startPayload.startsWith("adm_")) {
+      const token2 = startPayload.slice(4).trim();
+      const invite = token2 ? await inviteStore.get(`admin-invite:${token2}`) : void 0;
+      if (!invite || invite.role !== "admin" && invite.role !== "moderator") {
+        await ctx.reply("\u26A0\uFE0F This admin invite link is invalid or has expired. Ask a Root/Bot Admin for a new one.");
+        await showWelcome(ctx, lang2);
+        return;
+      }
+      const claimed = await storage.claim(`invite:${token2}`, 24 * 60 * 60 * 1e3);
+      if (!claimed) {
+        await ctx.reply("\u26A0\uFE0F This admin invite link has already been used.");
+        await showWelcome(ctx, lang2);
+        return;
+      }
+      const myId = normalizeTelegramId(ctx.from.id);
+      const currentAccess = await staffAccess(ctx);
+      await inviteStore.delete(`admin-invite:${token2}`).catch(() => void 0);
+      if (currentAccess.role === "root") {
+        await ctx.reply("\u{1F512} You are already a Root Admin on this bot.");
+        const staff2 = await staffConsole(false, "root");
+        await ctx.reply(staff2.text, { parse_mode: "Markdown", ...staff2.keyboard });
+        return;
+      }
+      if (!myId) {
+        await showWelcome(ctx, lang2);
+        return;
+      }
+      const displayName = formatDisplayName(ctx.from);
+      const uname = normalizeTelegramUsername(ctx.from.username);
+      const saved = await saveNewBotAdmin({
+        telegramId: myId,
+        label: invite.label?.trim() || displayName,
+        username: uname,
+        role: invite.role,
+        addedBy: invite.createdBy ?? "invite"
+      });
+      if (saved.status === "limit_reached") {
+        await ctx.reply("\u26A0\uFE0F The maximum number of bot admins has been reached. Contact a Root Admin.");
+        await showWelcome(ctx, lang2);
+        return;
+      }
+      const roleWord = saved.record.role === "admin" ? "Bot Admin" : "Support Moderator";
+      if (invite.createdByTelegramId && invite.createdByTelegramId !== myId) {
+        await ctx.telegram.sendMessage(
+          invite.createdByTelegramId,
+          `\u2705 <b>${escapeHtml3(displayName)}</b>${uname ? ` (@${escapeHtml3(uname)})` : ""} accepted your invite and is now a <b>${roleWord}</b>.`,
+          { parse_mode: "HTML" }
+        ).catch(() => void 0);
+      }
+      await ctx.reply(
+        `\u2705 <b>Welcome to the DBU Secret staff team!</b>
+
+You now have <b>${roleWord}</b> access and will receive moderation alerts here. Use /admin anytime to open the Staff Console.`,
+        { parse_mode: "HTML" }
+      );
+      const staff = await staffConsole(false, saved.record.role);
+      await ctx.reply(staff.text, { parse_mode: "Markdown", ...staff.keyboard });
+      return;
+    }
     await showWelcome(ctx, lang2);
   });
   bot.command("menu", async (ctx) => {
+    ctx.session.addBotAdmin = void 0;
     const lang2 = await userLanguage(ctx);
     await showWelcome(ctx, lang2);
   });
   bot.command("admin", async (ctx) => {
-    if (!isStaff(ctx)) {
+    ctx.session.addBotAdmin = void 0;
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) {
       const lang2 = await userLanguage(ctx);
       await ctx.reply(tr(lang2).help, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
       return;
     }
-    const staff = await staffConsole(false);
+    const staff = await staffConsole(false, access.role);
     await ctx.reply(staff.text, { parse_mode: "Markdown", ...staff.keyboard });
+  });
+  bot.command("admins", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) {
+      const lang2 = await userLanguage(ctx);
+      await ctx.reply(tr(lang2).help, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
+      return;
+    }
+    if (access.role !== "root" && access.role !== "admin") {
+      const screen2 = renderMyAlerts(access);
+      await ctx.reply(screen2.text, { parse_mode: "HTML", ...screen2.keyboard });
+      return;
+    }
+    const screen = await renderBotAdminsList(access.role);
+    await ctx.reply(screen.text, { parse_mode: "HTML", ...screen.keyboard });
+  });
+  bot.command("addadmin", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      const lang2 = await userLanguage(ctx);
+      await ctx.reply(tr(lang2).help, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
+      return;
+    }
+    ctx.session.submit = void 0;
+    ctx.session.reply = void 0;
+    ctx.session.addBotAdmin = { step: "await_target" };
+    const quickInviteRow = access.role === "root" ? [
+      Markup.button.callback("\u{1F517} 1-Tap Invite (Admin)", "admins:invite:admin"),
+      Markup.button.callback("\u{1F517} 1-Tap Invite (Mod)", "admins:invite:moderator")
+    ] : [Markup.button.callback("\u{1F517} 1-Tap Invite (Moderator)", "admins:invite:moderator")];
+    await ctx.reply(
+      [
+        "\u2795 <b>Add a Bot Admin</b>",
+        "",
+        "Send one of the following:",
+        "\u2022 Their numeric <b>Telegram ID</b> (e.g. <code>123456789</code>)",
+        "\u2022 Their <b>@username</b> (if they have already opened this bot)",
+        "\u2022 Or <b>forward any message</b> / share a <b>contact</b> from them here",
+        "",
+        "<i>Or tap a 1-Tap Invite button below if you don\u2019t know their ID.</i>"
+      ].join("\n"),
+      {
+        parse_mode: "HTML",
+        ...Markup.inlineKeyboard([
+          quickInviteRow,
+          [Markup.button.callback("\u2716\uFE0F Cancel", "admins:cancel")]
+        ])
+      }
+    );
   });
   bot.action("admin", async (ctx) => {
     await ack(ctx);
-    if (!isStaff(ctx)) return;
-    const staff = await staffConsole(true);
+    ctx.session.addBotAdmin = void 0;
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) return;
+    const staff = await staffConsole(true, access.role);
     await show(ctx, staff.text, staff.keyboard, true);
+  });
+  bot.action("admins:list", async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) return;
+    if (access.role !== "root" && access.role !== "admin") {
+      const screen2 = renderMyAlerts(access);
+      await show(ctx, screen2.text, screen2.keyboard, "HTML");
+      return;
+    }
+    const screen = await renderBotAdminsList(access.role);
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action("admins:add", async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") return;
+    ctx.session.submit = void 0;
+    ctx.session.reply = void 0;
+    ctx.session.addBotAdmin = { step: "await_target" };
+    const quickInviteRow = access.role === "root" ? [
+      Markup.button.callback("\u{1F517} 1-Tap Invite (Admin)", "admins:invite:admin"),
+      Markup.button.callback("\u{1F517} 1-Tap Invite (Mod)", "admins:invite:moderator")
+    ] : [Markup.button.callback("\u{1F517} 1-Tap Invite (Moderator)", "admins:invite:moderator")];
+    await ctx.reply(
+      [
+        "\u2795 <b>Add a Bot Admin</b>",
+        "",
+        "Send one of the following:",
+        "\u2022 Their numeric <b>Telegram ID</b> (e.g. <code>123456789</code>)",
+        "\u2022 Their <b>@username</b> (if they have already opened this bot)",
+        "\u2022 Or <b>forward any message</b> / share a <b>contact</b> from them here",
+        "",
+        "<i>Or tap a 1-Tap Invite button below if you don\u2019t know their ID.</i>"
+      ].join("\n"),
+      {
+        parse_mode: "HTML",
+        ...Markup.inlineKeyboard([
+          quickInviteRow,
+          [Markup.button.callback("\u2716\uFE0F Cancel", "admins:cancel")]
+        ])
+      }
+    );
+  });
+  bot.action("admins:cancel", async (ctx) => {
+    await ack(ctx, "Cancelled");
+    ctx.session.addBotAdmin = void 0;
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") return;
+    const screen = await renderBotAdminsList(access.role);
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action(/^admins:confirm:(admin|moderator)$/, async (ctx) => {
+    const requestedRole = ctx.match[1];
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    if (requestedRole === "admin" && access.role !== "root") {
+      await ack(ctx, "Only Root Admins can grant full Admin access.", true);
+      return;
+    }
+    const pending = ctx.session.addBotAdmin;
+    if (!pending || pending.step !== "await_role" || !pending.target) {
+      await ack(ctx, "This add-admin prompt expired.", true);
+      const screen = await renderBotAdminsList(access.role);
+      await show(ctx, screen.text, screen.keyboard, "HTML");
+      return;
+    }
+    const addedBy = ctx.from ? formatDisplayName(ctx.from) : "admin";
+    const saved = await saveNewBotAdmin({
+      telegramId: pending.target.telegramId,
+      label: pending.target.label,
+      username: pending.target.username,
+      role: requestedRole,
+      addedBy
+    });
+    ctx.session.addBotAdmin = void 0;
+    if (saved.status === "limit_reached") {
+      await ack(ctx, `Limit of ${BOT_ADMIN_MAX} bot admins reached.`, true);
+      return;
+    }
+    await ack(ctx, "Bot admin added");
+    const roleWord = requestedRole === "admin" ? "Bot Admin" : "Support Moderator";
+    let notified = false;
+    try {
+      await ctx.telegram.sendMessage(
+        saved.record.telegramId,
+        `\u{1F6E1}\uFE0F <b>You have been added as a ${roleWord}</b> on DBU Secret by ${escapeHtml3(addedBy)}.
+
+Send /admin or tap the button below to open the Staff Console.`,
+        {
+          parse_mode: "HTML",
+          ...Markup.inlineKeyboard([[Markup.button.callback("\u{1F6E1}\uFE0F Open Staff console", "admin")]])
+        }
+      );
+      notified = true;
+    } catch {
+      notified = false;
+    }
+    await show(
+      ctx,
+      [
+        `\u2705 <b>${escapeHtml3(saved.record.label)}</b> added as <b>${roleWord}</b>`,
+        `ID: <code>${escapeHtml3(saved.record.telegramId)}</code>`,
+        notified ? "\u{1F4E9} A welcome message was sent to them in Telegram." : "\u2139\uFE0F They have not started the bot yet \u2014 tell them to press Start in the bot to receive alerts."
+      ].join("\n"),
+      Markup.inlineKeyboard([
+        [
+          Markup.button.callback("\u2699\uFE0F Configure alerts", `admins:view:${saved.record.telegramId}`),
+          Markup.button.callback("\u{1F451} All bot admins", "admins:list")
+        ]
+      ]),
+      "HTML"
+    );
+  });
+  bot.action("admins:invite", async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") return;
+    const buttons = access.role === "root" ? [
+      [Markup.button.callback("\u{1F451} Invite as Bot Admin", "admins:invite:admin")],
+      [Markup.button.callback("\u{1F6E1}\uFE0F Invite as Support Moderator", "admins:invite:moderator")]
+    ] : [[Markup.button.callback("\u{1F6E1}\uFE0F Invite as Support Moderator", "admins:invite:moderator")]];
+    buttons.push([Markup.button.callback("\u25C0\uFE0F Back", "admins:list")]);
+    await show(
+      ctx,
+      [
+        "\u{1F517} <b>Create a One-Time Admin Invite Link</b>",
+        "",
+        "Share the generated link with the person you want to add. As soon as they open it and tap Start, they will be added automatically with their Telegram account.",
+        "",
+        "Choose the role for this invite:"
+      ].join("\n"),
+      Markup.inlineKeyboard(buttons),
+      "HTML"
+    );
+  });
+  bot.action(/^admins:invite:(admin|moderator)$/, async (ctx) => {
+    const role = ctx.match[1];
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    if (role === "admin" && access.role !== "root") {
+      await ack(ctx, "Only Root Admins can create Admin invites.", true);
+      return;
+    }
+    const token2 = randomBytes(16).toString("base64url");
+    const createdBy = ctx.from ? formatDisplayName(ctx.from) : "admin";
+    await inviteStore.set(`admin-invite:${token2}`, {
+      role,
+      createdBy,
+      createdByTelegramId: ctx.from ? String(ctx.from.id) : null,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    await ack(ctx, "Invite link created");
+    const link = `https://t.me/${botUsernameFrom(ctx)}?start=adm_${token2}`;
+    const roleWord = role === "admin" ? "\u{1F451} Bot Admin" : "\u{1F6E1}\uFE0F Support Moderator";
+    await show(
+      ctx,
+      [
+        "\u{1F517} <b>One-Time Invite Link Ready</b>",
+        "",
+        `<b>Role:</b> ${roleWord}`,
+        "<b>Expires in:</b> 24 hours (single use)",
+        "",
+        `<code>${escapeHtml3(link)}</code>`,
+        "",
+        "Forward or send this link to the new staff member. When they open it and tap <b>Start</b>, they will join automatically."
+      ].join("\n"),
+      Markup.inlineKeyboard([
+        [Markup.button.url("\u2197\uFE0F Test / Open link", link)],
+        [Markup.button.callback("\u{1F451} Back to Bot admins", "admins:list")]
+      ]),
+      "HTML"
+    );
+  });
+  bot.action(/^admins:view:(\d{1,19})$/, async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") return;
+    const targetId = ctx.match[1];
+    const target = access.config.admins.find((item) => item.telegramId === targetId);
+    if (!target) {
+      const screen = await renderBotAdminsList(access.role);
+      await show(ctx, screen.text, screen.keyboard, "HTML");
+      return;
+    }
+    if (access.role !== "root" && target.role === "admin") {
+      const screen = await renderBotAdminsList(access.role);
+      await show(ctx, screen.text, screen.keyboard, "HTML");
+      return;
+    }
+    const detail = renderBotAdminDetail(access.role, target);
+    await show(ctx, detail.text, detail.keyboard, "HTML");
+  });
+  bot.action(/^admins:toggle:(\d{1,19})$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const targetId = ctx.match[1];
+    const updated = await mutateBotAdmins((current3) => {
+      const target = current3.admins.find((item) => item.telegramId === targetId);
+      if (!target || access.role !== "root" && target.role === "admin") {
+        return { result: null };
+      }
+      const nextItem = { ...target, isActive: !target.isActive };
+      return {
+        next: { admins: current3.admins.map((item) => item.telegramId === targetId ? nextItem : item) },
+        auditAction: nextItem.isActive ? "activate_bot_admin" : "deactivate_bot_admin",
+        auditEntityId: targetId,
+        result: nextItem
+      };
+    });
+    if (!updated) {
+      await ack(ctx, "Not allowed or not found.", true);
+      return;
+    }
+    await ack(ctx, updated.isActive ? "Admin activated" : "Admin paused");
+    const detail = renderBotAdminDetail(access.role, updated);
+    await show(ctx, detail.text, detail.keyboard, "HTML");
+  });
+  bot.action(/^admins:role:(\d{1,19})$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root") {
+      await ack(ctx, "Root Admins only.", true);
+      return;
+    }
+    const targetId = ctx.match[1];
+    const updated = await mutateBotAdmins((current3) => {
+      const target = current3.admins.find((item) => item.telegramId === targetId);
+      if (!target) return { result: null };
+      const nextRole = target.role === "admin" ? "moderator" : "admin";
+      const nextItem = { ...target, role: nextRole };
+      return {
+        next: { admins: current3.admins.map((item) => item.telegramId === targetId ? nextItem : item) },
+        auditAction: "update_bot_admin",
+        auditEntityId: targetId,
+        result: nextItem
+      };
+    });
+    if (!updated) {
+      await ack(ctx, "Admin not found.", true);
+      return;
+    }
+    await ack(ctx, `Role set to ${updated.role}`);
+    const detail = renderBotAdminDetail(access.role, updated);
+    await show(ctx, detail.text, detail.keyboard, "HTML");
+  });
+  bot.action(/^admins:alert:(\d{1,19}):(confessions|reports|commentMedia)$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const targetId = ctx.match[1];
+    const kind = ctx.match[2];
+    const updated = await mutateBotAdmins((current3) => {
+      const target = current3.admins.find((item) => item.telegramId === targetId);
+      if (!target || access.role !== "root" && target.role === "admin") {
+        return { result: null };
+      }
+      const nextItem = {
+        ...target,
+        alerts: { ...target.alerts, [kind]: !target.alerts[kind] }
+      };
+      return {
+        next: { admins: current3.admins.map((item) => item.telegramId === targetId ? nextItem : item) },
+        auditAction: "update_bot_admin",
+        auditEntityId: targetId,
+        result: nextItem
+      };
+    });
+    if (!updated) {
+      await ack(ctx, "Not allowed or not found.", true);
+      return;
+    }
+    await ack(ctx, "Alert preference updated");
+    const detail = renderBotAdminDetail(access.role, updated);
+    await show(ctx, detail.text, detail.keyboard, "HTML");
+  });
+  bot.action(/^admins:remove:(\d{1,19})$/, async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") return;
+    const targetId = ctx.match[1];
+    const target = access.config.admins.find((item) => item.telegramId === targetId);
+    if (!target || access.role !== "root" && target.role === "admin") return;
+    await show(
+      ctx,
+      `\u{1F5D1} <b>Remove ${escapeHtml3(target.label)}?</b>
+
+ID: <code>${escapeHtml3(target.telegramId)}</code>
+They will immediately lose bot staff access and alerts.`,
+      Markup.inlineKeyboard([
+        [
+          Markup.button.callback("\u2705 Yes, remove", `admins:remove_yes:${target.telegramId}`),
+          Markup.button.callback("\u25C0\uFE0F Cancel", `admins:view:${target.telegramId}`)
+        ]
+      ]),
+      "HTML"
+    );
+  });
+  bot.action(/^admins:remove_yes:(\d{1,19})$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const targetId = ctx.match[1];
+    const removed = await mutateBotAdmins((current3) => {
+      const target = current3.admins.find((item) => item.telegramId === targetId);
+      if (!target || access.role !== "root" && target.role === "admin") {
+        return { result: false };
+      }
+      return {
+        next: { admins: current3.admins.filter((item) => item.telegramId !== targetId) },
+        auditAction: "remove_bot_admin",
+        auditEntityId: targetId,
+        result: true
+      };
+    });
+    if (!removed) {
+      await ack(ctx, "Not allowed or already removed.", true);
+      return;
+    }
+    await ack(ctx, "Bot admin removed");
+    const screen = await renderBotAdminsList(access.role);
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action("admins:myalerts", async (ctx) => {
+    await ack(ctx);
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) return;
+    const screen = renderMyAlerts(access);
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action(/^admins:myalert:(confessions|reports|commentMedia)$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role || access.role === "root" || !access.record) {
+      await ack(ctx, "Root alerts are always on.");
+      return;
+    }
+    const kind = ctx.match[1];
+    const myId = access.record.telegramId;
+    const updated = await mutateBotAdmins((current3) => {
+      const me = current3.admins.find((item) => item.telegramId === myId);
+      if (!me) return { result: null };
+      const nextItem = {
+        ...me,
+        alerts: { ...me.alerts, [kind]: !me.alerts[kind] }
+      };
+      return {
+        next: { admins: current3.admins.map((item) => item.telegramId === myId ? nextItem : item) },
+        result: nextItem
+      };
+    });
+    if (!updated) return;
+    await ack(ctx, "Updated");
+    const screen = renderMyAlerts({ ...access, record: updated });
+    await show(ctx, screen.text, screen.keyboard, "HTML");
   });
   bot.command("help", async (ctx) => {
     const lang2 = await userLanguage(ctx);
@@ -4416,16 +5563,19 @@ function createBot(token, options = {}) {
     const lang2 = await userLanguage(ctx);
     await ctx.reply(tr(lang2).privacy, { parse_mode: "Markdown", ...infoKeyboard(lang2, "command") });
   });
-  bot.command("notifications", async (ctx) => {
-    const { lang: lang2, on } = await userAlerts(ctx);
-    await ctx.reply(tr(lang2).notifications(on), { parse_mode: "Markdown", ...alertsKeyboard(lang2, on) });
-  });
   bot.command("cancel", async (ctx) => {
     const lang2 = await userLanguage(ctx);
     const cancellingReply = Boolean(ctx.session.reply);
+    const cancellingAdmin = Boolean(ctx.session.addBotAdmin);
     ctx.session.submit = void 0;
     ctx.session.reply = void 0;
-    if (cancellingReply) {
+    ctx.session.addBotAdmin = void 0;
+    if (cancellingAdmin) {
+      await ctx.reply(
+        "Admin setup cancelled.",
+        Markup.inlineKeyboard([[Markup.button.callback("\u{1F451} Bot admins", "admins:list")]])
+      );
+    } else if (cancellingReply) {
       await ctx.reply(tr(lang2).replyCancelled, Markup.inlineKeyboard([[Markup.button.callback(tr(lang2).buttons.menu, "menu")]]));
     } else {
       await ctx.reply(tr(lang2).cancelled, restartKeyboard(lang2));
@@ -4454,8 +5604,10 @@ function createBot(token, options = {}) {
   });
   bot.action("menu", async (ctx) => {
     await ack(ctx);
+    ctx.session.addBotAdmin = void 0;
     const lang2 = await userLanguage(ctx);
-    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2, isStaff(ctx)), true);
+    const access = await staffAccess(ctx);
+    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2, access.isStaff), true);
   });
   bot.action("privacy", async (ctx) => {
     await ack(ctx);
@@ -4475,18 +5627,763 @@ function createBot(token, options = {}) {
       create: { telegramId: ctx.from?.id ?? 0, language: lang2 }
     });
     await ack(ctx, tr(lang2).language(lang2));
-    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2, isStaff(ctx)), true);
+    const access = await staffAccess(ctx);
+    await show(ctx, welcomeText(ctx, lang2), await mainMenu(lang2, access.isStaff), true);
   });
-  bot.action("alerts:off", async (ctx) => {
-    const lang2 = await setAlerts(ctx, false);
-    await ack(ctx, tr(lang2).toasts.alertsOff);
-    await ctx.reply(tr(lang2).notifications(false), { parse_mode: "Markdown", ...alertsKeyboard(lang2, false) });
+  bot.action(/^admins:test:(\d{1,19})$/, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const targetId = ctx.match[1];
+    const target = access.config.admins.find((item) => item.telegramId === targetId);
+    if (!target || access.role !== "root" && target.role === "admin") {
+      await ack(ctx, "Not allowed or not found.", true);
+      return;
+    }
+    const sender = ctx.from ? formatDisplayName(ctx.from) : "Admin";
+    try {
+      await ctx.telegram.sendMessage(
+        target.telegramId,
+        `\u{1F514} <b>Test admin alert</b>
+
+Hi ${escapeHtml3(target.label)}, ${escapeHtml3(sender)} verified that your Telegram bot admin alerts are working!`,
+        {
+          parse_mode: "HTML",
+          ...Markup.inlineKeyboard([[Markup.button.callback("\u{1F6E1}\uFE0F Open Staff console", "admin")]])
+        }
+      );
+      await ack(ctx, "\u2705 Test alert delivered to their Telegram!");
+    } catch {
+      await ack(ctx, "\u26A0\uFE0F Could not deliver \u2014 ask them to press Start in this bot first.", true);
+    }
   });
-  bot.action(/^alerts:(on|off):screen$/, async (ctx) => {
-    const on = ctx.match[1] === "on";
-    const lang2 = await setAlerts(ctx, on);
-    await ack(ctx, on ? tr(lang2).toasts.alertsOn : tr(lang2).toasts.alertsOff);
-    await show(ctx, tr(lang2).notifications(on), alertsKeyboard(lang2, on), true);
+  function pendingAlertMarkup(confessionId, authorId, waiting, openReports) {
+    return {
+      inline_keyboard: [
+        [
+          Markup.button.callback("\u2705 Approve", `mod:pub:${confessionId}`),
+          Markup.button.callback("\u274C Reject", `mod:rej:${confessionId}`)
+        ],
+        ...authorId ? [[
+          Markup.button.callback("\u{1F464} Author\u2019s account", `mod:usr:${authorId}`),
+          Markup.button.callback("\u{1F4AC} Their replies", `mod:rep:${authorId}`)
+        ]] : [],
+        [
+          Markup.button.callback(`\u{1F4CB} Queue \xB7 ${waiting}`, "mod:q"),
+          Markup.button.callback(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "mod:rpts")
+        ],
+        [
+          Markup.button.callback("\u{1F4CA} Overview", "mod:ov"),
+          Markup.button.callback("\u{1F5C2} History", "mod:hist")
+        ]
+      ]
+    };
+  }
+  function publishedAlertMarkup(confessionId, number, authorId, openReports) {
+    return {
+      inline_keyboard: [
+        [Markup.button.url(`\u2705 Approved \xB7 #${number} \xB7 View`, miniAppPostUrl2(number))],
+        [Markup.button.callback("\u{1F5D1} Remove post", `mod:rm:${confessionId}`)],
+        ...authorId ? [[
+          Markup.button.callback("\u{1F464} Author\u2019s account", `mod:usr:${authorId}`),
+          Markup.button.callback("\u{1F4AC} Their replies", `mod:rep:${authorId}`)
+        ]] : [],
+        [
+          Markup.button.callback(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "mod:rpts"),
+          Markup.button.callback("\u{1F4CA} Overview", "mod:ov")
+        ]
+      ]
+    };
+  }
+  async function notifyAuthorStandalone(input) {
+    if (!input.telegramId || input.telegramId <= 0n) return;
+    const isAm = input.language === "am";
+    const postTag = input.number ? `#${input.number}` : isAm ? "\u121D\u1235\u1322\u122D\u12CE" : "your confession";
+    let text = "";
+    if (input.action === "publish") {
+      text = isAm ? `\u2705 <b>\u1273\u1275\u121F\u120D</b> \u2014 ${postTag} \u12A0\u1201\u1295 \u1260DBU Secret \u120B\u12ED \u12ED\u1273\u12EB\u120D\u1362` : `\u2705 <b>Published</b> \u2014 ${postTag} is now live on DBU Secret.`;
+    } else if (input.action === "reject") {
+      const reasonLine = input.reason ? `
+
+<b>${isAm ? "\u121D\u12AD\u1295\u12EB\u1275" : "Reason"}:</b> ${escapeHtml3(input.reason)}` : "";
+      text = isAm ? `\u274C <b>\u12CD\u12F5\u1245 \u1270\u12F0\u122D\u1313\u120D</b> \u2014 ${postTag} \u120A\u1273\u1270\u121D \u12A0\u120D\u127B\u1208\u121D\u1362${reasonLine}` : `\u274C <b>Not published</b> \u2014 ${postTag} was not published.${reasonLine}`;
+    } else {
+      text = isAm ? `\u270F\uFE0F <b>\u121B\u1235\u1270\u12AB\u12A8\u12EB \u12EB\u1235\u1348\u120D\u130B\u120D</b> \u2014 \u12A5\u1263\u12AD\u12CE ${postTag}\u1295 \u12A0\u1235\u1270\u12AB\u12AD\u1208\u12CD \u1260 /submit \u12A5\u1295\u12F0\u1308\u1293 \u12ED\u120B\u12A9\u1362` : `\u270F\uFE0F <b>Revision requested</b> \u2014 Please edit and resubmit using /submit.`;
+    }
+    const extra = input.action === "publish" && input.number ? { parse_mode: "HTML", ...Markup.inlineKeyboard([[Markup.button.webApp(isAm ? "\u{1F440} \u1260\u1218\u1270\u130D\u1260\u122A\u12EB\u12CD \u1270\u1218\u120D\u12A8\u1275" : "\u{1F440} View in the app", miniAppPostUrl2(input.number))]]) } : { parse_mode: "HTML" };
+    await bot.telegram.sendMessage(String(input.telegramId), text, extra).catch(() => void 0);
+  }
+  async function buildQueueScreen() {
+    const items = await prisma.confession.findMany({
+      where: { status: { in: ["pending", "under_review", "revision_requested"] } },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+      select: {
+        id: true,
+        content: true,
+        language: true,
+        status: true,
+        createdAt: true,
+        authorId: true,
+        category: { select: { nameEn: true } }
+      }
+    });
+    if (items.length === 0) {
+      return {
+        text: "\u2705 <b>Moderation queue is clear!</b>\n\nNo confessions are waiting for review right now.",
+        keyboard: Markup.inlineKeyboard([
+          [Markup.button.callback("\u{1F504} Refresh", "mod:q"), Markup.button.callback("\u2716\uFE0F Close", "mod:close")]
+        ])
+      };
+    }
+    const first = items[0];
+    const excerpt = escapeHtml3(Array.from(first.content.trim()).slice(0, 600).join(""));
+    const more = Array.from(first.content.trim()).length > 600 ? "\u2026" : "";
+    const text = [
+      `\u{1F4CB} <b>Review Queue</b> \xB7 ${items.length} waiting`,
+      `<b>Ref</b> <code>${first.id.slice(0, 6).toUpperCase()}</code> \xB7 ${escapeHtml3(first.category?.nameEn ?? "Other")} \xB7 ${first.language.toUpperCase()}`,
+      "",
+      `<blockquote>${excerpt}${more}</blockquote>`
+    ].join("\n");
+    const keyboard3 = Markup.inlineKeyboard([
+      [
+        Markup.button.callback("\u2705 Approve", `mod:pub:${first.id}`),
+        Markup.button.callback("\u274C Reject", `mod:rej:${first.id}`)
+      ],
+      ...first.authorId ? [[Markup.button.callback("\u{1F464} Author\u2019s account", `mod:usr:${first.authorId}`)]] : [],
+      [
+        Markup.button.callback("\u{1F504} Refresh", "mod:q"),
+        Markup.button.callback("\u2716\uFE0F Close", "mod:close")
+      ]
+    ]);
+    return { text, keyboard: keyboard3 };
+  }
+  async function buildReportsScreen() {
+    const reports = await prisma.report.findMany({
+      where: { status: "open" },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+      select: {
+        id: true,
+        reason: true,
+        details: true,
+        confession: { select: { id: true, confessionNumber: true, content: true } }
+      }
+    });
+    if (reports.length === 0) {
+      return {
+        text: "\u2705 <b>No open reports!</b>\n\nAll community reports have been handled.",
+        keyboard: Markup.inlineKeyboard([
+          [Markup.button.callback("\u{1F504} Refresh", "mod:rpts"), Markup.button.callback("\u2716\uFE0F Close", "mod:close")]
+        ])
+      };
+    }
+    const first = reports[0];
+    const tag2 = first.confession.confessionNumber ? `#${first.confession.confessionNumber}` : "Post";
+    const excerpt = escapeHtml3(Array.from(first.confession.content.trim()).slice(0, 400).join(""));
+    const text = [
+      `\u{1F6A9} <b>Open Reports</b> \xB7 ${reports.length} open`,
+      `<b>Post:</b> ${tag2} \xB7 <b>Reason:</b> ${escapeHtml3(first.reason)}`,
+      first.details ? `<b>Details:</b> ${escapeHtml3(first.details.slice(0, 200))}` : "",
+      "",
+      `<blockquote>${excerpt}</blockquote>`
+    ].filter(Boolean).join("\n");
+    const keyboard3 = Markup.inlineKeyboard([
+      [
+        Markup.button.callback("\u2705 Dismiss report", `mod:rdis:${first.id}`),
+        Markup.button.callback("\u{1F5D1} Remove post", `mod:rrm:${first.id}`)
+      ],
+      [
+        Markup.button.callback("\u{1F504} Refresh", "mod:rpts"),
+        Markup.button.callback("\u2716\uFE0F Close", "mod:close")
+      ]
+    ]);
+    return { text, keyboard: keyboard3 };
+  }
+  async function buildOverviewScreen(role) {
+    const [waiting, published, rejected, openReports, telegramUsers, autoPublish, adminsConfig] = await Promise.all([
+      prisma.confession.count({ where: { status: { in: ["pending", "under_review", "revision_requested"] } } }),
+      prisma.confession.count({ where: { status: "published" } }),
+      prisma.confession.count({ where: { status: "rejected" } }),
+      prisma.report.count({ where: { status: "open" } }),
+      prisma.user.count({ where: { telegramId: { gt: 0n } } }),
+      readAutoPublish(),
+      readBotAdmins()
+    ]);
+    const activeAdmins = resolveBotAlertRecipients(adminTelegramIds(), adminsConfig).length;
+    const canToggleAutoPost = role === "root" || role === "admin";
+    const text = [
+      "\u{1F4CA} <b>DBU Secret \xB7 Live Overview</b>",
+      "",
+      `\u23F3 <b>Waiting for review:</b> ${waiting}`,
+      `\u2705 <b>Published:</b> ${published}`,
+      `\u274C <b>Rejected:</b> ${rejected}`,
+      `\u{1F6A9} <b>Open reports:</b> ${openReports}`,
+      `\u{1F465} <b>Telegram users:</b> ${telegramUsers}`,
+      `\u{1F451} <b>Active bot admins:</b> ${activeAdmins}`,
+      autoPublish ? "\u26A1 <b>Auto-post:</b> On (live immediately)" : "\u23F8 <b>Auto-post:</b> Off (requires approval)"
+    ].join("\n");
+    const keyboard3 = Markup.inlineKeyboard([
+      ...canToggleAutoPost ? [[Markup.button.callback(autoPublish ? "\u23F8 Turn Auto-post Off" : "\u26A1 Turn Auto-post On", "mod:autopost")]] : [],
+      [
+        Markup.button.callback(`\u{1F4CB} Queue \xB7 ${waiting}`, "mod:q"),
+        Markup.button.callback(openReports > 0 ? `\u{1F6A9} Reports \xB7 ${openReports}` : "\u{1F6A9} Reports", "mod:rpts")
+      ],
+      [
+        Markup.button.callback("\u{1F504} Refresh", "mod:ov"),
+        Markup.button.callback("\u2716\uFE0F Close", "mod:close")
+      ]
+    ]);
+    return { text, keyboard: keyboard3 };
+  }
+  bot.action("mod:noop", async (ctx) => {
+    await ack(ctx);
+  });
+  bot.action("mod:close", async (ctx) => {
+    await ack(ctx);
+    await ctx.deleteMessage().catch(() => void 0);
+  });
+  bot.action(/^mod:pub:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        confessionNumber: true,
+        content: true,
+        authorId: true,
+        category: { select: { nameEn: true, nameAm: true } },
+        author: { select: { telegramId: true, language: true } }
+      }
+    });
+    if (!confession) {
+      await ack(ctx, "Confession not found.", true);
+      return;
+    }
+    if (confession.status === "removed") {
+      await ack(ctx, "This confession was already removed.", true);
+      return;
+    }
+    const openReports = await prisma.report.count({ where: { confessionId: id, status: "open" } }).catch(() => 0);
+    if (confession.status === "published" && confession.confessionNumber) {
+      await ack(ctx, `Already published as #${confession.confessionNumber}.`);
+      await ctx.editMessageReplyMarkup(
+        publishedAlertMarkup(id, confession.confessionNumber, confession.authorId, openReports)
+      ).catch(() => void 0);
+      return;
+    }
+    let assignedNumber = confession.confessionNumber;
+    const runPublish = async (tx) => {
+      const nextNum = assignedNumber ?? await assignNextConfessionNumber(tx);
+      assignedNumber = nextNum;
+      await tx.confession.update({
+        where: { id },
+        data: { status: "published", confessionNumber: nextNum, rejectionReason: null }
+      });
+      if (typeof tx.auditLog?.create === "function") {
+        await tx.auditLog.create({
+          data: { action: "publish_confession_from_telegram", entity: "confession", entityId: id }
+        }).catch(() => void 0);
+      }
+    };
+    if (typeof prisma.$transaction === "function") {
+      await prisma.$transaction((tx) => runPublish(tx));
+    } else {
+      await runPublish(prisma);
+    }
+    if (!assignedNumber) {
+      await ack(ctx, "Could not assign confession number.", true);
+      return;
+    }
+    if (options.onConfessionDecision) {
+      try {
+        await options.onConfessionDecision({
+          confessionId: id,
+          action: "publish",
+          number: assignedNumber,
+          content: confession.content,
+          categoryEn: confession.category?.nameEn ?? null,
+          categoryAm: confession.category?.nameAm ?? null,
+          authorTelegramId: confession.author?.telegramId ?? null,
+          authorLanguage: confession.author?.language ?? null
+        });
+      } catch (error) {
+        console.warn(`[bot] Could not deliver publication decision notifications: ${error.message}`);
+      }
+    } else {
+      await notifyAuthorStandalone({
+        telegramId: confession.author?.telegramId ?? null,
+        language: confession.author?.language ?? null,
+        action: "publish",
+        number: assignedNumber
+      });
+      if (confession.author) {
+        await notifyPollingSubscribers(token, {
+          confessionId: id,
+          number: assignedNumber,
+          content: confession.content,
+          categoryEn: confession.category?.nameEn ?? null,
+          categoryAm: confession.category?.nameAm ?? null,
+          authorTelegramId: confession.author.telegramId
+        });
+      }
+    }
+    await ack(ctx, `\u2705 Approved & published as #${assignedNumber}!`);
+    await ctx.editMessageReplyMarkup(
+      publishedAlertMarkup(id, assignedNumber, confession.authorId, openReports)
+    ).catch(() => void 0);
+  });
+  bot.action(/^mod:rej:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    await ack(ctx);
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: [
+        [
+          Markup.button.callback("\u{1F464} Identifies someone", `mod:rejr:${id}:0`),
+          Markup.button.callback("\u{1F6AB} Harmful / abusive", `mod:rejr:${id}:1`)
+        ],
+        [
+          Markup.button.callback("\u{1F4E2} Spam / ads", `mod:rejr:${id}:2`),
+          Markup.button.callback("\u{1F4CC} Off-topic", `mod:rejr:${id}:3`)
+        ],
+        [
+          Markup.button.callback("\u267B\uFE0F Duplicate", `mod:rejr:${id}:4`),
+          Markup.button.callback("\u270F\uFE0F Request revision", `mod:rev:${id}`)
+        ],
+        [Markup.button.callback("\u25C0\uFE0F Back", `mod:back:${id}`)]
+      ]
+    }).catch(() => void 0);
+  });
+  bot.action(/^mod:rejr:([0-9a-f-]{36}):([0-4])$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    const reason = REJECT_REASONS[Number(ctx.match[2])] ?? "Rule violation";
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        confessionNumber: true,
+        content: true,
+        category: { select: { nameEn: true, nameAm: true } },
+        author: { select: { telegramId: true, language: true } }
+      }
+    });
+    if (!confession) {
+      await ack(ctx, "Confession not found.", true);
+      return;
+    }
+    if (confession.status === "published" || confession.status === "removed") {
+      await ack(ctx, "Already handled.", true);
+      return;
+    }
+    await prisma.confession.update({
+      where: { id },
+      data: { status: "rejected", rejectionReason: reason }
+    });
+    if (typeof prisma.auditLog?.create === "function") {
+      await prisma.auditLog.create({
+        data: { action: "reject_confession_from_telegram", entity: "confession", entityId: id }
+      }).catch(() => void 0);
+    }
+    if (options.onConfessionDecision) {
+      try {
+        await options.onConfessionDecision({
+          confessionId: id,
+          action: "reject",
+          number: confession.confessionNumber,
+          reason,
+          content: confession.content,
+          categoryEn: confession.category?.nameEn ?? null,
+          categoryAm: confession.category?.nameAm ?? null,
+          authorTelegramId: confession.author?.telegramId ?? null,
+          authorLanguage: confession.author?.language ?? null
+        });
+      } catch {
+      }
+    } else {
+      await notifyAuthorStandalone({
+        telegramId: confession.author?.telegramId ?? null,
+        language: confession.author?.language ?? null,
+        action: "reject",
+        number: confession.confessionNumber,
+        reason
+      });
+    }
+    await ack(ctx, `\u274C Rejected: ${reason}`);
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: [
+        [Markup.button.callback(`\u274C Rejected \xB7 ${reason}`, "mod:noop")],
+        [
+          Markup.button.callback("\u2705 Approve instead", `mod:pub:${id}`),
+          Markup.button.callback("\u{1F4CB} Queue", "mod:q")
+        ]
+      ]
+    }).catch(() => void 0);
+  });
+  bot.action(/^mod:rev:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    const confession = await prisma.confession.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        confessionNumber: true,
+        content: true,
+        category: { select: { nameEn: true, nameAm: true } },
+        author: { select: { telegramId: true, language: true } }
+      }
+    });
+    if (!confession || confession.status === "published" || confession.status === "removed") {
+      await ack(ctx, "Cannot request revision now.", true);
+      return;
+    }
+    await prisma.confession.update({
+      where: { id },
+      data: { status: "revision_requested" }
+    });
+    if (typeof prisma.auditLog?.create === "function") {
+      await prisma.auditLog.create({
+        data: { action: "request_revision_from_telegram", entity: "confession", entityId: id }
+      }).catch(() => void 0);
+    }
+    if (options.onConfessionDecision) {
+      try {
+        await options.onConfessionDecision({
+          confessionId: id,
+          action: "revise",
+          number: confession.confessionNumber,
+          content: confession.content,
+          categoryEn: confession.category?.nameEn ?? null,
+          categoryAm: confession.category?.nameAm ?? null,
+          authorTelegramId: confession.author?.telegramId ?? null,
+          authorLanguage: confession.author?.language ?? null
+        });
+      } catch {
+      }
+    } else {
+      await notifyAuthorStandalone({
+        telegramId: confession.author?.telegramId ?? null,
+        language: confession.author?.language ?? null,
+        action: "revise",
+        number: confession.confessionNumber
+      });
+    }
+    await ack(ctx, "\u270F\uFE0F Revision requested");
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: [
+        [Markup.button.callback("\u270F\uFE0F Revision requested", "mod:noop")],
+        [Markup.button.callback("\u2705 Approve", `mod:pub:${id}`), Markup.button.callback("\u{1F4CB} Queue", "mod:q")]
+      ]
+    }).catch(() => void 0);
+  });
+  bot.action(/^mod:back:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    await ack(ctx);
+    const [confession, waiting, openReports] = await Promise.all([
+      prisma.confession.findUnique({ where: { id }, select: { status: true, confessionNumber: true, authorId: true } }),
+      prisma.confession.count({ where: { status: { in: ["pending", "under_review", "revision_requested"] } } }),
+      prisma.report.count({ where: { status: "open" } })
+    ]);
+    if (!confession) return;
+    if (confession.status === "published" && confession.confessionNumber) {
+      await ctx.editMessageReplyMarkup(
+        publishedAlertMarkup(id, confession.confessionNumber, confession.authorId, openReports)
+      ).catch(() => void 0);
+      return;
+    }
+    await ctx.editMessageReplyMarkup(
+      pendingAlertMarkup(id, confession.authorId, waiting, openReports)
+    ).catch(() => void 0);
+  });
+  bot.action(/^mod:rm:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const id = ctx.match[1];
+    await prisma.confession.update({ where: { id }, data: { status: "removed" } });
+    await prisma.report.updateMany({
+      where: { confessionId: id, status: { in: ["open", "reviewing"] } },
+      data: { status: "resolved", resolvedAt: /* @__PURE__ */ new Date() }
+    }).catch(() => void 0);
+    if (typeof prisma.auditLog?.create === "function") {
+      await prisma.auditLog.create({
+        data: { action: "remove_confession_from_telegram", entity: "confession", entityId: id }
+      }).catch(() => void 0);
+    }
+    await ack(ctx, "\u{1F5D1} Post removed");
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: [[Markup.button.callback("\u{1F5D1} Removed", "mod:noop"), Markup.button.callback("\u{1F4CB} Queue", "mod:q")]]
+    }).catch(() => void 0);
+  });
+  bot.action(/^mod:usr:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    if (access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const userId = ctx.match[1];
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        alias: true,
+        telegramId: true,
+        telegramUsername: true,
+        telegramFirstName: true,
+        telegramLastName: true,
+        language: true,
+        isBanned: true,
+        createdAt: true,
+        _count: { select: { confessions: true, comments: true } }
+      }
+    });
+    if (!user) {
+      await ack(ctx, "User not found.", true);
+      return;
+    }
+    await ack(ctx);
+    const name = [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ") || "Unknown";
+    const tg = user.telegramId > 0n;
+    const text = [
+      "\u{1F464} <b>Author Account</b>",
+      "",
+      `<b>Public alias:</b> ${escapeHtml3(user.alias ?? "Not set")}`,
+      tg ? `<b>Telegram:</b> ${escapeHtml3(name)}${user.telegramUsername ? ` (@${escapeHtml3(user.telegramUsername)})` : ""}` : "<b>Kind:</b> Web visitor",
+      tg ? `<b>Telegram ID:</b> <code>${String(user.telegramId)}</code>` : "",
+      `<b>Status:</b> ${user.isBanned ? "\u26D4 Banned" : "\u{1F7E2} Active"} \xB7 <b>Language:</b> ${user.language.toUpperCase()}`,
+      `<b>Activity:</b> ${user._count.confessions} confessions \xB7 ${user._count.comments} replies`
+    ].filter(Boolean).join("\n");
+    await ctx.reply(text, {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        [
+          Markup.button.callback(user.isBanned ? "\u2705 Unban user" : "\u{1F6AB} Ban user", `mod:ban:${user.id}`),
+          Markup.button.callback("\u{1F4AC} Their replies", `mod:rep:${user.id}`)
+        ],
+        [Markup.button.callback("\u2716\uFE0F Close", "mod:close")]
+      ])
+    });
+  });
+  bot.action(/^mod:ban:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const userId = ctx.match[1];
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, isBanned: true } });
+    if (!user) {
+      await ack(ctx, "User not found.", true);
+      return;
+    }
+    const nextBanned = !user.isBanned;
+    await prisma.user.update({ where: { id: userId }, data: { isBanned: nextBanned } });
+    if (typeof prisma.auditLog?.create === "function") {
+      await prisma.auditLog.create({
+        data: { action: nextBanned ? "ban_user" : "unban_user", entity: "user", entityId: userId }
+      }).catch(() => void 0);
+    }
+    await ack(ctx, nextBanned ? "\u{1F6AB} User banned" : "\u2705 User unbanned");
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: [
+        [
+          Markup.button.callback(nextBanned ? "\u2705 Unban user" : "\u{1F6AB} Ban user", `mod:ban:${user.id}`),
+          Markup.button.callback("\u{1F4AC} Their replies", `mod:rep:${user.id}`)
+        ],
+        [Markup.button.callback("\u2716\uFE0F Close", "mod:close")]
+      ]
+    }).catch(() => void 0);
+  });
+  bot.action(/^mod:rep:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const userId = ctx.match[1];
+    const comments = await prisma.comment.findMany({
+      where: { authorId: userId, status: "published" },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: {
+        id: true,
+        content: true,
+        confession: { select: { confessionNumber: true } }
+      }
+    });
+    await ack(ctx);
+    if (comments.length === 0) {
+      await ctx.reply(
+        "\u{1F4AC} <b>No visible replies from this user.</b>",
+        { parse_mode: "HTML", ...Markup.inlineKeyboard([[Markup.button.callback("\u2716\uFE0F Close", "mod:close")]]) }
+      );
+      return;
+    }
+    const lines = ["\u{1F4AC} <b>Recent Replies by Author</b>", ""];
+    const rows = [];
+    for (const [idx, c] of comments.entries()) {
+      const postTag = c.confession.confessionNumber ? `#${c.confession.confessionNumber}` : "Post";
+      const previewText = escapeHtml3(Array.from(c.content.trim()).slice(0, 110).join(""));
+      lines.push(`${idx + 1}. <b>${postTag}</b>: ${previewText}`);
+      rows.push([Markup.button.callback(`\u{1F5D1} Remove reply #${idx + 1}`, `mod:crm:${c.id}`)]);
+    }
+    rows.push([Markup.button.callback("\u2716\uFE0F Close", "mod:close")]);
+    await ctx.reply(lines.join("\n"), { parse_mode: "HTML", ...Markup.inlineKeyboard(rows) });
+  });
+  bot.action(/^mod:crm:([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const commentId = ctx.match[1];
+    await prisma.comment.update({ where: { id: commentId }, data: { status: "removed" } });
+    if (typeof prisma.auditLog?.create === "function") {
+      await prisma.auditLog.create({
+        data: { action: "remove_comment_from_telegram", entity: "comment", entityId: commentId }
+      }).catch(() => void 0);
+    }
+    await ack(ctx, "\u{1F5D1} Reply removed");
+  });
+  bot.action("mod:q", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    await ack(ctx);
+    const screen = await buildQueueScreen();
+    await ctx.reply(screen.text, { parse_mode: "HTML", ...screen.keyboard });
+  });
+  bot.action("mod:rpts", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    await ack(ctx);
+    const screen = await buildReportsScreen();
+    await ctx.reply(screen.text, { parse_mode: "HTML", ...screen.keyboard });
+  });
+  bot.action(/^mod:(rdis|rrm):([0-9a-f-]{36})$/i, async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    const action = ctx.match[1];
+    const reportId = ctx.match[2];
+    const report = await prisma.report.findUnique({ where: { id: reportId }, select: { id: true, confessionId: true } });
+    if (!report) {
+      await ack(ctx, "Report not found.", true);
+      return;
+    }
+    if (action === "rrm") {
+      await prisma.confession.update({ where: { id: report.confessionId }, data: { status: "removed" } });
+      await prisma.report.updateMany({
+        where: { confessionId: report.confessionId, status: { in: ["open", "reviewing"] } },
+        data: { status: "resolved", resolvedAt: /* @__PURE__ */ new Date() }
+      });
+      await ack(ctx, "\u{1F5D1} Post removed & report resolved");
+    } else {
+      await prisma.report.update({ where: { id: reportId }, data: { status: "dismissed", resolvedAt: /* @__PURE__ */ new Date() } });
+      await ack(ctx, "\u2705 Report dismissed");
+    }
+    const screen = await buildReportsScreen();
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action("mod:ov", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || !access.role) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    await ack(ctx);
+    const screen = await buildOverviewScreen(access.role);
+    await ctx.reply(screen.text, { parse_mode: "HTML", ...screen.keyboard });
+  });
+  bot.action("mod:autopost", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff || access.role !== "root" && access.role !== "admin") {
+      await ack(ctx, "Admins only.", true);
+      return;
+    }
+    const nextValue = !await readAutoPublish();
+    await prisma.$executeRaw`
+      INSERT INTO bot_menu_settings (id, config, updated_at)
+      VALUES ('publishing', ${JSON.stringify({ autoPublish: nextValue })}::jsonb, NOW())
+      ON CONFLICT (id) DO UPDATE
+      SET config = EXCLUDED.config, updated_at = NOW()
+    `;
+    await ack(ctx, nextValue ? "\u26A1 Auto-post turned On" : "\u23F8 Auto-post turned Off");
+    const screen = await buildOverviewScreen(access.role);
+    await show(ctx, screen.text, screen.keyboard, "HTML");
+  });
+  bot.action("mod:hist", async (ctx) => {
+    const access = await staffAccess(ctx);
+    if (!access.isStaff) {
+      await ack(ctx, "Staff only.", true);
+      return;
+    }
+    await ack(ctx);
+    const items = await prisma.confession.findMany({
+      where: { status: { in: ["published", "rejected", "removed"] } },
+      orderBy: { updatedAt: "desc" },
+      take: 8,
+      select: { id: true, confessionNumber: true, status: true, content: true }
+    });
+    if (items.length === 0) {
+      await ctx.reply(
+        "\u{1F5C2} <b>No moderation history yet.</b>",
+        { parse_mode: "HTML", ...Markup.inlineKeyboard([[Markup.button.callback("\u2716\uFE0F Close", "mod:close")]]) }
+      );
+      return;
+    }
+    const lines = ["\u{1F5C2} <b>Recent Decisions</b>", ""];
+    for (const item of items) {
+      const icon = item.status === "published" ? "\u2705" : item.status === "rejected" ? "\u274C" : "\u{1F5D1}";
+      const tag2 = item.confessionNumber ? `#${item.confessionNumber}` : item.id.slice(0, 6).toUpperCase();
+      const excerpt = escapeHtml3(Array.from(item.content.trim()).slice(0, 70).join(""));
+      lines.push(`${icon} <b>${tag2}</b> \xB7 ${excerpt}`);
+    }
+    await ctx.reply(lines.join("\n"), {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([[Markup.button.callback("\u2716\uFE0F Close", "mod:close")]])
+    });
   });
   bot.action(/^cat:(.+)$/, async (ctx) => {
     const slug = ctx.match[1] ?? "skip";
@@ -4565,7 +6462,7 @@ function createBot(token, options = {}) {
     );
   });
   bot.action(/^cmrm:([0-9a-f-]{36})$/i, async (ctx) => {
-    if (!isStaff(ctx)) {
+    if (!(await staffAccess(ctx)).isStaff) {
       await ack(ctx, "Staff only.", true);
       return;
     }
@@ -4646,6 +6543,10 @@ function createBot(token, options = {}) {
     await show(ctx, tr(lang2).cancelled, restartKeyboard(lang2));
   });
   bot.on("text", async (ctx) => {
+    if (ctx.session.addBotAdmin?.step === "await_target") {
+      await handleAdminCandidate(ctx, ctx.message.text);
+      return;
+    }
     const lang2 = await userLanguage(ctx);
     const replyState = ctx.session.reply;
     if (replyState) {
@@ -4778,6 +6679,11 @@ function createBot(token, options = {}) {
       ...await categoriesKeyboard(activeLang)
     });
   });
+  bot.on("message", async (ctx) => {
+    if (ctx.session.addBotAdmin?.step === "await_target") {
+      await handleAdminCandidate(ctx);
+    }
+  });
   return bot;
 }
 var isDirectRun = process.argv[1] !== void 0 && resolve3(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -4844,6 +6750,46 @@ function getBot() {
       onConfessionSubmitted: (confessionId) => {
         inBackground(notifyAdminsNewSubmission({ confessionId, source: "bot" }));
       },
+      // Admin tapped Approve / Reject / Revise directly on a Telegram alert.
+      onConfessionDecision: (decision) => {
+        if (decision.action === "publish") {
+          if (decision.authorTelegramId && decision.authorTelegramId > 0n && decision.number) {
+            inBackground(notifyPublished({
+              telegramId: decision.authorTelegramId,
+              language: decision.authorLanguage,
+              number: decision.number
+            }));
+          }
+          if (decision.number) {
+            inBackground(notifyNewConfessionToUsers({
+              confessionId: decision.confessionId,
+              number: decision.number,
+              content: decision.content,
+              categoryEn: decision.categoryEn,
+              categoryAm: decision.categoryAm,
+              authorTelegramId: decision.authorTelegramId
+            }));
+          }
+          return;
+        }
+        if (decision.action === "reject" && decision.authorTelegramId && decision.authorTelegramId > 0n) {
+          inBackground(notifyRejected({
+            telegramId: decision.authorTelegramId,
+            language: decision.authorLanguage,
+            number: decision.number,
+            reason: decision.reason ?? null
+          }));
+          return;
+        }
+        if (decision.action === "revise" && decision.authorTelegramId && decision.authorTelegramId > 0n) {
+          inBackground(notifyRevision({
+            telegramId: decision.authorTelegramId,
+            language: decision.authorLanguage,
+            number: decision.number,
+            note: decision.reason ?? null
+          }));
+        }
+      },
       // A comment made in the bot chat tells the confessor, or the writer of the comment it answers.
       onCommentPosted: (commentId) => {
         inBackground(notifyCommentActivity(commentId));
@@ -4888,7 +6834,8 @@ var telegramRoutes = async (app) => {
 };
 
 // apps/api/src/routes/staff.ts
-import { Prisma as Prisma4, UserRole } from "@prisma/client";
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { Prisma as Prisma5, UserRole } from "@prisma/client";
 import bcrypt2 from "bcryptjs";
 
 // apps/api/src/telegramAccount.ts
@@ -5206,7 +7153,7 @@ var staffRoutes = async (app) => {
           }))
         });
         return result.count;
-      }, { isolationLevel: Prisma4.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma5.TransactionIsolationLevel.Serializable });
       return { ok: true, removed };
     } catch (error) {
       if (error instanceof Error && error.message === "cleanup_preview_changed") {
@@ -5682,8 +7629,8 @@ var staffRoutes = async (app) => {
     if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
       return reply.status(400).send(errorShape4("validation_error", "Username must be 3\u201332 letters, numbers, dots, underscores or hyphens."));
     }
-    if (password.length < 12 || password.length > 128) {
-      return reply.status(400).send(errorShape4("validation_error", "Password must be 12\u2013128 characters."));
+    if (password.length < 8 || password.length > 128) {
+      return reply.status(400).send(errorShape4("validation_error", "Password must be 8\u2013128 characters."));
     }
     if (role !== "moderator" && role !== "admin") {
       return reply.status(400).send(errorShape4("validation_error", "Choose moderator or admin; super admins cannot be created here."));
@@ -5715,8 +7662,12 @@ var staffRoutes = async (app) => {
     const body = req.body ?? {};
     const hasActive = typeof body.isActive === "boolean";
     const hasRole = body.role === "moderator" || body.role === "admin";
-    if (!hasActive && body.isActive !== void 0 || !hasRole && body.role !== void 0 || !hasActive && !hasRole) {
-      return reply.status(400).send(errorShape4("validation_error", "Provide a valid active status or role."));
+    const hasPassword = typeof body.password === "string";
+    if (!hasActive && body.isActive !== void 0 || !hasRole && body.role !== void 0 || !hasPassword && body.password !== void 0 || !hasActive && !hasRole && !hasPassword) {
+      return reply.status(400).send(errorShape4("validation_error", "Provide a valid active status, role, or password."));
+    }
+    if (hasPassword && (body.password.length < 8 || body.password.length > 128)) {
+      return reply.status(400).send(errorShape4("validation_error", "Password must be 8\u2013128 characters."));
     }
     const existing = await prisma.admin.findUnique({
       where: { id },
@@ -5726,9 +7677,11 @@ var staffRoutes = async (app) => {
     if (existing.role === "super_admin" || existing.id === actor.id) {
       return reply.status(403).send(errorShape4("protected_account", "The super admin account cannot be changed here."));
     }
+    const passwordHash = hasPassword ? await bcrypt2.hash(body.password, 12) : void 0;
     const updateData = {
       ...hasActive ? { isActive: body.isActive === true } : {},
-      ...hasRole ? { role: body.role === "admin" ? UserRole.admin : UserRole.moderator } : {}
+      ...hasRole ? { role: body.role === "admin" ? UserRole.admin : UserRole.moderator } : {},
+      ...passwordHash ? { passwordHash } : {}
     };
     const admin = await prisma.$transaction(async (tx) => {
       const updated = await tx.admin.update({
@@ -5736,10 +7689,11 @@ var staffRoutes = async (app) => {
         data: updateData,
         select: { id: true, username: true, role: true, isActive: true, createdAt: true }
       });
+      const action = hasPassword ? "reset_admin_password" : hasActive ? body.isActive ? "activate_admin" : "deactivate_admin" : "change_admin_role";
       await tx.auditLog.create({
         data: {
           adminId: actor.id,
-          action: hasActive ? body.isActive ? "activate_admin" : "deactivate_admin" : "change_admin_role",
+          action,
           entity: "admin",
           entityId: id
         }
@@ -5747,6 +7701,303 @@ var staffRoutes = async (app) => {
       return updated;
     });
     return admin;
+  });
+  const INVITE_TTL_MS = 24 * 60 * 60 * 1e3;
+  function botUsername() {
+    return (env.TELEGRAM_BOT_USERNAME || "dbusecretbot").trim().replace(/^@+/, "");
+  }
+  function rootBotIds() {
+    return Array.isArray(env.ADMIN_TELEGRAM_IDS) ? env.ADMIN_TELEGRAM_IDS : [];
+  }
+  app.get("/bot-admins", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const config = await readBotAdminsConfig();
+    return {
+      rootIds: rootBotIds(),
+      admins: config.admins,
+      botUsername: botUsername()
+    };
+  });
+  app.post("/bot-admins", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body ?? {};
+    const rawIdentifier = typeof body.identifier === "string" && body.identifier.trim() ? body.identifier.trim() : typeof body.telegramId === "string" || typeof body.telegramId === "number" ? String(body.telegramId).trim() : "";
+    if (!rawIdentifier) {
+      return reply.status(400).send(errorShape4("validation_error", "Enter a Telegram ID or @username."));
+    }
+    let resolvedId = normalizeTelegramId(rawIdentifier);
+    let resolvedUsername = normalizeTelegramUsername(body.username);
+    let resolvedLabel = typeof body.label === "string" ? body.label.trim() : "";
+    if (!resolvedId) {
+      const uname = normalizeTelegramUsername(rawIdentifier);
+      if (!uname) {
+        return reply.status(400).send(errorShape4("validation_error", "Enter a valid numeric Telegram ID or @username."));
+      }
+      const user = await prisma.user.findFirst({
+        where: { telegramId: { gt: 0n }, telegramUsername: { equals: uname, mode: "insensitive" } },
+        select: { telegramId: true, telegramUsername: true, telegramFirstName: true, telegramLastName: true }
+      });
+      if (!user) {
+        return reply.status(404).send(
+          errorShape4(
+            "user_not_found",
+            "No Telegram user with that @username was found in the bot yet. Use their numeric Telegram ID or send them an invite link."
+          )
+        );
+      }
+      resolvedId = String(user.telegramId);
+      resolvedUsername = resolvedUsername ?? user.telegramUsername ?? uname;
+      if (!resolvedLabel) {
+        resolvedLabel = [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(" ") || `@${resolvedUsername}`;
+      }
+    }
+    const role = body.role === "admin" ? "admin" : body.role === "moderator" || body.role === void 0 ? "moderator" : null;
+    if (role !== "admin" && role !== "moderator") {
+      return reply.status(400).send(errorShape4("validation_error", "Choose admin or moderator for the bot role."));
+    }
+    if (role === "admin" && actor.role !== "super_admin") {
+      return reply.status(403).send(errorShape4("forbidden", "Only super admins can add full bot admins; you can add moderators."));
+    }
+    if (rootBotIds().includes(resolvedId)) {
+      return reply.status(409).send(errorShape4("protected_account", "This Telegram account is already a root bot admin in the server configuration."));
+    }
+    if (!resolvedLabel || !resolvedUsername) {
+      const existingUser = await prisma.user.findUnique({
+        where: { telegramId: BigInt(resolvedId) },
+        select: { telegramUsername: true, telegramFirstName: true, telegramLastName: true }
+      });
+      if (existingUser) {
+        resolvedUsername = resolvedUsername ?? existingUser.telegramUsername ?? null;
+        if (!resolvedLabel) {
+          resolvedLabel = [existingUser.telegramFirstName, existingUser.telegramLastName].filter(Boolean).join(" ") || (resolvedUsername ? `@${resolvedUsername}` : "");
+        }
+      }
+    }
+    if (!resolvedLabel || !resolvedUsername) {
+      const lookup = await lookupTelegramAccount(BigInt(resolvedId)).catch(() => null);
+      if (lookup?.reachable) {
+        resolvedUsername = resolvedUsername ?? lookup.username ?? null;
+        if (!resolvedLabel) {
+          resolvedLabel = [lookup.firstName, lookup.lastName].filter(Boolean).join(" ") || (resolvedUsername ? `@${resolvedUsername}` : "");
+        }
+      }
+    }
+    const validated = validateBotAdminInput({
+      telegramId: resolvedId,
+      label: resolvedLabel,
+      username: resolvedUsername,
+      role,
+      isActive: true,
+      alerts: body.alerts
+    });
+    if (!validated.ok) {
+      return reply.status(400).send(errorShape4("validation_error", validated.message));
+    }
+    const outcome = await withBotAdminsLock(async (tx, current3) => {
+      if (current3.admins.some((item) => item.telegramId === validated.value.telegramId)) {
+        return { error: "already_exists" };
+      }
+      if (current3.admins.length >= BOT_ADMIN_MAX) {
+        return { error: "limit_reached" };
+      }
+      const created = {
+        ...validated.value,
+        addedBy: actor.username,
+        addedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      await writeBotAdminsConfig(tx, { admins: [...current3.admins, created] });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "create_bot_admin", entity: "bot_admin", entityId: created.telegramId }
+      });
+      return { created };
+    });
+    if ("error" in outcome) {
+      if (outcome.error === "already_exists") {
+        return reply.status(409).send(errorShape4("already_exists", "That Telegram account is already a bot admin."));
+      }
+      return reply.status(409).send(errorShape4("limit_reached", `At most ${BOT_ADMIN_MAX} bot admins can be configured.`));
+    }
+    let welcomeDelivered = false;
+    if (body.sendWelcome !== false) {
+      const roleWord = outcome.created.role === "admin" ? "Bot Admin" : "Bot Moderator";
+      const welcome = await sendStaffMessage(
+        BigInt(outcome.created.telegramId),
+        `You have been added as a ${roleWord} for DBU Secret by ${actor.username}. Open /admin in this chat to access the staff console and moderation alerts.`,
+        "en"
+      ).catch(() => ({ delivered: false }));
+      welcomeDelivered = welcome.delivered;
+    }
+    return reply.status(201).send({ admin: outcome.created, welcomeDelivered });
+  });
+  app.patch("/bot-admins/:telegramId", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = req.params.telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape4("validation_error", "Invalid Telegram ID."));
+    }
+    if (rootBotIds().includes(telegramId)) {
+      return reply.status(403).send(errorShape4("protected_account", "Root bot admins configured in the environment cannot be modified here."));
+    }
+    const body = req.body ?? {};
+    const hasLabel = body.label !== void 0;
+    const hasRole = body.role !== void 0;
+    const hasActive = body.isActive !== void 0;
+    const hasAlerts = body.alerts !== void 0;
+    if (!hasLabel && !hasRole && !hasActive && !hasAlerts) {
+      return reply.status(400).send(errorShape4("validation_error", "Provide at least one field to update."));
+    }
+    if (hasRole && body.role !== "admin" && body.role !== "moderator") {
+      return reply.status(400).send(errorShape4("validation_error", "Role must be admin or moderator."));
+    }
+    if (hasActive && typeof body.isActive !== "boolean") {
+      return reply.status(400).send(errorShape4("validation_error", "Active status must be true or false."));
+    }
+    if (hasLabel && (typeof body.label !== "string" || !body.label.trim() || body.label.trim().length > 64)) {
+      return reply.status(400).send(errorShape4("validation_error", "Display label must be 1\u201364 characters."));
+    }
+    if (hasAlerts && (!body.alerts || typeof body.alerts !== "object")) {
+      return reply.status(400).send(errorShape4("validation_error", "Provide valid alert preferences."));
+    }
+    if (body.role === "admin" && actor.role !== "super_admin") {
+      return reply.status(403).send(errorShape4("forbidden", "Only super admins can promote a bot moderator to full admin."));
+    }
+    const outcome = await withBotAdminsLock(async (tx, current3) => {
+      const idx = current3.admins.findIndex((item) => item.telegramId === telegramId);
+      if (idx === -1) return { error: "not_found" };
+      const existing = current3.admins[idx];
+      if (existing.role === "admin" && actor.role !== "super_admin") {
+        return { error: "forbidden" };
+      }
+      const rawAlerts = hasAlerts ? body.alerts : {};
+      const nextAlerts = {
+        confessions: typeof rawAlerts.confessions === "boolean" ? rawAlerts.confessions : existing.alerts.confessions,
+        reports: typeof rawAlerts.reports === "boolean" ? rawAlerts.reports : existing.alerts.reports,
+        commentMedia: typeof rawAlerts.commentMedia === "boolean" ? rawAlerts.commentMedia : existing.alerts.commentMedia
+      };
+      const updated = {
+        ...existing,
+        label: hasLabel ? body.label.trim() : existing.label,
+        role: hasRole ? body.role : existing.role,
+        isActive: hasActive ? body.isActive : existing.isActive,
+        alerts: nextAlerts
+      };
+      const nextAdmins = current3.admins.map((item, i) => i === idx ? updated : item);
+      await writeBotAdminsConfig(tx, { admins: nextAdmins });
+      const action = hasActive && updated.isActive !== existing.isActive ? updated.isActive ? "activate_bot_admin" : "deactivate_bot_admin" : "update_bot_admin";
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action, entity: "bot_admin", entityId: telegramId }
+      });
+      return { updated };
+    });
+    if ("error" in outcome) {
+      if (outcome.error === "not_found") return reply.status(404).send(errorShape4("not_found", "Bot admin not found."));
+      return reply.status(403).send(errorShape4("forbidden", "Only super admins can modify a full bot admin."));
+    }
+    return outcome.updated;
+  });
+  app.delete("/bot-admins/:telegramId", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = req.params.telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape4("validation_error", "Invalid Telegram ID."));
+    }
+    if (rootBotIds().includes(telegramId)) {
+      return reply.status(403).send(errorShape4("protected_account", "Root bot admins configured in the environment cannot be removed here."));
+    }
+    const outcome = await withBotAdminsLock(async (tx, current3) => {
+      const existing = current3.admins.find((item) => item.telegramId === telegramId);
+      if (!existing) return { error: "not_found" };
+      if (existing.role === "admin" && actor.role !== "super_admin") {
+        return { error: "forbidden" };
+      }
+      const nextAdmins = current3.admins.filter((item) => item.telegramId !== telegramId);
+      await writeBotAdminsConfig(tx, { admins: nextAdmins });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "remove_bot_admin", entity: "bot_admin", entityId: telegramId }
+      });
+      return { ok: true };
+    });
+    if ("error" in outcome) {
+      if (outcome.error === "not_found") return reply.status(404).send(errorShape4("not_found", "Bot admin not found."));
+      return reply.status(403).send(errorShape4("forbidden", "Only super admins can remove a full bot admin."));
+    }
+    return { ok: true, telegramId };
+  });
+  app.post("/bot-admins/invite", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body ?? {};
+    const role = body.role === "admin" ? "admin" : body.role === "moderator" || body.role === void 0 ? "moderator" : null;
+    if (role !== "admin" && role !== "moderator") {
+      return reply.status(400).send(errorShape4("validation_error", "Role must be admin or moderator."));
+    }
+    if (role === "admin" && actor.role !== "super_admin") {
+      return reply.status(403).send(errorShape4("forbidden", "Only super admins can create full bot admin invite links."));
+    }
+    const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 64) : null;
+    const token = randomBytes2(16).toString("base64url");
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+    await prisma.$transaction(async (tx) => {
+      await tx.botSession.upsert({
+        where: { key: `session:admin-invite:${token}` },
+        create: {
+          key: `session:admin-invite:${token}`,
+          data: {
+            role,
+            label,
+            createdBy: actor.username,
+            createdAt: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          expiresAt
+        },
+        update: {
+          data: {
+            role,
+            label,
+            createdBy: actor.username,
+            createdAt: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          expiresAt
+        }
+      });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "create_bot_admin_invite", entity: "bot_admin", entityId: role }
+      });
+    });
+    const link = `https://t.me/${botUsername()}?start=adm_${token}`;
+    return reply.status(201).send({
+      token,
+      link,
+      role,
+      expiresAt: expiresAt.toISOString()
+    });
+  });
+  app.post("/bot-admins/:telegramId/test-alert", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = req.params.telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape4("validation_error", "Invalid Telegram ID."));
+    }
+    const config = await readBotAdminsConfig();
+    const isRoot = rootBotIds().includes(telegramId);
+    const existing = config.admins.find((item) => item.telegramId === telegramId);
+    if (!isRoot && !existing) {
+      return reply.status(404).send(errorShape4("not_found", "Bot admin not found."));
+    }
+    const delivery = await sendStaffMessage(
+      BigInt(telegramId),
+      `Test alert from ${actor.username}: your Telegram bot admin notifications are active. Tap /admin to open the Staff Console.`,
+      "en"
+    );
+    return delivery;
   });
 };
 
@@ -5795,6 +8046,12 @@ var profileRoutes = async (app) => {
       throw error;
     }
     return { alias: parsed.data };
+  });
+  app.get("/staff-access", async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape5("unauthorized", "Reload the app and try again."));
+    const access = await botStaffAccessFor(identity.telegramId);
+    return { isBotAdmin: access.isStaff, role: access.role };
   });
   app.get("/gender", async (req, reply) => {
     const identity = identityFrom(req);

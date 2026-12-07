@@ -212,6 +212,7 @@
 .cmt-action {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   min-height: 32px;
   padding: 0 8px;
   border-radius: 8px;
@@ -236,6 +237,17 @@
 
 .cmt-action[data-liked='true'] {
   color: var(--tg-button);
+}
+
+.cmt-action[data-disliked='true'] {
+  color: var(--danger);
+}
+
+.cmt-vote-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
 .cmt-more-btn {

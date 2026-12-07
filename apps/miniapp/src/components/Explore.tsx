@@ -10,7 +10,7 @@ import {
   totalReactions,
   type BrowseSort,
 } from '../browse';
-import { categories, categoryBySlug, categoryOf, isMature, type Category, type Confession } from '../data';
+import { categories, categoryBySlug, categoryOf, type Category, type Confession } from '../data';
 import { ensureAlias } from '../storage';
 import { haptic, useTelegramBack } from '../telegram';
 import { ConfessionCard } from './ConfessionCard';
@@ -20,9 +20,9 @@ import {
   IconChevron,
   IconClose,
   IconComment,
-  IconEye,
-  IconEyeOff,
+  IconFemale,
   IconHeart,
+  IconMale,
   IconPencil,
   IconPlay,
   IconSearch,
@@ -168,7 +168,6 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
   /** undefined while loading; null when the counts could not be loaded. */
   const [counts, setCounts] = useState<TopicCounts | null | undefined>(undefined);
   const [openPost, setOpenPost] = useState<Confession | null>(null);
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -411,11 +410,6 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
             post={post}
             lang={lang}
             query={search}
-            revealed={Boolean(revealed[post.id])}
-            onToggle={() => {
-              haptic('tap');
-              setRevealed((current) => ({ ...current, [post.id]: !current[post.id] }));
-            }}
             onOpen={() => {
               haptic('tap');
               setOpenPost(post);
@@ -440,10 +434,9 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
             </span>
             <div className="bx-hero-text">
               <h1 className="bx-hero-title" id="bx-hero-title">{topicLabel}</h1>
-              {(counts || activeTopic.mature) && (
+              {counts && (
                 <p className="bx-hero-count">
-                  {activeTopic.mature && <span className="bx-badge-18">18+</span>}
-                  {counts && confessionCount(counts.counts[activeTopic.slug] ?? 0, lang)}
+                  {confessionCount(counts.counts[activeTopic.slug] ?? 0, lang)}
                 </p>
               )}
             </div>
@@ -459,7 +452,6 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
               </button>
             )}
           </div>
-          {activeTopic.mature && <p className="bx-hero-note">{t.matureNote}</p>}
         </section>
       ) : (
         <header className="bx-head">
@@ -565,7 +557,7 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
           className="sheet-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label={`#${String(openPost.number).padStart(4, '0')}`}
+          aria-label={`#${openPost.number}`}
           onClick={(event) => {
             if (event.target === event.currentTarget) setOpenPost(null);
           }}
@@ -581,7 +573,7 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
               >
                 <IconClose width={18} height={18} />
               </button>
-              <span className="sheet-title">#{String(openPost.number).padStart(4, '0')}</span>
+              <span className="sheet-title">#{openPost.number}</span>
             </div>
             <div className="sheet-body search-open-body">
               <ConfessionCard
@@ -589,7 +581,6 @@ export function Explore({ lang, refreshKey = 0, onCompose, onToast }: Props) {
                 lang={lang}
                 onToast={onToast}
                 highlightQuery={search && !isNumberSearch(search) ? search : undefined}
-                defaultRevealed={Boolean(revealed[openPost.id])}
               />
             </div>
           </div>
@@ -633,28 +624,23 @@ function TopicTile({ category, lang, count, onOpen }: {
           <span className="bx-topic-count">{confessionCount(count, lang)}</span>
         )}
       </span>
-      {category.mature && <span className="bx-badge-18">18+</span>}
     </button>
   );
 }
 
-function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
+function BrowseRow({ post, lang, query, onOpen }: {
   post: Confession;
   lang: Lang;
   query: string;
-  revealed: boolean;
-  onToggle: () => void;
   onOpen: () => void;
 }) {
   const t = COPY[lang];
   const category = categoryOf(post);
-  const mature = isMature(post);
-  const hidden = mature && !revealed;
   const parts = snippetParts(post.content, query);
   const isVideo = post.media?.type === 'video';
 
   return (
-    <li className="bx-row" data-mature={mature || undefined} style={accent(category?.slug)}>
+    <li className="bx-row" style={accent(category?.slug)}>
       <button type="button" className="bx-row-open" onClick={onOpen}>
         <span className="bx-row-meta">
           <span className="bx-row-cat">
@@ -663,13 +649,13 @@ function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
               {category ? topicName(category, lang) : lang === 'am' ? post.categoryAm : post.category}
             </span>
           </span>
-          <span className="bx-row-num">#{String(post.number).padStart(4, '0')}</span>
+          <span className="bx-row-num">#{post.number}</span>
           <span className="bx-row-dot" aria-hidden="true">·</span>
           <span>{post.createdAt}</span>
         </span>
 
         <span className="bx-row-body">
-          <span className="bx-row-text" data-hidden={hidden || undefined} aria-hidden={hidden || undefined}>
+          <span className="bx-row-text">
             {parts.length > 0 ? (
               parts.map((part, index) => (part.match
                 ? <mark key={index}>{part.text}</mark>
@@ -681,7 +667,7 @@ function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
               </span>
             )}
           </span>
-          {post.media && <Thumb media={post.media} hidden={hidden} />}
+          {post.media && <Thumb media={post.media} />}
         </span>
 
         <span className="bx-row-foot">
@@ -695,32 +681,29 @@ function BrowseRow({ post, lang, query, revealed, onToggle, onOpen }: {
             <span className="sr-only">{t.comments}</span>
             {post.comments}
           </span>
+          {(post.authorGender === 'male' || post.authorGender === 'female') && (
+            <span className="bx-gender" data-gender={post.authorGender}>
+              {post.authorGender === 'male' ? <IconMale width={12} height={12} /> : <IconFemale width={12} height={12} />}
+              <span>
+                {post.authorGender === 'male'
+                  ? lang === 'am' ? 'ወንድ' : 'Male'
+                  : lang === 'am' ? 'ሴት' : 'Female'}
+              </span>
+            </span>
+          )}
           <IconChevron className="bx-row-chev" width={16} height={16} />
         </span>
       </button>
-
-      {mature && (
-        <button
-          type="button"
-          className="bx-reveal"
-          aria-pressed={!hidden}
-          aria-label={hidden ? t.show18 : t.hide18}
-          onClick={onToggle}
-        >
-          {hidden ? <IconEye width={14} height={14} /> : <IconEyeOff width={14} height={14} />}
-          <span aria-hidden="true">18+</span>
-        </button>
-      )}
     </li>
   );
 }
 
 /** A small picture of the attachment: the photo itself, or a video's first frame. */
-function Thumb({ media, hidden }: { media: NonNullable<Confession['media']>; hidden: boolean }) {
+function Thumb({ media }: { media: NonNullable<Confession['media']> }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const isVideo = media.type === 'video';
   return (
-    <span className="bx-thumb" data-state={state} data-hidden={hidden || undefined} aria-hidden="true">
+    <span className="bx-thumb" data-state={state} aria-hidden="true">
       {/* A photo fades in over this icon; if it cannot load, the icon stays. */}
       {!isVideo && <IconCamera className="bx-thumb-icon" width={20} height={20} />}
       {state !== 'failed' && (isVideo ? (

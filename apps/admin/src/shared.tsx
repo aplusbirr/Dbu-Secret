@@ -16,7 +16,7 @@ export function relTime(iso: string, am: boolean): string {
 
 /* Rejected and pending posts have no public number; callers hide the badge for those. */
 export function padNum(n: number | null | undefined): string {
-  return n && n > 0 ? `#${String(n).padStart(4, '0')}` : '—';
+  return n && n > 0 ? `#${n}` : '—';
 }
 
 export function KindBadge({ kind, am }: { kind: 'telegram' | 'web'; am: boolean }) {

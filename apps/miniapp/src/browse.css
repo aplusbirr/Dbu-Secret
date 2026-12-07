@@ -609,6 +609,40 @@ html.dark .bx-seg button[aria-pressed='true'] {
   gap: 5px;
 }
 
+.bx-gender {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--hairline);
+}
+
+.bx-gender[data-gender='male'] {
+  color: #1d63dc;
+  background: color-mix(in srgb, #2b77f5 11%, transparent);
+  border-color: color-mix(in srgb, #2b77f5 25%, transparent);
+}
+
+.bx-gender[data-gender='female'] {
+  color: #c22d6b;
+  background: color-mix(in srgb, #e84587 11%, transparent);
+  border-color: color-mix(in srgb, #e84587 25%, transparent);
+}
+
+html[data-scheme='dark'] .bx-gender[data-gender='male'],
+html.dark .bx-gender[data-gender='male'] {
+  color: #7ab1ff;
+}
+
+html[data-scheme='dark'] .bx-gender[data-gender='female'],
+html.dark .bx-gender[data-gender='female'] {
+  color: #ff8dbd;
+}
+
 .bx-row-chev {
   margin-left: auto;
   opacity: 0.55;

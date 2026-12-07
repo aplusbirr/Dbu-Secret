@@ -136,7 +136,7 @@ export function ReportSheet({ confession, lang, onClose, onSubmitted }: Props) {
     return () => window.clearTimeout(timer);
   }, [submittedReason]);
 
-  const num = `#${String(confession.number).padStart(4, '0')}`;
+  const num = `#${confession.number}`;
   const cat = lang === 'am' ? confession.categoryAm : confession.category;
   const chosen = REPORT_REASONS.find((r) => r.id === selectedId) ?? null;
 

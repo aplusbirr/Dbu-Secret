@@ -1,6 +1,6 @@
 import { prisma, Prisma } from '@dbu/database';
 
-export const REACTION_KINDS = ['like', 'dislike', 'haha', 'sad', 'cry'] as const;
+export const REACTION_KINDS = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit'] as const;
 export type ReactionKindName = (typeof REACTION_KINDS)[number];
 
 /** Reactions people left on one account's published confessions. */
@@ -10,7 +10,7 @@ export interface ReactionsReceived {
 }
 
 export function noReactions(): ReactionsReceived {
-  return { total: 0, byKind: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 } };
+  return { total: 0, byKind: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 } };
 }
 
 /**

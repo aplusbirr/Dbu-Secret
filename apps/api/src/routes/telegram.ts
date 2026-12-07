@@ -3,7 +3,7 @@ import { prisma } from '@dbu/database';
 import { env } from '../env.js';
 import { createBot, databaseStorage, syncBotMenu } from '@dbu/bot';
 import { inBackground } from '../background.js';
-import { notifyAdminsNewSubmission, notifyNewConfessionToUsers } from '../notify.js';
+import { notifyAdminsNewSubmission, notifyNewConfessionToUsers, notifyPublished, notifyRejected, notifyRevision } from '../notify.js';
 import { notifyCommentActivity } from '../commentNotices.js';
 import { removeCommentMedia } from '../commentMedia.js';
 
@@ -23,6 +23,46 @@ function getBot() {
       // Auto-post is off: the confession waits in the queue, so only the admins hear about it, with Approve and Reject.
       onConfessionSubmitted: (confessionId) => {
         inBackground(notifyAdminsNewSubmission({ confessionId, source: 'bot' }));
+      },
+      // Admin tapped Approve / Reject / Revise directly on a Telegram alert.
+      onConfessionDecision: (decision) => {
+        if (decision.action === 'publish') {
+          if (decision.authorTelegramId && decision.authorTelegramId > 0n && decision.number) {
+            inBackground(notifyPublished({
+              telegramId: decision.authorTelegramId,
+              language: decision.authorLanguage,
+              number: decision.number,
+            }));
+          }
+          if (decision.number) {
+            inBackground(notifyNewConfessionToUsers({
+              confessionId: decision.confessionId,
+              number: decision.number,
+              content: decision.content,
+              categoryEn: decision.categoryEn,
+              categoryAm: decision.categoryAm,
+              authorTelegramId: decision.authorTelegramId,
+            }));
+          }
+          return;
+        }
+        if (decision.action === 'reject' && decision.authorTelegramId && decision.authorTelegramId > 0n) {
+          inBackground(notifyRejected({
+            telegramId: decision.authorTelegramId,
+            language: decision.authorLanguage,
+            number: decision.number,
+            reason: decision.reason ?? null,
+          }));
+          return;
+        }
+        if (decision.action === 'revise' && decision.authorTelegramId && decision.authorTelegramId > 0n) {
+          inBackground(notifyRevision({
+            telegramId: decision.authorTelegramId,
+            language: decision.authorLanguage,
+            number: decision.number,
+            note: decision.reason ?? null,
+          }));
+        }
       },
       // A comment made in the bot chat tells the confessor, or the writer of the comment it answers.
       onCommentPosted: (commentId) => {

@@ -19,6 +19,7 @@ import {
 import { API, AdminSearchField, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
 import { AUTO_POST_COPY, AutoPostSection, autoPostLine } from './AutoPost';
+import { BotAdminsSection } from './BotAdmins';
 import { CleanupSection } from './Cleanup';
 import {
   BlanksWarning,
@@ -41,7 +42,7 @@ type NavGroupId = 'moderation' | 'people' | 'outreach';
 /** How the console's pages are grouped in the sidebar. */
 const NAV_GROUPS: { id: NavGroupId; sections: Section[] }[] = [
   { id: 'moderation', sections: ['overview', 'queue', 'reports', 'history', 'replies', 'autopost', 'cleanup'] },
-  { id: 'people', sections: ['users', 'staff'] },
+  { id: 'people', sections: ['users', 'bot-admins', 'staff'] },
   { id: 'outreach', sections: ['broadcast', 'buttons'] },
 ];
 type QueueFilter = 'queue' | 'reported';
@@ -376,6 +377,13 @@ const ACTION_LABELS: Record<string, { en: string; am: string }> = {
   activate_admin: { en: 'Staff account activated', am: 'የሰራተኛ አካውንት ነቅቷል' },
   deactivate_admin: { en: 'Staff account deactivated', am: 'የሰራተኛ አካውንት ቦዝኗል' },
   change_admin_role: { en: 'Staff role changed', am: 'የሰራተኛ ሚና ተቀይሯል' },
+  reset_admin_password: { en: 'Staff password reset', am: 'የሰራተኛ የይለፍ ቃል ተቀይሯል' },
+  create_bot_admin: { en: 'Bot admin added', am: 'የቦት አስተዳዳሪ ተጨምሯል' },
+  update_bot_admin: { en: 'Bot admin updated', am: 'የቦት አስተዳዳሪ ተዘምኗል' },
+  activate_bot_admin: { en: 'Bot admin activated', am: 'የቦት አስተዳዳሪ ነቅቷል' },
+  deactivate_bot_admin: { en: 'Bot admin paused', am: 'የቦት አስተዳዳሪ ቆሟል' },
+  remove_bot_admin: { en: 'Bot admin removed', am: 'የቦት አስተዳዳሪ ተወግዷል' },
+  create_bot_admin_invite: { en: 'Bot admin invite created', am: 'የቦት አስተዳዳሪ ግብዣ ተፈጥሯል' },
 };
 
 function actionLabel(action: string, am: boolean): string {
@@ -868,9 +876,14 @@ export default function App() {
   const [staffLoading, setStaffLoading] = useState(false);
   const [staffUsername, setStaffUsername] = useState('');
   const [staffPassword, setStaffPassword] = useState('');
+  const [staffPasswordVisible, setStaffPasswordVisible] = useState(false);
   const [staffRole, setStaffRole] = useState<'moderator' | 'admin'>('moderator');
   const [staffSaving, setStaffSaving] = useState(false);
   const [staffBusyId, setStaffBusyId] = useState<string | null>(null);
+  const [staffCredentials, setStaffCredentials] = useState<{ username: string; password: string; role: string } | null>(null);
+  const [resetTargetId, setResetTargetId] = useState<string | null>(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [resetPasswordVisible, setResetPasswordVisible] = useState(false);
   const [broadcastCounts, setBroadcastCounts] = useState<BroadcastCounts | null>(null);
   const [broadcastAudience, setBroadcastAudience] = useState<BroadcastAudience>('all');
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -1003,6 +1016,9 @@ export default function App() {
     setBotMessages({});
     setStaffAccounts([]);
     setStaffActivity([]);
+    setStaffCredentials(null);
+    setResetTargetId(null);
+    setResetPasswordValue('');
     setBroadcastCounts(null);
     setBroadcastProgress(null);
     setBroadcastResult(null);
@@ -1747,16 +1763,36 @@ export default function App() {
     }
   };
 
+  const generateStaffPassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
+    const bytes = new Uint32Array(12);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (n) => alphabet[n % alphabet.length]).join('');
+  };
+
+  const copyStaffCredentials = async (creds: { username: string; password: string; role: string }) => {
+    const loginUrl = `${window.location.origin}${window.location.pathname}`;
+    const text = `DBU Secret Staff Console\nURL: ${loginUrl}\nUsername: ${creds.username}\nPassword: ${creds.password}\nRole: ${creds.role}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(copy.credentialsCopied);
+    } catch {
+      showToast(creds.password);
+    }
+  };
+
   const createStaffAccount = async (e: FormEvent) => {
     e.preventDefault();
     if (!token || staffSaving) return;
     setStaffSaving(true);
     setError(null);
+    const createdUsername = staffUsername.trim();
+    const createdPassword = staffPassword;
     try {
       const res = await fetch(`${API}/staff/admins`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ username: staffUsername.trim(), password: staffPassword, role: staffRole }),
+        body: JSON.stringify({ username: createdUsername, password: createdPassword, role: staffRole }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 401) {
@@ -1773,8 +1809,10 @@ export default function App() {
         createdAt: new Date().toISOString(),
         admin: { username: adminProfile?.username ?? 'admin' },
       }, ...prev]);
+      setStaffCredentials({ username: body.username, password: createdPassword, role: body.role });
       setStaffUsername('');
       setStaffPassword('');
+      setStaffPasswordVisible(false);
       showToast(langRef.current === 'am' ? 'የሰራተኛ አካውንት ተፈጥሯል' : 'Staff account created');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create staff account.');
@@ -1783,7 +1821,10 @@ export default function App() {
     }
   };
 
-  const updateStaffAccount = async (staff: StaffAccount, changes: { isActive?: boolean; role?: 'moderator' | 'admin' }) => {
+  const updateStaffAccount = async (
+    staff: StaffAccount,
+    changes: { isActive?: boolean; role?: 'moderator' | 'admin'; password?: string },
+  ) => {
     if (!token || staffBusyId) return;
     const confirmed = changes.isActive === false
       ? window.confirm(copy.confirmDeactivate(staff.username))
@@ -1808,15 +1849,25 @@ export default function App() {
       setStaffAccounts((prev) => prev.map((item) => item.id === staff.id ? body : item));
       setStaffActivity((prev) => [{
         id: `local-${Date.now()}`,
-        action: changes.isActive !== undefined
-          ? (changes.isActive ? 'activate_admin' : 'deactivate_admin')
-          : 'change_admin_role',
+        action: changes.password
+          ? 'reset_admin_password'
+          : changes.isActive !== undefined
+            ? (changes.isActive ? 'activate_admin' : 'deactivate_admin')
+            : 'change_admin_role',
         entity: 'admin',
         entityId: staff.id,
         createdAt: new Date().toISOString(),
         admin: { username: adminProfile?.username ?? 'admin' },
       }, ...prev]);
-      showToast(langRef.current === 'am' ? 'የሰራተኛ አካውንት ተዘምኗል' : 'Staff account updated');
+      if (changes.password) {
+        setStaffCredentials({ username: staff.username, password: changes.password, role: body.role });
+        setResetTargetId(null);
+        setResetPasswordValue('');
+        setResetPasswordVisible(false);
+        showToast(copy.passwordResetDone);
+      } else {
+        showToast(langRef.current === 'am' ? 'የሰራተኛ አካውንት ተዘምኗል' : 'Staff account updated');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update staff account.');
     } finally {
@@ -2229,7 +2280,7 @@ export default function App() {
         password: 'የይለፍ ቃል',
         signIn: 'ግባ',
         signingIn: 'በመግባት ላይ…',
-        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች', autopost: 'ራስ-ሰር ማተም', cleanup: 'በብዛት ማስወገድ' },
+        sections: { overview: 'አጠቃላይ', queue: 'ሰልፍ', reports: 'ሪፖርቶች', history: 'ታሪክ', replies: 'ምላሾች', users: 'ተጠቃሚዎች', 'bot-admins': 'የቦት አስተዳዳሪዎች', staff: 'አስተዳዳሪዎች', broadcast: 'መልእክት ላክ', buttons: 'የቦት ቁልፎች', autopost: 'ራስ-ሰር ማተም', cleanup: 'በብዛት ማስወገድ' },
         sectionSubs: {
           overview: 'አሁን የእርስዎን ትኩረት የሚሹ ጉዳዮች',
           queue: 'ከመታተማቸው በፊት ኑዛዜዎችን ይገምግሙ',
@@ -2237,6 +2288,7 @@ export default function App() {
           history: 'ውሳኔ የተሰጠባቸው ሁሉ',
           replies: 'ሰዎች የጻፏቸው ምላሾችና ማን እንደጻፋቸው',
           users: 'ከእያንዳንዱ መለያ ጀርባ ያለው ማን እንደሆነና መዳረሻ',
+          'bot-admins': 'በቴሌግራም ቦት ላይ ብዙ አስተዳዳሪዎችንና ገምጋሚዎችን ያክሉ',
           staff: 'አወያዮች፣ አስተዳዳሪዎች እና መዳረሻቸው',
           broadcast: 'በቦቱ በኩል ለተማሪዎች መልእክት ይላኩ',
           buttons: 'የቦቱን ምናሌ ቁልፎች ያስተካክሉ',
@@ -2357,7 +2409,18 @@ export default function App() {
         savingBotButtons: 'በማስቀመጥ ላይ…',
         resetBotButtons: 'ነባሪዎችን መልስ',
         botButtonsLoading: 'የቦት ቁልፎችን በመጫን ላይ…',
-        staffPassword: 'የይለፍ ቃል (ቢያንስ 12)',
+        staffPassword: 'የይለፍ ቃል (ቢያንስ 8)',
+        showPassword: 'አሳይ',
+        hidePassword: 'ደብቅ',
+        generatePassword: 'ፍጠር',
+        copyCredentials: 'የመግቢያ መረጃ ቅዳ',
+        credentialsCopied: 'የመግቢያ መረጃ ተቀድቷል',
+        credentialsReady: 'የመግቢያ መረጃ ዝግጁ ነው — ከመዝጋትዎ በፊት ይቅዱት',
+        resetPassword: 'የይለፍ ቃል ቀይር',
+        newPasswordPlaceholder: 'አዲስ የይለፍ ቃል (8+ ቁምፊ)',
+        savePassword: 'አስቀምጥ',
+        passwordResetDone: 'የይለፍ ቃሉ ተቀይሯል',
+        dismissCard: 'ዝጋ',
         role: 'ሚና',
         moderatorRole: 'ገምጋሚ',
         adminRole: 'አስተዳዳሪ',
@@ -2463,7 +2526,7 @@ export default function App() {
         password: 'Password',
         signIn: 'Sign in',
         signingIn: 'Signing in…',
-        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons', autopost: 'Auto-post', cleanup: 'Bulk cleanup' },
+        sections: { overview: 'Overview', queue: 'Queue', reports: 'Reports', history: 'History', replies: 'Replies', users: 'Users', 'bot-admins': 'Bot admins', staff: 'Staff access', broadcast: 'Broadcast', buttons: 'Bot buttons', autopost: 'Auto-post', cleanup: 'Bulk cleanup' },
         sectionSubs: {
           overview: 'What needs you right now',
           queue: 'Review confessions before they go live',
@@ -2471,6 +2534,7 @@ export default function App() {
           history: 'Everything already decided',
           replies: 'What people reply, and who wrote it',
           users: 'Who is behind each account, and who has access',
+          'bot-admins': 'Add multiple Telegram bot admins and support moderators',
           staff: 'Moderators, admins and what they can do',
           broadcast: 'Message students through the bot',
           buttons: 'Edit the bot menu buttons',
@@ -2593,7 +2657,18 @@ export default function App() {
         savingBotButtons: 'Saving…',
         resetBotButtons: 'Restore defaults',
         botButtonsLoading: 'Loading bot buttons…',
-        staffPassword: 'Password (12 characters minimum)',
+        staffPassword: 'Password (8 characters minimum)',
+        showPassword: 'Show',
+        hidePassword: 'Hide',
+        generatePassword: 'Generate',
+        copyCredentials: 'Copy login details',
+        credentialsCopied: 'Login details copied',
+        credentialsReady: 'Ready to share — copy these login details now',
+        resetPassword: 'Reset password',
+        newPasswordPlaceholder: 'New password (8+ chars)',
+        savePassword: 'Save',
+        passwordResetDone: 'Password updated',
+        dismissCard: 'Dismiss',
         role: 'Role',
         moderatorRole: 'Moderator',
         adminRole: 'Admin',
@@ -3260,6 +3335,18 @@ export default function App() {
           </section>
         )}
 
+        {section === 'bot-admins' && canManageUsers && token && (
+          <BotAdminsSection
+            token={token}
+            lang={lang}
+            canManageFullAdmins={canManageStaff}
+            refreshTrigger={sectionRefresh}
+            onUnauthorized={signOut}
+            onToast={showToast}
+            onError={setError}
+          />
+        )}
+
         {section === 'staff' && canManageStaff && (
           <section className="admin-card">
             <div className="admin-card-head">
@@ -3278,6 +3365,7 @@ export default function App() {
                   value={staffUsername}
                   minLength={3}
                   maxLength={32}
+                  placeholder="e.g. abebe.mod"
                   onChange={(e) => setStaffUsername(e.target.value)}
                   autoComplete="off"
                   required
@@ -3285,16 +3373,36 @@ export default function App() {
               </label>
               <label className="field">
                 <span>{copy.staffPassword}</span>
-                <input
-                  className="field-input"
-                  type="password"
-                  value={staffPassword}
-                  minLength={12}
-                  maxLength={128}
-                  onChange={(e) => setStaffPassword(e.target.value)}
-                  autoComplete="new-password"
-                  required
-                />
+                <div className="staff-password-wrap">
+                  <input
+                    className="field-input"
+                    type={staffPasswordVisible ? 'text' : 'password'}
+                    value={staffPassword}
+                    minLength={8}
+                    maxLength={128}
+                    placeholder={am ? '8+ ቁምፊ ወይም “ፍጠር” ይንኩ' : '8+ chars or tap Generate'}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="pill-btn staff-pw-btn"
+                    onClick={() => setStaffPasswordVisible((v) => !v)}
+                  >
+                    {staffPasswordVisible ? copy.hidePassword : copy.showPassword}
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn staff-pw-btn"
+                    onClick={() => {
+                      setStaffPassword(generateStaffPassword());
+                      setStaffPasswordVisible(true);
+                    }}
+                  >
+                    {copy.generatePassword}
+                  </button>
+                </div>
               </label>
               <label className="field">
                 <span>{copy.role}</span>
@@ -3307,6 +3415,27 @@ export default function App() {
                 {staffSaving ? copy.creatingStaff : copy.createStaff}
               </button>
             </form>
+
+            {staffCredentials && (
+              <div className="staff-credentials-card" role="status">
+                <div className="staff-credentials-head">
+                  <strong>{copy.credentialsReady}</strong>
+                  <div className="staff-credentials-actions">
+                    <button type="button" className="admin-cta" onClick={() => void copyStaffCredentials(staffCredentials)}>
+                      {copy.copyCredentials}
+                    </button>
+                    <button type="button" className="pill-btn" onClick={() => setStaffCredentials(null)}>
+                      {copy.dismissCard}
+                    </button>
+                  </div>
+                </div>
+                <div className="staff-credentials-values">
+                  <span>{copy.username}: <code>{staffCredentials.username}</code></span>
+                  <span>{am ? 'የይለፍ ቃል' : 'Password'}: <code>{staffCredentials.password}</code></span>
+                  <span>{copy.role}: <code>{roleLabel(staffCredentials.role, am)}</code></span>
+                </div>
+              </div>
+            )}
 
             <div className="admin-section-search">
               <AdminSearchField
@@ -3329,6 +3458,7 @@ export default function App() {
                 <div className="admin-empty">{copy.staffNoMatch}</div>
               ) : visibleStaffAccounts.map((staff) => {
                 const protectedAccount = staff.role === 'super_admin';
+                const resetting = resetTargetId === staff.id;
                 return (
                   <article className="staff-account-row" key={staff.id}>
                     <div className="staff-account-main">
@@ -3357,14 +3487,78 @@ export default function App() {
                         </select>
                       </label>
                     )}
-                    <button
-                      type="button"
-                      className="pill-btn"
-                      disabled={protectedAccount || staffBusyId === staff.id}
-                      onClick={() => void updateStaffAccount(staff, { isActive: !staff.isActive })}
-                    >
-                      {staffBusyId === staff.id ? '…' : staff.isActive ? copy.disableAccount : copy.enableAccount}
-                    </button>
+                    <div className="staff-account-actions">
+                      {!protectedAccount && (
+                        <button
+                          type="button"
+                          className="pill-btn"
+                          disabled={staffBusyId === staff.id}
+                          onClick={() => {
+                            if (resetting) {
+                              setResetTargetId(null);
+                              setResetPasswordValue('');
+                            } else {
+                              setResetTargetId(staff.id);
+                              setResetPasswordValue('');
+                              setResetPasswordVisible(false);
+                            }
+                          }}
+                        >
+                          {resetting ? copy.cancel : copy.resetPassword}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        disabled={protectedAccount || staffBusyId === staff.id}
+                        onClick={() => void updateStaffAccount(staff, { isActive: !staff.isActive })}
+                      >
+                        {staffBusyId === staff.id ? '…' : staff.isActive ? copy.disableAccount : copy.enableAccount}
+                      </button>
+                    </div>
+                    {resetting && !protectedAccount && (
+                      <form
+                        className="staff-reset-bar"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void updateStaffAccount(staff, { password: resetPasswordValue });
+                        }}
+                      >
+                        <div className="staff-password-wrap">
+                          <input
+                            className="field-input"
+                            type={resetPasswordVisible ? 'text' : 'password'}
+                            value={resetPasswordValue}
+                            minLength={8}
+                            maxLength={128}
+                            placeholder={copy.newPasswordPlaceholder}
+                            onChange={(e) => setResetPasswordValue(e.target.value)}
+                            autoComplete="new-password"
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="pill-btn staff-pw-btn"
+                            onClick={() => setResetPasswordVisible((v) => !v)}
+                          >
+                            {resetPasswordVisible ? copy.hidePassword : copy.showPassword}
+                          </button>
+                          <button
+                            type="button"
+                            className="pill-btn staff-pw-btn"
+                            onClick={() => {
+                              setResetPasswordValue(generateStaffPassword());
+                              setResetPasswordVisible(true);
+                            }}
+                          >
+                            {copy.generatePassword}
+                          </button>
+                        </div>
+                        <button type="submit" className="admin-cta" disabled={staffBusyId === staff.id || resetPasswordValue.length < 8}>
+                          {copy.savePassword}
+                        </button>
+                      </form>
+                    )}
                   </article>
                 );
               })}

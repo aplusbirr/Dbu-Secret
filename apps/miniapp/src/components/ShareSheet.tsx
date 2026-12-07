@@ -7,14 +7,12 @@ import {
   type ShareCardThemeId,
 } from '../shareCard';
 import { BOT_USERNAME, botMiniAppLink, haptic, shareInTelegram, useTelegramBack } from '../telegram';
-import { IconCheck, IconClose, IconCopy, IconDownload, IconEye, IconSend, IconShare } from './Icons';
+import { IconCheck, IconClose, IconCopy, IconDownload, IconSend, IconShare } from './Icons';
 
 interface Props {
   confession: Confession;
   authorName: string;
   lang: 'en' | 'am';
-  locked?: boolean;
-  onReveal?: () => void;
   onClose: () => void;
   onToast: (message: string) => void;
 }
@@ -36,8 +34,6 @@ const copy = {
     sharedFallback: 'Card downloaded — attach it to share',
     sharedOk: 'Card shared',
     close: 'Close',
-    matureLocked: '18+ confession hidden',
-    revealCard: 'Reveal preview',
   },
   am: {
     title: 'የልጥፍ ካርድ አጋራ',
@@ -55,8 +51,6 @@ const copy = {
     sharedFallback: 'ካርዱ ወርዷል — መለጠፍ ይችላሉ',
     sharedOk: 'ካርዱ ተጋርቷል',
     close: 'ዘጋ',
-    matureLocked: 'የ18+ ልጥፍ ተደብቋል',
-    revealCard: 'ቅድመ እይታ አሳይ',
   },
 };
 
@@ -76,7 +70,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export function ShareSheet({ confession, authorName, lang, locked = false, onReveal, onClose, onToast }: Props) {
+export function ShareSheet({ confession, authorName, lang, onClose, onToast }: Props) {
   const c = copy[lang];
   const [theme, setTheme] = useState<ShareCardThemeId>(defaultTheme);
   const [card, setCard] = useState<RenderedShareCard | null>(null);
@@ -84,7 +78,6 @@ export function ShareSheet({ confession, authorName, lang, locked = false, onRev
   const [error, setError] = useState(false);
   const [busyAction, setBusyAction] = useState<'share' | 'download' | null>(null);
   const [copiedText, setCopiedText] = useState(false);
-  const [previewUnlocked, setPreviewUnlocked] = useState(!locked);
 
   useTelegramBack(true, onClose);
 
@@ -124,7 +117,7 @@ export function ShareSheet({ confession, authorName, lang, locked = false, onRev
     };
   }, [confession, authorName, lang, theme]);
 
-  const num = `#${String(confession.number).padStart(4, '0')}`;
+  const num = `#${confession.number}`;
   const cat = lang === 'am' ? confession.categoryAm : confession.category;
   const shareText = `DBU Secret ${num}\n\n${confession.content}\n\n— @${BOT_USERNAME}`;
 
@@ -273,25 +266,7 @@ export function ShareSheet({ confession, authorName, lang, locked = false, onRev
                   alt={c.previewAlt(num)}
                   className="share-preview-img"
                   data-ready={!rendering}
-                  data-blurred={!previewUnlocked || undefined}
                 />
-              )}
-              {!previewUnlocked && !rendering && card && (
-                <div className="share-preview-lock">
-                  <p>{c.matureLocked}</p>
-                  <button
-                    type="button"
-                    className="share-reveal-btn"
-                    onClick={() => {
-                      haptic('tap');
-                      setPreviewUnlocked(true);
-                      onReveal?.();
-                    }}
-                  >
-                    <IconEye width={16} height={16} />
-                    <span>{c.revealCard}</span>
-                  </button>
-                </div>
               )}
             </div>
           </div>
@@ -301,7 +276,7 @@ export function ShareSheet({ confession, authorName, lang, locked = false, onRev
               <button
                 type="button"
                 className="share-btn-primary"
-                disabled={!card || rendering || !previewUnlocked || busyAction !== null}
+                disabled={!card || rendering || busyAction !== null}
                 onClick={() => void handleShareImage()}
               >
                 <IconShare width={17} height={17} />
@@ -310,7 +285,7 @@ export function ShareSheet({ confession, authorName, lang, locked = false, onRev
               <button
                 type="button"
                 className="share-btn-secondary"
-                disabled={!card || rendering || !previewUnlocked || busyAction !== null}
+                disabled={!card || rendering || busyAction !== null}
                 onClick={handleDownload}
               >
                 <IconDownload width={17} height={17} />

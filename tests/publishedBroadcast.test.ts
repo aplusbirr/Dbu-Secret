@@ -12,8 +12,8 @@ import { broadcastPublishedConfession, type PublishedConfession } from '../apps/
 
 const APP = 'https://dbu-secret-bot.vercel.app/';
 const ID = 'confession-123456';
-const EN_CARD = '📰 <b>New confession</b> · <b>#0042</b>\n🏷 Campus life';
-const AM_CARD = '📰 <b>አዲስ ምስጢር</b> · <b>#0042</b>\n🏷 የካምፓስ ሕይወት';
+const EN_CARD = '📰 <b>New confession</b> · <b>#42</b>\n🏷 Campus life';
+const AM_CARD = '📰 <b>አዲስ ምስጢር</b> · <b>#42</b>\n🏷 የካምፓስ ሕይወት';
 
 type Answer = { ok: boolean; result?: unknown; description?: string; error_code?: number; parameters?: { retry_after?: number } };
 type Call = { method: string; body: Record<string, unknown> | FormData };
@@ -121,7 +121,6 @@ describe('telling students about a newly published confession', () => {
         { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
         { text: '💬 Reply', callback_data: `reply:${ID}` },
       ],
-      [{ text: '🔕 Stop these messages', callback_data: 'alerts:off' }],
     ]);
     const am = sentTo('102');
     expect(field(am, 'text')).toBe(`${AM_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
@@ -130,23 +129,22 @@ describe('telling students about a newly published confession', () => {
         { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
         { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
       ],
-      [{ text: '🔕 እነዚህን መልእክቶች ያቁሙ', callback_data: 'alerts:off' }],
     ]);
   });
 
-  it('leaves out students who turned these messages off', async () => {
+  it('sends published confessions to all Telegram users without a stop-notifications opt-out', async () => {
     students([101n, 'en'], [102n, 'am', false], [103n, 'en']);
 
     await broadcastPublishedConfession(confession());
 
-    expect(calls.map(chat)).toEqual(['101', '103']);
+    expect(calls.map(chat)).toEqual(['101', '102', '103']);
   });
 
   it('leaves the category line out when the confession has none', async () => {
     await broadcastPublishedConfession(confession({ categoryEn: null, categoryAm: null }));
 
     expect(field(calls[0]!, 'text')).toBe(
-      '📰 <b>New confession</b> · <b>#0042</b>\n\n<blockquote>A newly published confession.</blockquote>',
+      '📰 <b>New confession</b> · <b>#42</b>\n\n<blockquote>A newly published confession.</blockquote>',
     );
   });
 
@@ -209,7 +207,6 @@ describe('telling students about a newly published confession', () => {
         { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
         { text: '💬 Reply', callback_data: `reply:${ID}` },
       ],
-      [{ text: '🔕 Stop these messages', callback_data: 'alerts:off' }],
     ]);
     for (const call of rest) expect(field(call, 'photo')).toBe('large');
     expect(field(sentTo('102'), 'caption')).toBe(`${AM_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
@@ -299,7 +296,6 @@ describe('telling students about a newly published confession', () => {
         { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
         { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
       ],
-      [{ text: '🔕 እነዚህን መልእክቶች ያቁሙ', callback_data: 'alerts:off' }],
     ]);
     warn.mockRestore();
   });

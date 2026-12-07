@@ -92,6 +92,7 @@ export type SectionIconName =
   | 'history'
   | 'replies'
   | 'users'
+  | 'bot-admins'
   | 'staff'
   | 'broadcast'
   | 'buttons'
@@ -146,6 +147,13 @@ export function SectionIcon({ name, size = 18 }: { name: SectionIconName; size?:
           <circle cx="9" cy="7" r="4" />
           <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
           <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </Icon>
+      );
+    case 'bot-admins':
+      return (
+        <Icon size={size}>
+          <path d="m3 18 2-9 5 4 2-7 2 7 5-4 2 9z" />
+          <path d="M5 21h14" />
         </Icon>
       );
     case 'staff':

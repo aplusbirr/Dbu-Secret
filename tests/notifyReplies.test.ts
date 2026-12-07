@@ -61,7 +61,7 @@ describe('published confession Telegram notifications', () => {
     );
     expect(payloads[0].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=12');
-    expect(payloads[1].text).toContain('Your comment on confession #0012 has been posted.');
+    expect(payloads[1].text).toContain('Your comment on confession #12 has been posted.');
     expect(payloads[1].reply_markup.inline_keyboard[0][0].web_app.url)
       .toBe('https://dbu-secret-bot.vercel.app/?post=12');
     expect(payloads[2].reply_markup.inline_keyboard[0][0].web_app.url)
@@ -75,7 +75,7 @@ describe('published confession Telegram notifications', () => {
 
     const [en, am] = fetchMock.mock.calls.map((call) => JSON.parse((call[1] as RequestInit).body as string));
     expect(en.text.startsWith('💬 <b>New reply to your comment</b>')).toBe(true);
-    expect(en.text).toContain('confession #0012');
+    expect(en.text).toContain('confession #12');
     expect(en.text).toContain('<i>“Same &lt;here&gt;.”</i>');
     expect(en.reply_markup.inline_keyboard[0]).toEqual([
       { text: '👀 View reply', web_app: { url: `https://dbu-secret-bot.vercel.app/?post=12&comment=${replyId}` } },

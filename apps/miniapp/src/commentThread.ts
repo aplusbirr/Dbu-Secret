@@ -34,7 +34,7 @@ export function buildThreads(items: CommentItem[], sort: ThreadSort): CommentThr
     ordered.reverse();
   } else if (sort === 'relevant') {
     ordered.sort((a, b) =>
-      (b.comment.likes ?? 0) - (a.comment.likes ?? 0)
+      ((b.comment.likes ?? 0) - (b.comment.dislikes ?? 0)) - ((a.comment.likes ?? 0) - (a.comment.dislikes ?? 0))
       || b.replies.length - a.replies.length
       || b.position - a.position);
   }
@@ -65,6 +65,32 @@ export function displayLikes(
 ): { likes: number; liked: boolean } {
   if (source === 'live') return { likes: item.likes ?? 0, liked: item.liked === true };
   return { likes: (item.likes ?? 0) + (locallyLiked ? 1 : 0), liked: locallyLiked };
+}
+
+/**
+ * The like and dislike counts and states to show. In the live app they come from the server;
+ * demo and device-only comments add this device's local vote on top.
+ */
+export function displayCommentVotes(
+  item: CommentItem,
+  source: 'live' | 'local',
+  locallyLiked: boolean,
+  locallyDisliked: boolean,
+): { likes: number; dislikes: number; liked: boolean; disliked: boolean } {
+  if (source === 'live') {
+    return {
+      likes: item.likes ?? 0,
+      dislikes: item.dislikes ?? 0,
+      liked: item.liked === true,
+      disliked: item.disliked === true,
+    };
+  }
+  return {
+    likes: (item.likes ?? 0) + (locallyLiked ? 1 : 0),
+    dislikes: (item.dislikes ?? 0) + (locallyDisliked ? 1 : 0),
+    liked: locallyLiked,
+    disliked: locallyDisliked && !locallyLiked,
+  };
 }
 
 /**

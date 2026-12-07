@@ -5,6 +5,7 @@ import { telegramProfileData } from '../telegramAuth.js';
 import { identityFrom } from '../requestIdentity.js';
 import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
 import { noReactions, reactionsReceived } from '../reactionStats.js';
+import { botStaffAccessFor } from '../botAdmins.js';
 
 function errorShape(code: string, message: string) {
   return { error: { code, message, requestId: 'n/a' } };
@@ -55,6 +56,13 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       throw error;
     }
     return { alias: parsed.data };
+  });
+
+  app.get('/staff-access', async (req, reply) => {
+    const identity = identityFrom(req);
+    if (!identity) return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
+    const access = await botStaffAccessFor(identity.telegramId);
+    return { isBotAdmin: access.isStaff, role: access.role };
   });
 
   app.get('/gender', async (req, reply) => {

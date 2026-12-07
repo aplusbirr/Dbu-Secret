@@ -222,9 +222,9 @@ describe('feed helpers', () => {
     expect(categoryOf({ category: 'Unknown', categoryAm: 'Unknown' })?.slug).toBe('other');
   });
 
-  it('zeroes all five reaction kinds', () => {
-    expect(emptyReactions()).toEqual({ like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 });
-    expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'dislike', 'haha', 'sad', 'cry']);
+  it('zeroes all seven reaction kinds', () => {
+    expect(emptyReactions()).toEqual({ like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 });
+    expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit']);
   });
 });
 

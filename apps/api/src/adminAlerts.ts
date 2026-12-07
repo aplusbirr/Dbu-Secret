@@ -7,6 +7,7 @@ import { postTallies, type PostTally } from './queueDetails.js';
 import { reactionsReceived, type ReactionsReceived } from './reactionStats.js';
 import { callTelegram, escapeHtml, ReusableAttachment, visibleLength } from './telegramApi.js';
 import { ensureUsername } from './userAliases.js';
+import { botAlertRecipients } from './botAdmins.js';
 
 /*
  * The Telegram alert admins get for every new confession: the attachment
@@ -63,7 +64,8 @@ export interface AlertInput {
 
 export interface AlertButton {
   text: string;
-  url: string;
+  url?: string;
+  callback_data?: string;
 }
 
 export interface AlertMessages {
@@ -153,7 +155,7 @@ function details(input: AlertInput): string {
     ? `${escapeHtml(input.category.nameEn)} · ${escapeHtml(input.category.nameAm)}`
     : 'None (shown as Other)';
   const heading = live
-    ? ['📢 <b>New confession published</b>', input.number ? `#${String(input.number).padStart(4, '0')}` : null]
+    ? ['📢 <b>New confession published</b>', input.number ? `#${input.number}` : null]
       .filter(Boolean)
       .join(' · ')
     : '📥 <b>New confession waiting for review</b>';
@@ -197,50 +199,38 @@ function splitText(text: string, firstLimit: number, restLimit: number): string[
   return parts;
 }
 
-function consoleLink(base: string, params: Record<string, string>): string {
-  const url = new URL(base);
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return url.toString();
-}
-
-function writerLabel(author: AlertAuthor): string {
-  if (author.telegramId > 0n) return author.username ? `@${author.username}` : author.name ?? `Telegram user ${author.telegramId}`;
-  return author.shownAs ?? 'Web visitor';
-}
-
 function keyboard(input: AlertInput): AlertButton[][] {
-  const link = (params: Record<string, string>) => consoleLink(input.consoleUrl, params);
   const author = input.author;
   const authorRow: AlertButton[] = author
     ? [
-        // The Users page finds a Telegram account by its ID; web visitors can't be searched for.
         ...(author.telegramId > 0n
-          ? [{ text: '👤 Author’s account', url: link({ section: 'users', search: String(author.telegramId) }) }]
+          ? [{ text: '👤 Author’s account', callback_data: `mod:usr:${author.userId}` }]
           : []),
-        { text: '💬 Their replies', url: link({ section: 'replies', user: author.userId, name: writerLabel(author) }) },
+        { text: '💬 Their replies', callback_data: `mod:rep:${author.userId}` },
       ]
     : [];
-  const reports = { text: input.openReports > 0 ? `🚩 Reports · ${input.openReports}` : '🚩 Reports', url: link({ section: 'reports' }) };
+  const reports: AlertButton = {
+    text: input.openReports > 0 ? `🚩 Reports · ${input.openReports}` : '🚩 Reports',
+    callback_data: 'mod:rpts',
+  };
   if (input.status === 'published') {
-    // Already live: open it as students see it, or take it down from History, where it is at the top.
     return [
       [{ text: '👀 View in the app', url: miniAppPostUrl(input.number) }],
-      [{ text: '🗂 Remove or manage in History', url: link({ section: 'history' }) }],
+      [{ text: '🗑 Remove post', callback_data: `mod:rm:${input.confessionId}` }],
       ...(authorRow.length > 0 ? [authorRow] : []),
-      [reports, { text: '📊 Overview', url: link({ section: 'overview' }) }],
+      [reports, { text: '📊 Overview', callback_data: 'mod:ov' }],
     ];
   }
   return [
-    [{ text: '🛡️ Review this confession', url: link({ review: input.confessionId }) }],
     [
-      { text: '✅ Approve', url: link({ review: input.confessionId, reviewAction: 'publish' }) },
-      { text: '❌ Reject', url: link({ review: input.confessionId, reviewAction: 'reject' }) },
+      { text: '✅ Approve', callback_data: `mod:pub:${input.confessionId}` },
+      { text: '❌ Reject', callback_data: `mod:rej:${input.confessionId}` },
     ],
     ...(authorRow.length > 0 ? [authorRow] : []),
-    [{ text: `📋 Queue · ${input.waiting}`, url: link({ section: 'queue' }) }, reports],
+    [{ text: `📋 Queue · ${input.waiting}`, callback_data: 'mod:q' }, reports],
     [
-      { text: '📊 Overview', url: link({ section: 'overview' }) },
-      { text: '🗂 History', url: link({ section: 'history' }) },
+      { text: '📊 Overview', callback_data: 'mod:ov' },
+      { text: '🗂 History', callback_data: 'mod:hist' },
     ],
   ];
 }
@@ -314,7 +304,9 @@ function noPosts(): PostTally {
 
 /** Tells every admin on Telegram about a new confession. Best effort: it never throws. */
 export async function alertAdminsNewConfession(input: { confessionId: string; source: AlertSource }): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients('confessions');
+  if (recipients.length === 0) return;
   try {
     const confession = await prisma.confession.findUnique({
       where: { id: input.confessionId },
@@ -387,7 +379,7 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
 
     const attachment = file ? new ReusableAttachment(file, `confession-${reference(confession.id)}`, 'alerts') : null;
     // One admin at a time, so the attachment is uploaded once and its copy reused.
-    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+    for (const chatId of recipients) {
       await alertOne(chatId, messages, attachment, unreadable);
     }
   } catch (error) {
@@ -397,7 +389,9 @@ export async function alertAdminsNewConfession(input: { confessionId: string; so
 
 /** Sends every admin a photo or voice comment alert with a quick Remove button. Best effort: never throws. */
 export async function alertAdminsCommentMedia(commentId: string): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients('commentMedia');
+  if (recipients.length === 0) return;
   try {
     const comment = await prisma.comment.findUnique({
       where: { id: commentId },
@@ -427,7 +421,7 @@ export async function alertAdminsCommentMedia(commentId: string): Promise<void> 
     });
 
     const num = comment.confession.confessionNumber;
-    const postTag = num ? `#${String(num).padStart(4, '0')}` : 'post';
+    const postTag = num ? `#${num}` : 'post';
     const mediaTag = comment.mediaKind === 'photo'
       ? '📷 Photo comment'
       : `🎤 Voice comment${comment.mediaSeconds ? ` (${comment.mediaSeconds}s)` : ''}`;
@@ -462,7 +456,7 @@ export async function alertAdminsCommentMedia(commentId: string): Promise<void> 
         )
       : null;
 
-    for (const chatId of env.ADMIN_TELEGRAM_IDS) {
+    for (const chatId of recipients) {
       const sent = attachment ? await attachment.send(chatId, caption, keyboard) : 'file-refused';
       if (sent === 'sent' || sent === 'chat-refused') continue;
       await callTelegram(

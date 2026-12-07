@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { CommentItem, Confession, ReactionKind } from '../data';
-import { categories, demoComments, isMature } from '../data';
+import { categories, demoComments } from '../data';
 import { reactTo } from '../api';
 import { usesDeviceComments } from '../commentThread';
 import { CommentsSheet } from './CommentsSheet';
 import { ConfessionMedia } from './ConfessionMedia';
-import { CategoryIcon, IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconEye, IconEyeOff, IconFlag, IconShare } from './Icons';
+import { CategoryIcon, IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconFemale, IconFlag, IconMale, IconShare } from './Icons';
 import { ReactionBadge } from './Reactions';
 import { ReportSheet } from './ReportSheet';
 import { ShareSheet } from './ShareSheet';
@@ -39,18 +39,18 @@ interface Props {
   anchorId?: string;
   highlighted?: boolean;
   highlightQuery?: string;
-  /** An 18+ confession the reader already chose to see (in Browse) opens uncovered. */
-  defaultRevealed?: boolean;
   /** Opens the comments at this comment (a reply notice's "View reply" link). */
   openCommentId?: string | null;
 }
 
 const REACTIONS: { kind: ReactionKind; label: string; labelAm: string }[] = [
   { kind: 'like', label: 'Like', labelAm: 'ወደድኩት' },
+  { kind: 'love', label: 'Love', labelAm: 'በጣም ወደድኩት' },
   { kind: 'dislike', label: 'Dislike', labelAm: 'አልወደድኩትም' },
   { kind: 'haha', label: 'Haha', labelAm: 'አስቂኝ' },
   { kind: 'sad', label: 'Sad', labelAm: 'አሳዘነኝ' },
   { kind: 'cry', label: 'Cry', labelAm: 'አለቀስኩ' },
+  { kind: 'vomit', label: 'Vomit', labelAm: 'ያስጠላል' },
 ];
 
 function renderHighlighted(text: string, query?: string) {
@@ -75,7 +75,7 @@ function renderHighlighted(text: string, query?: string) {
   );
 }
 
-export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, defaultRevealed = false, openCommentId = null }: Props) {
+export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, openCommentId = null }: Props) {
   const [mine, setMine] = useState<ReactionKind | null>(() => readReaction(confession.id));
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
@@ -168,9 +168,6 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
   };
 
   const slug = categories.find((c) => c.en === confession.category || c.am === confession.category)?.slug ?? 'other';
-  const mature = isMature(confession);
-  const [revealed, setRevealed] = useState(defaultRevealed);
-  const locked = mature && !revealed;
   const isLocalDraft = confession.id.startsWith('demo-local-');
   const readMins = confession.content.length > 480
     ? Math.max(1, Math.round(confession.content.trim().split(/\s+/).length / 200))
@@ -181,7 +178,6 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
       className="card"
       id={anchorId}
       data-cat={slug}
-      data-mature={mature || undefined}
       data-highlighted={highlighted || undefined}
     >
       <div className="card-top">
@@ -189,7 +185,7 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
         <div className="card-ident">
           <span className="card-author">{postAuthor.name}</span>
           <span className="card-sub">
-            <span className="card-num">#{String(confession.number).padStart(4, '0')}</span>
+            <span className="card-num">#{confession.number}</span>
             <span className="meta-sep" aria-hidden="true">·</span>
             <span className="time">
               {confession.createdAt}
@@ -208,53 +204,18 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
             <CategoryIcon slug={slug} width={13} height={13} />
             <span>{lang === 'am' ? confession.categoryAm : confession.category}</span>
           </span>
-          {mature && <span className="card-mature">18+</span>}
         </span>
-        {mature && (
-          <button
-            type="button"
-            className="mature-eye-btn"
-            data-open={revealed}
-            aria-pressed={revealed}
-            aria-label={
-              revealed
-                ? lang === 'am' ? 'የ18+ ልጥፉን ደብቅ' : 'Hide 18+ confession'
-                : lang === 'am' ? 'የ18+ ልጥፉን አሳይ' : 'Show 18+ confession'
-            }
-            onClick={() => {
-              haptic('tap');
-              setRevealed((prev) => !prev);
-            }}
-          >
-            {revealed ? <IconEyeOff width={16} height={16} /> : <IconEye width={16} height={16} />}
-          </button>
-        )}
       </div>
 
-      <div className={locked ? 'mature-spoiler' : undefined}>
-        <p className="card-body" aria-hidden={locked || undefined}>
-          {locked
-            ? confession.content
-            : confession.content
-              ? renderHighlighted(confession.content, highlightQuery)
-              : lang === 'am' ? '📎 የፎቶ/ቪዲዮ ልጥፍ' : '📎 Photo or video confession'}
+      <div>
+        <p className="card-body">
+          {confession.content
+            ? renderHighlighted(confession.content, highlightQuery)
+            : lang === 'am' ? '📎 የፎቶ/ቪዲዮ ልጥፍ' : '📎 Photo or video confession'}
         </p>
-        {locked && (
-          <button
-            type="button"
-            className="mature-eye-overlay"
-            aria-label={lang === 'am' ? 'የ18+ ልጥፉን አሳይ' : 'Show 18+ confession'}
-            onClick={() => {
-              haptic('tap');
-              setRevealed(true);
-            }}
-          >
-            <IconEye width={20} height={20} />
-          </button>
-        )}
       </div>
 
-      {!locked && confession.media && (
+      {confession.media && (
         <ConfessionMedia
           key={confession.media.url}
           media={confession.media}
@@ -263,7 +224,7 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
         />
       )}
 
-      {!locked && latest && (
+      {latest && (
         <button
           type="button"
           className="card-latest"
@@ -330,6 +291,24 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
             </button>
           );
         })}
+        {(confession.authorGender === 'male' || confession.authorGender === 'female') && (
+          <span
+            className="react-gender"
+            data-gender={confession.authorGender}
+            aria-label={
+              confession.authorGender === 'male'
+                ? lang === 'am' ? 'ወንድ' : 'Male'
+                : lang === 'am' ? 'ሴት' : 'Female'
+            }
+          >
+            {confession.authorGender === 'male' ? <IconMale width={13} height={13} /> : <IconFemale width={13} height={13} />}
+            <span>
+              {confession.authorGender === 'male'
+                ? lang === 'am' ? 'ወንድ' : 'Male'
+                : lang === 'am' ? 'ሴት' : 'Female'}
+            </span>
+          </span>
+        )}
       </div>
 
       <div className="card-actions">
@@ -424,8 +403,6 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
           confession={confession}
           authorName={postAuthor.name}
           lang={lang}
-          locked={locked}
-          onReveal={() => setRevealed(true)}
           onClose={() => setOpenShare(false)}
           onToast={onToast}
         />

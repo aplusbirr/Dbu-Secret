@@ -131,11 +131,12 @@ describe('threaded comments', () => {
     });
     // An Author comment never carries the confessor's username.
     expect(JSON.stringify(body)).not.toContain('Quiet Cedar');
-    // The viewer's own like is looked up in the same query.
+    // The viewer's own like and dislike are looked up in the same query.
     expect(prismaMock.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({
         likes: { where: { userId: 'viewer-1' }, select: { userId: true } },
-        _count: { select: { likes: true } },
+        dislikes: { where: { userId: 'viewer-1' }, select: { userId: true } },
+        _count: { select: { likes: true, dislikes: true } },
       }),
     }));
   });

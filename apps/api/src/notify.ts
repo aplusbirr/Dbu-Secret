@@ -1,6 +1,7 @@
 import { env } from './env.js';
 import { prisma } from '@dbu/database';
 import { alertAdminsNewConfession, type AlertSource } from './adminAlerts.js';
+import { botAlertRecipients } from './botAdmins.js';
 import { miniAppCommentUrl, miniAppPostUrl, miniAppUrl } from './miniApp.js';
 import { broadcastPublishedConfession, type PublishedConfession } from './publishedBroadcast.js';
 
@@ -22,7 +23,7 @@ function preview(text: string, max = 160): string {
 }
 
 function tag(number: number | null | undefined): string {
-  return number ? `#${String(number).padStart(4, '0')}` : 'your confession';
+  return number ? `#${number}` : 'your confession';
 }
 
 /**
@@ -257,11 +258,13 @@ export async function notifyAdminsNewReport(input: {
   reason: string;
   details: string | null;
 }): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN || env.ADMIN_TELEGRAM_IDS.length === 0) return;
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const recipients = await botAlertRecipients('reports');
+  if (recipients.length === 0) return;
   const note = input.details ? `\n<b>Details:</b> ${escapeHtml(preview(input.details, 180))}` : '';
   const text = `🚩 <b>New report received</b>\n\n<b>Confession:</b> ${tag(input.number)}\n<b>Reason:</b> ${escapeHtml(input.reason)}${note}`;
   await Promise.allSettled(
-    env.ADMIN_TELEGRAM_IDS.map((id) =>
+    recipients.map((id) =>
       deliver(id, text, { label: 'Review in Staff Console', url: env.ADMIN_URL }),
     ),
   );

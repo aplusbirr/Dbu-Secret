@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { AvatarLook } from '../avatar';
-import { IconHeartFilled } from './Icons';
+import { IconHeartFilled, IconThumbsDown, IconThumbsUp } from './Icons';
 import { UserAvatar } from './UserAvatar';
 
 /** Text longer than this folds behind "See more" (the bubble also clamps to six lines). */
@@ -8,8 +8,8 @@ const FOLD_AFTER = 320;
 const FOLD_LINES = 6;
 
 const LABELS = {
-  en: { like: 'Like', liked: 'Liked', reply: 'Reply', seeMore: 'See more', author: 'Author', you: 'You' },
-  am: { like: 'ውደድ', liked: 'ተወዷል', reply: 'መልስ', seeMore: 'ተጨማሪ አሳይ', author: 'ጸሐፊ', you: 'እርስዎ' },
+  en: { like: 'Like', liked: 'Liked', dislike: 'Dislike', disliked: 'Disliked', reply: 'Reply', seeMore: 'See more', author: 'Author', you: 'You' },
+  am: { like: 'ውደድ', liked: 'ተወዷል', dislike: 'አልወደድኩም', disliked: 'አልተወደደም', reply: 'መልስ', seeMore: 'ተጨማሪ አሳይ', author: 'ጸሐፊ', you: 'እርስዎ' },
 } as const;
 
 export interface CommentRowProps {
@@ -26,11 +26,14 @@ export interface CommentRowProps {
   time: string;
   likes: number;
   liked: boolean;
+  dislikes?: number;
+  disliked?: boolean;
   nested: boolean;
   /** The comment a link opened, marked for a moment. */
   highlighted: boolean;
   canReply: boolean;
   onLike: () => void;
+  onDislike?: () => void;
   onReply: () => void;
   /** The "···" menu (Edit, Delete or Report). */
   actions?: ReactNode;
@@ -40,7 +43,7 @@ export interface CommentRowProps {
 
 /** One comment, Facebook style: the name and text in a rounded bubble, then time, Like and Reply. */
 export function CommentRow(props: CommentRowProps) {
-  const { id, lang, name, look, role, mention, text, time, likes, liked, nested, highlighted, canReply } = props;
+  const { id, lang, name, look, role, mention, text, time, likes, liked, dislikes = 0, disliked = false, nested, highlighted, canReply } = props;
   const t = LABELS[lang];
   const [expanded, setExpanded] = useState(false);
   const long = text.length > FOLD_AFTER || text.split('\n').length > FOLD_LINES;
@@ -87,13 +90,26 @@ export function CommentRow(props: CommentRowProps) {
           <span className="cmt-time">{time}</span>
           <button
             type="button"
-            className="cmt-action"
+            className="cmt-action cmt-vote-btn"
             data-liked={liked || undefined}
             aria-pressed={liked}
             aria-label={likes > 0 ? `${liked ? t.liked : t.like} · ${likes}` : undefined}
             onClick={props.onLike}
           >
-            {liked ? t.liked : t.like}
+            <IconThumbsUp width={13} height={13} />
+            <span>{liked ? t.liked : t.like}</span>
+          </button>
+          <button
+            type="button"
+            className="cmt-action cmt-vote-btn"
+            data-disliked={disliked || undefined}
+            aria-pressed={disliked}
+            aria-label={dislikes > 0 ? `${disliked ? t.disliked : t.dislike} · ${dislikes}` : undefined}
+            onClick={props.onDislike}
+          >
+            <IconThumbsDown width={13} height={13} />
+            <span>{disliked ? t.disliked : t.dislike}</span>
+            {dislikes > 0 && <span className="cmt-vote-count">{dislikes}</span>}
           </button>
           {canReply && (
             <button type="button" className="cmt-action" onClick={props.onReply}>

@@ -50,7 +50,61 @@ function isAdmin(req: FastifyRequest): Promise<boolean> {
 type ReactionTotals = Record<ReactionKind, number>;
 
 function emptyTotals(): ReactionTotals {
-  return { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 };
+  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 };
+}
+
+let commentDislikesReady: Promise<void> | null = null;
+
+async function ensureCommentDislikesTable(): Promise<void> {
+  const exec = (prisma as { $executeRaw?: unknown }).$executeRaw;
+  if (typeof exec !== 'function') return;
+  if (!commentDislikesReady) {
+    commentDislikesReady = (async () => {
+      await prisma.$executeRaw`
+        CREATE TABLE IF NOT EXISTS comment_dislikes (
+          comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (comment_id, user_id)
+        )
+      `;
+      await prisma.$executeRaw`
+        CREATE INDEX IF NOT EXISTS comment_dislikes_user_id_idx ON comment_dislikes(user_id)
+      `;
+    })().catch((err) => {
+      commentDislikesReady = null;
+      throw err;
+    });
+  }
+  await commentDislikesReady;
+}
+
+type CommentVoteModel = {
+  createMany?: (args: { data: Array<{ commentId: string; userId: string }>; skipDuplicates: boolean }) => Promise<unknown>;
+  upsert: (args: {
+    where: { commentId_userId: { commentId: string; userId: string } };
+    create: { commentId: string; userId: string };
+    update: Record<string, never>;
+  }) => Promise<unknown>;
+  deleteMany: (args: { where: { commentId: string; userId: string } }) => Promise<unknown>;
+  count: (args: { where: { commentId: string } }) => Promise<number>;
+  findFirst?: (args: { where: { commentId: string; userId: string }; select: { userId: true } }) => Promise<unknown>;
+};
+
+function commentVoteTable(kind: 'like' | 'dislike'): CommentVoteModel | undefined {
+  return (prisma as unknown as Record<string, CommentVoteModel | undefined>)[
+    kind === 'like' ? 'commentLike' : 'commentDislike'
+  ];
+}
+
+async function commentVoteCounts(commentId: string): Promise<{ likes: number; dislikes: number }> {
+  const likesTable = commentVoteTable('like');
+  const dislikesTable = commentVoteTable('dislike');
+  const [likes, dislikes] = await Promise.all([
+    likesTable ? likesTable.count({ where: { commentId } }) : Promise.resolve(0),
+    dislikesTable ? dislikesTable.count({ where: { commentId } }) : Promise.resolve(0),
+  ]);
+  return { likes, dislikes };
 }
 
 /**
@@ -217,7 +271,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         take: pageSize,
         include: {
           category: true,
-          author: { select: { id: true, alias: true } },
+          author: { select: { id: true, alias: true, gender: true } },
         },
       }),
       prisma.confession.count({ where }),
@@ -225,7 +279,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = items as Array<{
       id: string;
-      author?: { id: string; alias: string | null } | null;
+      author?: { id: string; alias: string | null; gender?: string | null } | null;
       [key: string]: unknown;
     }>;
     const ids = rows.map((item: { id: string }) => item.id);
@@ -239,6 +293,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
           // Only staff get the author's account id and the moderators' notes; the console shows the notes.
           ...(admin ? { authorId, moderatorNote, rejectionReason } : {}),
           authorAlias: author ? author.alias ?? await ensureUsername(author.id) : null,
+          authorGender: author?.gender === 'male' || author?.gender === 'female' ? author.gender : null,
           media: await mediaInfo(item.id),
           reactions: reactions.get(item.id) ?? emptyTotals(),
           comments: comments.get(item.id) ?? 0,
@@ -570,7 +625,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     const parsed = reactionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.status(400).send(errorShape('validation_error', 'Pick like, dislike, haha, sad or cry.'));
+      return reply.status(400).send(errorShape('validation_error', 'Pick like, love, dislike, haha, sad, cry or vomit.'));
     }
 
     const identity = identityFrom(req as never);
@@ -636,6 +691,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       : null;
     // Read before the query: the next live check starts from here, less the overlap.
     const asOf = Date.now();
+    await ensureCommentDislikesTable();
     const rows = await prisma.comment.findMany({
       where: { confessionId: id, ...VISIBLE_COMMENT, ...(since ? { createdAt: { gte: new Date(since) } } : {}) },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -653,16 +709,23 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         mediaMime: true,
         mediaSeconds: true,
         author: { select: { id: true, alias: true } },
-        _count: { select: { likes: true } },
-        // Whether the viewer liked each comment, in the same query.
-        ...(viewer ? { likes: { where: { userId: viewer.id }, select: { userId: true } } } : {}),
+        _count: { select: { likes: true, dislikes: true } },
+        // Whether the viewer liked or disliked each comment, in the same query.
+        ...(viewer
+          ? {
+              likes: { where: { userId: viewer.id }, select: { userId: true } },
+              dislikes: { where: { userId: viewer.id }, select: { userId: true } },
+            }
+          : {}),
       },
     });
     const items = rows.slice(0, COMMENT_PAGE);
     return {
       items: await Promise.all(items.map(async (item) => {
-        const { author, _count, likes, asConfessor, parentId, replyToId, mediaKind, mediaMime, mediaSeconds, ...publicItem } = item as typeof item & {
+        const { author, _count, likes, dislikes, asConfessor, parentId, replyToId, mediaKind, mediaMime, mediaSeconds, ...publicItem } = item as typeof item & {
           likes?: Array<{ userId: string }>;
+          dislikes?: Array<{ userId: string }>;
+          _count?: { likes?: number; dislikes?: number };
           mediaKind?: string | null;
           mediaMime?: string | null;
           mediaSeconds?: number | null;
@@ -677,7 +740,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
           replyToId: replyToId ?? null,
           media: mediaKind ? { kind: mediaKind, mime: mediaMime ?? null, seconds: mediaSeconds ?? null } : null,
           likes: _count?.likes ?? 0,
+          dislikes: _count?.dislikes ?? 0,
           liked: Boolean(likes?.length),
+          disliked: Boolean(dislikes?.length),
         };
       })),
       viewerIsAuthor: Boolean(viewer && confession.authorId === viewer.id),
@@ -755,8 +820,11 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(204).send();
   });
 
-  // One like per person per comment, counted for everyone. Repeating a like or an unlike is harmless.
-  app.put('/:id/comments/:commentId/like', async (req, reply) => {
+  const setCommentVote = async (
+    req: FastifyRequest,
+    reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+    kind: 'like' | 'dislike',
+  ) => {
     const { id, commentId } = req.params as { id: string; commentId: string };
     const identity = identityFrom(req as never);
     if (!identity) {
@@ -773,7 +841,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       select: { id: true, isBanned: true },
     });
     if (user.isBanned) {
-      return reply.status(403).send(errorShape('banned', 'You cannot like comments right now.'));
+      return reply.status(403).send(errorShape('banned', 'You cannot react to comments right now.'));
     }
     const comment = await prisma.comment.findFirst({
       where: { id: commentId, confessionId: id, ...VISIBLE_COMMENT },
@@ -781,34 +849,62 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!comment) return reply.status(404).send(errorShape('not_found', 'That comment is not available.'));
 
-    if (typeof (prisma.commentLike as { createMany?: unknown }).createMany === 'function') {
-      await prisma.commentLike.createMany({
+    await ensureCommentDislikesTable();
+    const opposite = commentVoteTable(kind === 'like' ? 'dislike' : 'like');
+    const target = commentVoteTable(kind)!;
+    if (opposite) await opposite.deleteMany({ where: { commentId, userId: user.id } });
+    if (typeof target.createMany === 'function') {
+      await target.createMany({
         data: [{ commentId, userId: user.id }],
         skipDuplicates: true,
       });
     } else {
-      await prisma.commentLike.upsert({
+      await target.upsert({
         where: { commentId_userId: { commentId, userId: user.id } },
         create: { commentId, userId: user.id },
         update: {},
       });
     }
-    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: true };
-  });
+    const counts = await commentVoteCounts(commentId);
+    return { ...counts, liked: kind === 'like', disliked: kind === 'dislike' };
+  };
 
-  app.delete('/:id/comments/:commentId/like', async (req, reply) => {
+  const clearCommentVote = async (
+    req: FastifyRequest,
+    reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+    kind: 'like' | 'dislike',
+  ) => {
     const { commentId } = req.params as { id: string; commentId: string };
     const identity = identityFrom(req as never);
     if (!identity) {
       return reply.status(401).send(errorShape('unauthorized', 'Reload the app and try again.'));
     }
+    await ensureCommentDislikesTable();
     const user = await prisma.user.findUnique({
       where: { telegramId: identity.telegramId },
       select: { id: true },
     });
-    if (user) await prisma.commentLike.deleteMany({ where: { commentId, userId: user.id } });
-    return { likes: await prisma.commentLike.count({ where: { commentId } }), liked: false };
-  });
+    const target = commentVoteTable(kind);
+    const opposite = commentVoteTable(kind === 'like' ? 'dislike' : 'like');
+    if (user && target) await target.deleteMany({ where: { commentId, userId: user.id } });
+    const hasOpposite = Boolean(
+      user && typeof opposite?.findFirst === 'function'
+        ? await opposite.findFirst({ where: { commentId, userId: user.id }, select: { userId: true } })
+        : false,
+    );
+    const counts = await commentVoteCounts(commentId);
+    return {
+      ...counts,
+      liked: kind === 'dislike' ? hasOpposite : false,
+      disliked: kind === 'like' ? hasOpposite : false,
+    };
+  };
+
+  // One like or dislike per person per comment, counted for everyone and mutually exclusive.
+  app.put('/:id/comments/:commentId/like', (req, reply) => setCommentVote(req, reply, 'like'));
+  app.delete('/:id/comments/:commentId/like', (req, reply) => clearCommentVote(req, reply, 'like'));
+  app.put('/:id/comments/:commentId/dislike', (req, reply) => setCommentVote(req, reply, 'dislike'));
+  app.delete('/:id/comments/:commentId/dislike', (req, reply) => clearCommentVote(req, reply, 'dislike'));
 
   app.post('/:id/comments', { bodyLimit: 5 * 1024 * 1024 }, async (req, reply) => {
     const { id } = req.params as { id: string };
@@ -960,7 +1056,9 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         ? { kind: decodedMedia.info.kind, mime: decodedMedia.info.mime, seconds: decodedMedia.info.seconds ?? null }
         : null,
       likes: 0,
+      dislikes: 0,
       liked: false,
+      disliked: false,
     });
   });
 

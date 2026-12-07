@@ -3,6 +3,7 @@ import type { CommentItem } from '../apps/miniapp/src/data';
 import {
   REPLIES_SHOWN,
   buildThreads,
+  displayCommentVotes,
   displayLikes,
   foldReplies,
   growWindow,
@@ -81,6 +82,18 @@ describe('comment threads', () => {
     expect(displayLikes(comment('x', { likes: 4 }), 'live', true)).toEqual({ likes: 4, liked: false });
     expect(displayLikes(comment('x', { likes: 0 }), 'local', true)).toEqual({ likes: 1, liked: true });
     expect(displayLikes(comment('x'), 'local', false)).toEqual({ likes: 0, liked: false });
+    expect(displayCommentVotes(comment('x', { likes: 4, dislikes: 2, disliked: true }), 'live', false, false)).toEqual({
+      likes: 4,
+      dislikes: 2,
+      liked: false,
+      disliked: true,
+    });
+    expect(displayCommentVotes(comment('x', { likes: 1, dislikes: 1 }), 'local', false, true)).toEqual({
+      likes: 1,
+      dislikes: 2,
+      liked: false,
+      disliked: true,
+    });
   });
 });
 

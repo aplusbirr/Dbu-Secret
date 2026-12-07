@@ -267,7 +267,7 @@ export function CleanupSection({
             {preview.items.map((item) => (
               <li key={item.id}>
                 <div>
-                  <strong>{item.confessionNumber ? `#${String(item.confessionNumber).padStart(4, '0')}` : item.id.slice(0, 8)}</strong>
+                  <strong>{item.confessionNumber ? `#${item.confessionNumber}` : item.id.slice(0, 8)}</strong>
                   <span>{dateLabel(item.createdAt, am)} · {statusLabel(item.status)} · {item.category ? (am ? item.category.nameAm : item.category.nameEn) : (am ? 'ርዕስ የለም' : 'No topic')}</span>
                 </div>
                 <p>{item.content || (am ? 'የሚዲያ ልጥፍ' : 'Media-only post')}</p>

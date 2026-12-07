@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { canOpenSection, readConsoleLink, withoutConsoleLink } from '../apps/admin/src/consoleLinks';
 import { RepliesSection } from '../apps/admin/src/Replies';
 
-const BOT_SECTIONS = ['overview', 'queue', 'reports', 'history', 'replies', 'users', 'staff', 'broadcast', 'buttons', 'autopost', 'cleanup'] as const;
+const BOT_SECTIONS = ['overview', 'queue', 'reports', 'history', 'replies', 'users', 'bot-admins', 'staff', 'broadcast', 'buttons', 'autopost', 'cleanup'] as const;
 
 describe('readConsoleLink', () => {
   it('opens each section the bot links to', () => {
@@ -59,7 +59,7 @@ describe('readConsoleLink', () => {
 
 describe('canOpenSection', () => {
   const everyone = ['overview', 'queue', 'reports', 'history'] as const;
-  const managers = ['users', 'replies', 'broadcast', 'buttons', 'autopost', 'cleanup'] as const;
+  const managers = ['users', 'bot-admins', 'replies', 'broadcast', 'buttons', 'autopost', 'cleanup'] as const;
 
   it('lets a moderator open only the moderation pages', () => {
     for (const section of everyone) expect(canOpenSection('moderator', section)).toBe(true);

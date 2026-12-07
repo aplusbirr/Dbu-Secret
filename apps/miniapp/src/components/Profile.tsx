@@ -32,7 +32,6 @@ import { MyConfessions } from './MyConfessions';
 import { ReferralSheet } from './Referral';
 import { UserAvatar } from './UserAvatar';
 import {
-  IconBell,
   IconCheck,
   IconChevron,
   IconComment,
@@ -100,14 +99,6 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       active = false;
     };
   }, []);
-
-  const [alertsOn, setAlertsOn] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('dbu-mini:alerts') === 'true';
-    } catch {
-      return false;
-    }
-  });
 
   useEffect(
     () =>
@@ -210,8 +201,6 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         language: 'ቋንቋ',
         languageSub: 'የመተግበሪያው ቋንቋ',
         languageVal: 'አማርኛ',
-        alerts: 'የምላሽ ማሳወቂያ',
-        alertsSub: 'አዲስ ምላሾች ሲኖሩ ማሳወቂያ',
         privacy: 'ማንነትና ግላዊነት',
         privacySub: 'የቴሌግራም ማንነትዎ በፍጹም አይታተምም፤ ይህ ስም በልጥፎችና ምላሾች ላይ ይታያል',
         privacyVal: 'ተጠብቋል',
@@ -258,8 +247,6 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
         language: 'Language',
         languageSub: 'App reading language',
         languageVal: 'English',
-        alerts: 'Reply alerts',
-        alertsSub: 'Notify when someone replies to your thread',
         privacy: 'Anonymity & privacy',
         privacySub: 'Your Telegram identity is never published; this username appears on your posts and replies',
         privacyVal: 'Protected',
@@ -385,22 +372,6 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       onToast(lang === 'am' ? 'መቅዳት አልተቻለም' : 'Could not copy');
       haptic('error');
     }
-  };
-
-  const toggleAlerts = () => {
-    const next = !alertsOn;
-    setAlertsOn(next);
-    try {
-      localStorage.setItem('dbu-mini:alerts', String(next));
-    } catch {
-      // ignore
-    }
-    haptic('tap');
-    onToast(
-      next
-        ? (lang === 'am' ? 'የምላሽ ማሳወቂያዎች በርተዋል' : 'Reply alerts enabled')
-        : (lang === 'am' ? 'የምላሽ ማሳወቂያዎች ጠፍተዋል' : 'Reply alerts muted'),
-    );
   };
 
   return (
@@ -724,23 +695,6 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
             </span>
             <span className="you-row-val">{t.languageVal}</span>
             <IconChevron width={16} height={16} />
-          </button>
-
-          <button
-            type="button"
-            className="you-row"
-            role="switch"
-            aria-checked={alertsOn}
-            onClick={toggleAlerts}
-          >
-            <span className="you-row-icon" data-tone="amber"><IconBell width={17} height={17} /></span>
-            <span className="you-row-copy">
-              <strong>{t.alerts}</strong>
-              <small>{t.alertsSub}</small>
-            </span>
-            <span className="you-switch" data-on={alertsOn || undefined} aria-hidden="true">
-              <span className="you-switch-thumb" />
-            </span>
           </button>
         </div>
       </section>

@@ -13,7 +13,7 @@ const JUMP_THRESHOLD = 50;
 
 function totalReactions(c: Confession): number {
   const r = c.reactions;
-  return (r?.like ?? 0) + (r?.dislike ?? 0) + (r?.haha ?? 0) + (r?.sad ?? 0) + (r?.cry ?? 0);
+  return (r?.like ?? 0) + (r?.love ?? 0) + (r?.dislike ?? 0) + (r?.haha ?? 0) + (r?.sad ?? 0) + (r?.cry ?? 0) + (r?.vomit ?? 0);
 }
 
 interface Props {
@@ -137,8 +137,8 @@ export function Feed({
     if (!trimmedQuery) return bySaved;
     const terms = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
     return bySaved.filter((c) => {
-      const padded = `#${String(c.number).padStart(4, '0')}`;
-      const haystack = `${c.content} ${c.category} ${c.categoryAm} ${c.number} ${padded}`.toLowerCase();
+      const tagged = `#${c.number}`;
+      const haystack = `${c.content} ${c.category} ${c.categoryAm} ${c.number} ${tagged}`.toLowerCase();
       return terms.every((term) => haystack.includes(term));
     });
   }, [shown, active, sort, savedIds, trimmedQuery]);

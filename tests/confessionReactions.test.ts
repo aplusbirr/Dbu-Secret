@@ -90,8 +90,10 @@ describe('reaction toggles', () => {
     expect(state.rows.map((row) => row.kind)).toEqual(['like']);
     expect((await post('like')).json().active).toBe(false);
     expect(state.rows).toEqual([]);
-    expect((await post('haha')).json().active).toBe(true);
-    expect(state.rows.map((row) => row.kind)).toEqual(['haha']);
-    expect(txMock.$queryRaw).toHaveBeenCalledTimes(3);
+    expect((await post('love')).json().active).toBe(true);
+    expect(state.rows.map((row) => row.kind)).toEqual(['love']);
+    expect((await post('vomit')).json().active).toBe(true);
+    expect(state.rows.map((row) => row.kind)).toEqual(['vomit']);
+    expect(txMock.$queryRaw).toHaveBeenCalledTimes(4);
   });
 });

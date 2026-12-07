@@ -1,5 +1,5 @@
 import type { Confession } from './data';
-import { categories, isMature } from './data';
+import { categories } from './data';
 import { BOT_USERNAME } from './telegram';
 
 export type ShareCardThemeId = 'paper' | 'pine' | 'night';
@@ -372,8 +372,8 @@ export async function renderConfessionShareCard(options: {
     headerY + 43,
   );
 
-  // Right-aligned confession number (+ optional 18+ badge)
-  const numLabel = `#${String(confession.number).padStart(4, '0')}`;
+  // Right-aligned confession number
+  const numLabel = `#${confession.number}`;
   ctx.font = '600 24px "JetBrains Mono", monospace';
   const numMetrics = ctx.measureText(numLabel);
   const numPadX = 18;
@@ -389,19 +389,6 @@ export async function renderConfessionShareCard(options: {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(numLabel, numBoxX + numBoxW / 2, numBoxY + numBoxH / 2 + 1);
-
-  const mature = isMature(confession);
-  if (mature) {
-    const mLabel = '18+';
-    ctx.font = '700 20px "JetBrains Mono", monospace';
-    const mW = ctx.measureText(mLabel).width + 26;
-    const mX = numBoxX - mW - 10;
-    drawRoundedRect(ctx, mX, numBoxY, mW, numBoxH, 12);
-    ctx.fillStyle = p.matureBg;
-    ctx.fill();
-    ctx.fillStyle = p.matureText;
-    ctx.fillText(mLabel, mX + mW / 2, numBoxY + numBoxH / 2 + 1);
-  }
 
   // Divider line below brand header
   const topDividerY = headerY + logoSize + 34;
@@ -493,10 +480,12 @@ export async function renderConfessionShareCard(options: {
 
   const totalReactions =
     confession.reactions.like +
+    confession.reactions.love +
     confession.reactions.dislike +
     confession.reactions.haha +
     confession.reactions.sad +
-    confession.reactions.cry;
+    confession.reactions.cry +
+    confession.reactions.vomit;
 
   const footTextY = footDividerY + 32;
   ctx.textAlign = 'left';
@@ -538,10 +527,9 @@ export async function renderConfessionShareCard(options: {
   });
 
   const dataUrl = canvas.toDataURL('image/png');
-  const padded = String(confession.number).padStart(4, '0');
   return {
     blob,
     dataUrl,
-    filename: `dbu-secret-${padded}.png`,
+    filename: `dbu-secret-${confession.number}.png`,
   };
 }

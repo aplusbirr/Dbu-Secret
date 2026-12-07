@@ -26,6 +26,52 @@ export async function nextConfessionNumber(tx: Prisma.TransactionClient): Promis
 /** The settings row, in bot_menu_settings, that holds the staff console's Auto-post switch. */
 export const PUBLISHING_SETTING_ID = 'publishing';
 
+/** The settings row, in bot_menu_settings, that holds dynamic Telegram bot admins. */
+export const BOT_ADMINS_SETTING_ID = 'bot_admins';
+
+const BOT_ADMINS_LOCK = 0x444255424f544144n;
+
+/**
+ * Reads the raw bot_admins JSON config from bot_menu_settings.
+ * Returns null if the row is missing or unreadable so callers fail safe.
+ */
+export async function readBotAdminsRaw(client: Pick<PrismaClient, '$queryRaw'> | Prisma.TransactionClient = prisma): Promise<unknown> {
+  try {
+    if (typeof client?.$queryRaw !== 'function') return null;
+    const rows = await client.$queryRaw<Array<{ config: unknown }>>`
+      SELECT config FROM bot_menu_settings WHERE id = ${BOT_ADMINS_SETTING_ID} LIMIT 1
+    `;
+    return rows?.[0]?.config ?? null;
+  } catch (error) {
+    console.warn(`[database] Could not read bot_admins setting: ${(error as Error).message}`);
+    return null;
+  }
+}
+
+export async function writeBotAdminsRaw(
+  config: unknown,
+  tx: Prisma.TransactionClient,
+): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO bot_menu_settings (id, config, updated_at)
+    VALUES (${BOT_ADMINS_SETTING_ID}, ${JSON.stringify(config)}::jsonb, NOW())
+    ON CONFLICT (id) DO UPDATE
+    SET config = EXCLUDED.config, updated_at = NOW()
+  `;
+}
+
+export async function withBotAdminsTransaction<T>(
+  work: (tx: Prisma.TransactionClient, currentRaw: unknown) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    if (typeof tx.$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOT_ADMINS_LOCK})`;
+    }
+    const currentRaw = await readBotAdminsRaw(tx);
+    return work(tx, currentRaw);
+  });
+}
+
 /**
  * Whether the staff console's Auto-post switch is on. Off unless an admin turned it on: a missing,
  * malformed or unreadable setting means every confession waits for an admin's approval.

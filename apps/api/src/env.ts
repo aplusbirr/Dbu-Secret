@@ -14,6 +14,7 @@ export const env = {
     .map((origin) => origin.trim())
     .filter(Boolean),
   TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN ?? '',
+  TELEGRAM_BOT_USERNAME: (process.env.TELEGRAM_BOT_USERNAME ?? 'dbusecretbot').trim().replace(/^@+/, ''),
   TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET ?? '',
   CHANNEL_ID: process.env.CHANNEL_ID ?? '',
   DISCUSSION_GROUP_ID: process.env.DISCUSSION_GROUP_ID ?? '',

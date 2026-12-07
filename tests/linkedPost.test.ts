@@ -11,7 +11,7 @@ function post(id: string, number: number): Confession {
     category: 'Other',
     categoryAm: 'ሌላ',
     createdAt: '1d',
-    reactions: { like: 0, dislike: 0, haha: 0, sad: 0, cry: 0 },
+    reactions: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 },
     comments: 0,
   };
 }

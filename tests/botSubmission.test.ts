@@ -191,7 +191,7 @@ describe('Telegram bot confession submission', () => {
     vi.unstubAllGlobals();
 
     expect(prismaMock.user.findMany).toHaveBeenCalledWith({
-      where: { telegramId: { gt: 0n }, notifyNewConfessions: true },
+      where: { telegramId: { gt: 0n } },
       select: { telegramId: true, language: true },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -199,7 +199,7 @@ describe('Telegram bot confession submission', () => {
     expect(request[0]).toBe('https://api.telegram.org/bot123456:TEST_token/sendMessage');
     expect(JSON.parse(request[1].body)).toMatchObject({
       chat_id: '7002',
-      text: expect.stringContaining('#0007'),
+      text: expect.stringContaining('#7'),
     });
   });
 });

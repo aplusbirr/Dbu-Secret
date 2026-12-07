@@ -858,6 +858,42 @@ html.dark .app .card-tags .card-cat {
   border-top: 0;
 }
 
+.app .react-gender {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  font-size: 11.5px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+}
+
+.app .react-gender[data-gender='male'] {
+  color: #1d63dc;
+  background: color-mix(in srgb, #2b77f5 11%, transparent);
+  border-color: color-mix(in srgb, #2b77f5 24%, transparent);
+}
+
+.app .react-gender[data-gender='female'] {
+  color: #c22d6b;
+  background: color-mix(in srgb, #e84587 11%, transparent);
+  border-color: color-mix(in srgb, #e84587 24%, transparent);
+}
+
+html[data-scheme='dark'] .app .react-gender[data-gender='male'],
+html.dark .app .react-gender[data-gender='male'] {
+  color: #7ab1ff;
+}
+
+html[data-scheme='dark'] .app .react-gender[data-gender='female'],
+html.dark .app .react-gender[data-gender='female'] {
+  color: #ff8dbd;
+}
+
 .app .react {
   flex: 0 0 auto;
   min-width: 36px;

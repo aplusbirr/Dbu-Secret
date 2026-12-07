@@ -72,6 +72,10 @@ export const IconShare = (p: P) => (
   </S>
 );
 
+export const IconThumbsUp = (p: P) => (
+  <S {...p}><path d="M14.5 9.5 12 3l-1.2 2.4a4 4 0 0 0-.3 1.9l.3 2.2H6.2a2 2 0 0 0-2 2.4l1.1 5A2 2 0 0 0 7.3 18.5H14v-9Z" /><path d="M17 18.5h2v-9h-2" /></S>
+);
+
 export const IconThumbsDown = (p: P) => (
   <S {...p}><path d="M14.5 14.5 12 21l-1.2-2.4a4 4 0 0 1-.3-1.9l.3-2.2H6.2a2 2 0 0 1-2-2.4l1.1-5A2 2 0 0 1 7.3 5.5H14v9Z" /><path d="M17 5.5h2v9h-2" /></S>
 );

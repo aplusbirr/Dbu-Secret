@@ -10,6 +10,7 @@ import {
   loadComments,
   postComment,
   reportComment,
+  setCommentDislike,
   setCommentLike,
 } from '../apps/miniapp/src/api';
 
@@ -154,15 +155,47 @@ describe('the comment client', () => {
   });
 
   it('likes with PUT and unlikes with DELETE', async () => {
-    const fetchMock = respond({ likes: 3, liked: true });
-    await expect(setCommentLike('conf-1', 'c-1', true)).resolves.toEqual({ likes: 3, liked: true });
+    const fetchMock = respond({ likes: 3, dislikes: 0, liked: true, disliked: false });
+    await expect(setCommentLike('conf-1', 'c-1', true)).resolves.toEqual({
+      likes: 3,
+      dislikes: 0,
+      liked: true,
+      disliked: false,
+    });
     const [likeUrl, likeInit] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(likeUrl).toMatch(/\/confessions\/conf-1\/comments\/c-1\/like$/);
     expect(likeInit.method).toBe('PUT');
 
-    const unlikeMock = respond({ likes: 2, liked: false });
-    await expect(setCommentLike('conf-1', 'c-1', false)).resolves.toEqual({ likes: 2, liked: false });
+    const unlikeMock = respond({ likes: 2, dislikes: 0, liked: false, disliked: false });
+    await expect(setCommentLike('conf-1', 'c-1', false)).resolves.toEqual({
+      likes: 2,
+      dislikes: 0,
+      liked: false,
+      disliked: false,
+    });
     expect((unlikeMock.mock.calls[0] as [string, RequestInit])[1].method).toBe('DELETE');
+  });
+
+  it('dislikes with PUT and undislikes with DELETE', async () => {
+    const fetchMock = respond({ likes: 1, dislikes: 2, liked: false, disliked: true });
+    await expect(setCommentDislike('conf-1', 'c-1', true)).resolves.toEqual({
+      likes: 1,
+      dislikes: 2,
+      liked: false,
+      disliked: true,
+    });
+    const [dislikeUrl, dislikeInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(dislikeUrl).toMatch(/\/confessions\/conf-1\/comments\/c-1\/dislike$/);
+    expect(dislikeInit.method).toBe('PUT');
+
+    const undislikeMock = respond({ likes: 1, dislikes: 1, liked: false, disliked: false });
+    await expect(setCommentDislike('conf-1', 'c-1', false)).resolves.toEqual({
+      likes: 1,
+      dislikes: 1,
+      liked: false,
+      disliked: false,
+    });
+    expect((undislikeMock.mock.calls[0] as [string, RequestInit])[1].method).toBe('DELETE');
   });
 
   it('rejects a failed like', async () => {

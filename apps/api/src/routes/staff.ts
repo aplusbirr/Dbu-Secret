@@ -1,9 +1,22 @@
+import { randomBytes } from 'node:crypto';
 import { FastifyPluginAsync } from 'fastify';
 import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { prisma, PUBLISHING_SETTING_ID, readAutoPublish } from '@dbu/database';
-import { DEFAULT_BOT_MENU_CONFIG, validateBotMenuConfig } from '@dbu/shared';
+import {
+  BOT_ADMIN_MAX,
+  DEFAULT_BOT_MENU_CONFIG,
+  normalizeTelegramId,
+  normalizeTelegramUsername,
+  validateBotAdminInput,
+  validateBotMenuConfig,
+  type BotAdminAlerts,
+  type BotAdminRecord,
+  type BotAdminRole,
+} from '@dbu/shared';
 import { activeAdmin } from '../staffAuth.js';
+import { env } from '../env.js';
+import { readBotAdminsConfig, withBotAdminsLock, writeBotAdminsConfig } from '../botAdmins.js';
 import { VISIBLE_COMMENT } from '../commentVisibility.js';
 import { emptyTally, postTallies } from '../queueDetails.js';
 import { reactionsReceived } from '../reactionStats.js';
@@ -834,8 +847,8 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
       return reply.status(400).send(errorShape('validation_error', 'Username must be 3–32 letters, numbers, dots, underscores or hyphens.'));
     }
-    if (password.length < 12 || password.length > 128) {
-      return reply.status(400).send(errorShape('validation_error', 'Password must be 12–128 characters.'));
+    if (password.length < 8 || password.length > 128) {
+      return reply.status(400).send(errorShape('validation_error', 'Password must be 8–128 characters.'));
     }
     if (role !== 'moderator' && role !== 'admin') {
       return reply.status(400).send(errorShape('validation_error', 'Choose moderator or admin; super admins cannot be created here.'));
@@ -866,11 +879,20 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const actor = await activeAdmin(req, reply, true);
     if (!actor) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { isActive?: unknown; role?: unknown };
+    const body = (req.body ?? {}) as { isActive?: unknown; role?: unknown; password?: unknown };
     const hasActive = typeof body.isActive === 'boolean';
     const hasRole = body.role === 'moderator' || body.role === 'admin';
-    if ((!hasActive && body.isActive !== undefined) || (!hasRole && body.role !== undefined) || (!hasActive && !hasRole)) {
-      return reply.status(400).send(errorShape('validation_error', 'Provide a valid active status or role.'));
+    const hasPassword = typeof body.password === 'string';
+    if (
+      (!hasActive && body.isActive !== undefined)
+      || (!hasRole && body.role !== undefined)
+      || (!hasPassword && body.password !== undefined)
+      || (!hasActive && !hasRole && !hasPassword)
+    ) {
+      return reply.status(400).send(errorShape('validation_error', 'Provide a valid active status, role, or password.'));
+    }
+    if (hasPassword && ((body.password as string).length < 8 || (body.password as string).length > 128)) {
+      return reply.status(400).send(errorShape('validation_error', 'Password must be 8–128 characters.'));
     }
 
     const existing = await prisma.admin.findUnique({
@@ -882,9 +904,11 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(403).send(errorShape('protected_account', 'The super admin account cannot be changed here.'));
     }
 
+    const passwordHash = hasPassword ? await bcrypt.hash(body.password as string, 12) : undefined;
     const updateData = {
       ...(hasActive ? { isActive: body.isActive === true } : {}),
       ...(hasRole ? { role: body.role === 'admin' ? UserRole.admin : UserRole.moderator } : {}),
+      ...(passwordHash ? { passwordHash } : {}),
     };
     const admin = await prisma.$transaction(async (tx) => {
       const updated = await tx.admin.update({
@@ -892,10 +916,15 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         data: updateData,
         select: { id: true, username: true, role: true, isActive: true, createdAt: true },
       });
+      const action = hasPassword
+        ? 'reset_admin_password'
+        : hasActive
+          ? (body.isActive ? 'activate_admin' : 'deactivate_admin')
+          : 'change_admin_role';
       await tx.auditLog.create({
         data: {
           adminId: actor.id,
-          action: hasActive ? (body.isActive ? 'activate_admin' : 'deactivate_admin') : 'change_admin_role',
+          action,
           entity: 'admin',
           entityId: id,
         },
@@ -903,5 +932,352 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       return updated;
     });
     return admin;
+  });
+
+  const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+
+  function botUsername(): string {
+    return (env.TELEGRAM_BOT_USERNAME || 'dbusecretbot').trim().replace(/^@+/, '');
+  }
+
+  function rootBotIds(): string[] {
+    return Array.isArray(env.ADMIN_TELEGRAM_IDS) ? env.ADMIN_TELEGRAM_IDS : [];
+  }
+
+  app.get('/bot-admins', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const config = await readBotAdminsConfig();
+    return {
+      rootIds: rootBotIds(),
+      admins: config.admins,
+      botUsername: botUsername(),
+    };
+  });
+
+  app.post('/bot-admins', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = (req.body ?? {}) as {
+      identifier?: unknown;
+      telegramId?: unknown;
+      label?: unknown;
+      username?: unknown;
+      role?: unknown;
+      alerts?: unknown;
+      sendWelcome?: unknown;
+    };
+
+    const rawIdentifier = typeof body.identifier === 'string' && body.identifier.trim()
+      ? body.identifier.trim()
+      : typeof body.telegramId === 'string' || typeof body.telegramId === 'number'
+        ? String(body.telegramId).trim()
+        : '';
+    if (!rawIdentifier) {
+      return reply.status(400).send(errorShape('validation_error', 'Enter a Telegram ID or @username.'));
+    }
+
+    let resolvedId = normalizeTelegramId(rawIdentifier);
+    let resolvedUsername = normalizeTelegramUsername(body.username);
+    let resolvedLabel = typeof body.label === 'string' ? body.label.trim() : '';
+
+    if (!resolvedId) {
+      const uname = normalizeTelegramUsername(rawIdentifier);
+      if (!uname) {
+        return reply.status(400).send(errorShape('validation_error', 'Enter a valid numeric Telegram ID or @username.'));
+      }
+      const user = await prisma.user.findFirst({
+        where: { telegramId: { gt: 0n }, telegramUsername: { equals: uname, mode: 'insensitive' } },
+        select: { telegramId: true, telegramUsername: true, telegramFirstName: true, telegramLastName: true },
+      });
+      if (!user) {
+        return reply.status(404).send(
+          errorShape(
+            'user_not_found',
+            'No Telegram user with that @username was found in the bot yet. Use their numeric Telegram ID or send them an invite link.',
+          ),
+        );
+      }
+      resolvedId = String(user.telegramId);
+      resolvedUsername = resolvedUsername ?? user.telegramUsername ?? uname;
+      if (!resolvedLabel) {
+        resolvedLabel = [user.telegramFirstName, user.telegramLastName].filter(Boolean).join(' ') || `@${resolvedUsername}`;
+      }
+    }
+
+    const role: BotAdminRole = body.role === 'admin' ? 'admin' : body.role === 'moderator' || body.role === undefined ? 'moderator' : (null as never);
+    if (role !== 'admin' && role !== 'moderator') {
+      return reply.status(400).send(errorShape('validation_error', 'Choose admin or moderator for the bot role.'));
+    }
+    if (role === 'admin' && actor.role !== 'super_admin') {
+      return reply.status(403).send(errorShape('forbidden', 'Only super admins can add full bot admins; you can add moderators.'));
+    }
+
+    if (rootBotIds().includes(resolvedId)) {
+      return reply.status(409).send(errorShape('protected_account', 'This Telegram account is already a root bot admin in the server configuration.'));
+    }
+
+    if (!resolvedLabel || !resolvedUsername) {
+      const existingUser = await prisma.user.findUnique({
+        where: { telegramId: BigInt(resolvedId) },
+        select: { telegramUsername: true, telegramFirstName: true, telegramLastName: true },
+      });
+      if (existingUser) {
+        resolvedUsername = resolvedUsername ?? existingUser.telegramUsername ?? null;
+        if (!resolvedLabel) {
+          resolvedLabel = [existingUser.telegramFirstName, existingUser.telegramLastName].filter(Boolean).join(' ')
+            || (resolvedUsername ? `@${resolvedUsername}` : '');
+        }
+      }
+    }
+
+    if (!resolvedLabel || !resolvedUsername) {
+      const lookup = await lookupTelegramAccount(BigInt(resolvedId)).catch(() => null);
+      if (lookup?.reachable) {
+        resolvedUsername = resolvedUsername ?? lookup.username ?? null;
+        if (!resolvedLabel) {
+          resolvedLabel = [lookup.firstName, lookup.lastName].filter(Boolean).join(' ')
+            || (resolvedUsername ? `@${resolvedUsername}` : '');
+        }
+      }
+    }
+
+    const validated = validateBotAdminInput({
+      telegramId: resolvedId,
+      label: resolvedLabel,
+      username: resolvedUsername,
+      role,
+      isActive: true,
+      alerts: body.alerts,
+    });
+    if (!validated.ok) {
+      return reply.status(400).send(errorShape('validation_error', validated.message));
+    }
+
+    const outcome = await withBotAdminsLock(async (tx, current) => {
+      if (current.admins.some((item) => item.telegramId === validated.value.telegramId)) {
+        return { error: 'already_exists' as const };
+      }
+      if (current.admins.length >= BOT_ADMIN_MAX) {
+        return { error: 'limit_reached' as const };
+      }
+      const created: BotAdminRecord = {
+        ...validated.value,
+        addedBy: actor.username,
+        addedAt: new Date().toISOString(),
+      };
+      await writeBotAdminsConfig(tx, { admins: [...current.admins, created] });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: 'create_bot_admin', entity: 'bot_admin', entityId: created.telegramId },
+      });
+      return { created };
+    });
+
+    if ('error' in outcome) {
+      if (outcome.error === 'already_exists') {
+        return reply.status(409).send(errorShape('already_exists', 'That Telegram account is already a bot admin.'));
+      }
+      return reply.status(409).send(errorShape('limit_reached', `At most ${BOT_ADMIN_MAX} bot admins can be configured.`));
+    }
+
+    let welcomeDelivered = false;
+    if (body.sendWelcome !== false) {
+      const roleWord = outcome.created.role === 'admin' ? 'Bot Admin' : 'Bot Moderator';
+      const welcome = await sendStaffMessage(
+        BigInt(outcome.created.telegramId),
+        `You have been added as a ${roleWord} for DBU Secret by ${actor.username}. Open /admin in this chat to access the staff console and moderation alerts.`,
+        'en',
+      ).catch(() => ({ delivered: false as const }));
+      welcomeDelivered = welcome.delivered;
+    }
+
+    return reply.status(201).send({ admin: outcome.created, welcomeDelivered });
+  });
+
+  app.patch('/bot-admins/:telegramId', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = (req.params as { telegramId: string }).telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape('validation_error', 'Invalid Telegram ID.'));
+    }
+    if (rootBotIds().includes(telegramId)) {
+      return reply.status(403).send(errorShape('protected_account', 'Root bot admins configured in the environment cannot be modified here.'));
+    }
+
+    const body = (req.body ?? {}) as {
+      label?: unknown;
+      role?: unknown;
+      isActive?: unknown;
+      alerts?: unknown;
+    };
+    const hasLabel = body.label !== undefined;
+    const hasRole = body.role !== undefined;
+    const hasActive = body.isActive !== undefined;
+    const hasAlerts = body.alerts !== undefined;
+    if (!hasLabel && !hasRole && !hasActive && !hasAlerts) {
+      return reply.status(400).send(errorShape('validation_error', 'Provide at least one field to update.'));
+    }
+    if (hasRole && body.role !== 'admin' && body.role !== 'moderator') {
+      return reply.status(400).send(errorShape('validation_error', 'Role must be admin or moderator.'));
+    }
+    if (hasActive && typeof body.isActive !== 'boolean') {
+      return reply.status(400).send(errorShape('validation_error', 'Active status must be true or false.'));
+    }
+    if (hasLabel && (typeof body.label !== 'string' || !body.label.trim() || body.label.trim().length > 64)) {
+      return reply.status(400).send(errorShape('validation_error', 'Display label must be 1–64 characters.'));
+    }
+    if (hasAlerts && (!body.alerts || typeof body.alerts !== 'object')) {
+      return reply.status(400).send(errorShape('validation_error', 'Provide valid alert preferences.'));
+    }
+    if (body.role === 'admin' && actor.role !== 'super_admin') {
+      return reply.status(403).send(errorShape('forbidden', 'Only super admins can promote a bot moderator to full admin.'));
+    }
+
+    const outcome = await withBotAdminsLock(async (tx, current) => {
+      const idx = current.admins.findIndex((item) => item.telegramId === telegramId);
+      if (idx === -1) return { error: 'not_found' as const };
+      const existing = current.admins[idx]!;
+      if (existing.role === 'admin' && actor.role !== 'super_admin') {
+        return { error: 'forbidden' as const };
+      }
+
+      const rawAlerts = hasAlerts ? (body.alerts as Record<string, unknown>) : {};
+      const nextAlerts: BotAdminAlerts = {
+        confessions: typeof rawAlerts.confessions === 'boolean' ? rawAlerts.confessions : existing.alerts.confessions,
+        reports: typeof rawAlerts.reports === 'boolean' ? rawAlerts.reports : existing.alerts.reports,
+        commentMedia: typeof rawAlerts.commentMedia === 'boolean' ? rawAlerts.commentMedia : existing.alerts.commentMedia,
+      };
+      const updated: BotAdminRecord = {
+        ...existing,
+        label: hasLabel ? (body.label as string).trim() : existing.label,
+        role: hasRole ? (body.role as BotAdminRole) : existing.role,
+        isActive: hasActive ? (body.isActive as boolean) : existing.isActive,
+        alerts: nextAlerts,
+      };
+      const nextAdmins = current.admins.map((item, i) => (i === idx ? updated : item));
+      await writeBotAdminsConfig(tx, { admins: nextAdmins });
+      const action = hasActive && updated.isActive !== existing.isActive
+        ? (updated.isActive ? 'activate_bot_admin' : 'deactivate_bot_admin')
+        : 'update_bot_admin';
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action, entity: 'bot_admin', entityId: telegramId },
+      });
+      return { updated };
+    });
+
+    if ('error' in outcome) {
+      if (outcome.error === 'not_found') return reply.status(404).send(errorShape('not_found', 'Bot admin not found.'));
+      return reply.status(403).send(errorShape('forbidden', 'Only super admins can modify a full bot admin.'));
+    }
+    return outcome.updated;
+  });
+
+  app.delete('/bot-admins/:telegramId', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = (req.params as { telegramId: string }).telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape('validation_error', 'Invalid Telegram ID.'));
+    }
+    if (rootBotIds().includes(telegramId)) {
+      return reply.status(403).send(errorShape('protected_account', 'Root bot admins configured in the environment cannot be removed here.'));
+    }
+
+    const outcome = await withBotAdminsLock(async (tx, current) => {
+      const existing = current.admins.find((item) => item.telegramId === telegramId);
+      if (!existing) return { error: 'not_found' as const };
+      if (existing.role === 'admin' && actor.role !== 'super_admin') {
+        return { error: 'forbidden' as const };
+      }
+      const nextAdmins = current.admins.filter((item) => item.telegramId !== telegramId);
+      await writeBotAdminsConfig(tx, { admins: nextAdmins });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: 'remove_bot_admin', entity: 'bot_admin', entityId: telegramId },
+      });
+      return { ok: true as const };
+    });
+
+    if ('error' in outcome) {
+      if (outcome.error === 'not_found') return reply.status(404).send(errorShape('not_found', 'Bot admin not found.'));
+      return reply.status(403).send(errorShape('forbidden', 'Only super admins can remove a full bot admin.'));
+    }
+    return { ok: true, telegramId };
+  });
+
+  app.post('/bot-admins/invite', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = (req.body ?? {}) as { role?: unknown; label?: unknown };
+    const role: BotAdminRole = body.role === 'admin' ? 'admin' : body.role === 'moderator' || body.role === undefined ? 'moderator' : (null as never);
+    if (role !== 'admin' && role !== 'moderator') {
+      return reply.status(400).send(errorShape('validation_error', 'Role must be admin or moderator.'));
+    }
+    if (role === 'admin' && actor.role !== 'super_admin') {
+      return reply.status(403).send(errorShape('forbidden', 'Only super admins can create full bot admin invite links.'));
+    }
+    const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 64) : null;
+    const token = randomBytes(16).toString('base64url');
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.botSession.upsert({
+        where: { key: `session:admin-invite:${token}` },
+        create: {
+          key: `session:admin-invite:${token}`,
+          data: {
+            role,
+            label,
+            createdBy: actor.username,
+            createdAt: new Date().toISOString(),
+          },
+          expiresAt,
+        },
+        update: {
+          data: {
+            role,
+            label,
+            createdBy: actor.username,
+            createdAt: new Date().toISOString(),
+          },
+          expiresAt,
+        },
+      });
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: 'create_bot_admin_invite', entity: 'bot_admin', entityId: role },
+      });
+    });
+
+    const link = `https://t.me/${botUsername()}?start=adm_${token}`;
+    return reply.status(201).send({
+      token,
+      link,
+      role,
+      expiresAt: expiresAt.toISOString(),
+    });
+  });
+
+  app.post('/bot-admins/:telegramId/test-alert', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const rawId = (req.params as { telegramId: string }).telegramId;
+    const telegramId = normalizeTelegramId(rawId);
+    if (!telegramId) {
+      return reply.status(400).send(errorShape('validation_error', 'Invalid Telegram ID.'));
+    }
+    const config = await readBotAdminsConfig();
+    const isRoot = rootBotIds().includes(telegramId);
+    const existing = config.admins.find((item) => item.telegramId === telegramId);
+    if (!isRoot && !existing) {
+      return reply.status(404).send(errorShape('not_found', 'Bot admin not found.'));
+    }
+    const delivery = await sendStaffMessage(
+      BigInt(telegramId),
+      `Test alert from ${actor.username}: your Telegram bot admin notifications are active. Tap /admin to open the Staff Console.`,
+      'en',
+    );
+    return delivery;
   });
 };

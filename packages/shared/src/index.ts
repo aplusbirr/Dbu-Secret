@@ -7,14 +7,36 @@ export {
   type BotMenuConfig,
   type BotMenuConfigResult,
 } from './botMenu.js';
+export {
+  BOT_ADMINS_SETTING_ID,
+  BOT_ADMIN_MAX,
+  BOT_ADMIN_ROLES,
+  DEFAULT_BOT_ADMINS_CONFIG,
+  DEFAULT_BOT_ADMIN_ALERTS,
+  normalizeTelegramId,
+  normalizeTelegramUsername,
+  parseBotAdminsConfig,
+  parseEnvAdminIds,
+  resolveBotAlertRecipients,
+  resolveBotStaffAccess,
+  validateBotAdminInput,
+  type BotAdminAlerts,
+  type BotAdminInputError,
+  type BotAdminInputValidation,
+  type BotAdminRecord,
+  type BotAdminRole,
+  type BotAdminsConfig,
+  type BotAlertKind,
+  type ResolvedBotStaffRole,
+} from './botAdmins.js';
 
 export function formatConfessionPost(number: number, content: string, categorySlug: string | null): string {
   const tag = categorySlug ? `\n#${categorySlug.replace(/-/g, '')}` : '';
-  return `Confession #${String(number).padStart(4, '0')}\n\n${content}${tag}\n\n💬 Reply in the discussion group.\n🚫 Anonymous — identities are never published.`;
+  return `Confession #${number}\n\n${content}${tag}\n\n💬 Reply in the discussion group.\n🚫 Anonymous — identities are never published.`;
 }
 
 export function padConfessionNumber(n: number): string {
-  return String(n).padStart(4, '0');
+  return String(n);
 }
 
 const ANON_ADJECTIVES = [

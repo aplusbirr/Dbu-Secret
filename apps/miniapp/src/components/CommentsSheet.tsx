@@ -10,14 +10,17 @@ import {
   loadComments,
   postComment,
   reportComment,
+  setCommentDislike,
   setCommentLike,
 } from '../api';
 import {
   appendComment,
   deleteComment,
   ensureAlias,
+  readCommentDislikes,
   readCommentLikes,
   readComments,
+  toggleCommentDislike,
   toggleCommentLike,
   updateComment as updateLocalComment,
 } from '../storage';
@@ -31,7 +34,7 @@ import {
 import {
   REPLIES_SHOWN,
   THREADS_SHOWN,
-  displayLikes,
+  displayCommentVotes,
   foldReplies,
   growWindow,
   mergeArrivals,
@@ -135,6 +138,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
      people like and reply, instead of jumping under their thumb. */
   const [ranking, setRanking] = useState<Record<string, number>>({});
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>(() => readCommentLikes());
+  const [dislikedMap, setDislikedMap] = useState<Record<string, boolean>>(() => readCommentDislikes());
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menuId, setMenuId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -190,7 +194,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
   /* Comments deleted here: a live check already on its way must not bring them back. */
   const removedRef = useRef(new Set<string>());
 
-  const num = confession.number > 0 ? `#${String(confession.number).padStart(4, '0')}` : lang === 'am' ? 'በግምገማ ላይ' : 'In review';
+  const num = confession.number > 0 ? `#${confession.number}` : lang === 'am' ? 'በግምገማ ላይ' : 'In review';
   const [youName] = useState(() => ensureAlias());
   const [youLook, setYouLook] = useState<AvatarLook>(() =>
     ensureAvatarLook(tgUser?.id ? String(tgUser.id) : youName),
@@ -347,7 +351,10 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     orderThreads(list, sortRef.current, rankRef.current).map((thread) => thread.comment.id);
 
   const rankNow = (list: CommentItem[]) => {
-    const ranks = rankThreads(list, (item) => displayLikes(item, source, Boolean(likedMap[item.id])).likes);
+    const ranks = rankThreads(list, (item) => {
+      const votes = displayCommentVotes(item, source, Boolean(likedMap[item.id]), Boolean(dislikedMap[item.id]));
+      return votes.likes - votes.dislikes;
+    });
     rankRef.current = ranks;
     setRanking(ranks);
   };
@@ -527,22 +534,44 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     textareaRef.current?.focus();
   };
 
-  const toggleLike = async (item: CommentItem) => {
+  const voteComment = async (item: CommentItem, kind: 'like' | 'dislike') => {
     if (source === 'local') {
-      const next = toggleCommentLike(item.id);
-      setLikedMap((prev) => ({ ...prev, [item.id]: next }));
-      haptic(next ? 'success' : 'tap');
+      const active = kind === 'like' ? toggleCommentLike(item.id) : toggleCommentDislike(item.id);
+      setLikedMap(readCommentLikes());
+      setDislikedMap(readCommentDislikes());
+      haptic(active ? 'success' : 'tap');
       return;
     }
     if (likesInFlight.current.has(item.id)) return;
     likesInFlight.current.add(item.id);
-    const before = { likes: item.likes ?? 0, liked: item.liked === true };
-    const liked = !before.liked;
-    // Shown at once, then corrected by the server's count, or put back if it fails.
-    patchItem(item.id, { liked, likes: Math.max(0, before.likes + (liked ? 1 : -1)) });
-    haptic(liked ? 'success' : 'tap');
+    const before = {
+      likes: item.likes ?? 0,
+      dislikes: item.dislikes ?? 0,
+      liked: item.liked === true,
+      disliked: item.disliked === true,
+    };
+    const nextActive = kind === 'like' ? !before.liked : !before.disliked;
+    const optimistic = kind === 'like'
+      ? {
+          liked: nextActive,
+          disliked: nextActive ? false : before.disliked,
+          likes: Math.max(0, before.likes + (nextActive ? 1 : -1)),
+          dislikes: nextActive && before.disliked ? Math.max(0, before.dislikes - 1) : before.dislikes,
+        }
+      : {
+          disliked: nextActive,
+          liked: nextActive ? false : before.liked,
+          dislikes: Math.max(0, before.dislikes + (nextActive ? 1 : -1)),
+          likes: nextActive && before.liked ? Math.max(0, before.likes - 1) : before.likes,
+        };
+    // Shown at once, then corrected by the server's counts, or put back if it fails.
+    patchItem(item.id, optimistic);
+    haptic(nextActive ? 'success' : 'tap');
     try {
-      patchItem(item.id, await setCommentLike(confession.id, item.id, liked));
+      const updated = kind === 'like'
+        ? await setCommentLike(confession.id, item.id, nextActive)
+        : await setCommentDislike(confession.id, item.id, nextActive);
+      patchItem(item.id, updated);
     } catch (cause) {
       patchItem(item.id, before);
       setNote(failureNote(cause, t.tryAgain, refusals));
@@ -855,7 +884,12 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
 
   const renderRow = (item: CommentItem, nested: boolean) => {
     const persona = personas.get(item.id) ?? (item.asConfessor ? confessorPersona : { name: authorOf(item), look: youLook });
-    const { likes, liked } = displayLikes(item, source, Boolean(likedMap[item.id]));
+    const { likes, dislikes, liked, disliked } = displayCommentVotes(
+      item,
+      source,
+      Boolean(likedMap[item.id]),
+      Boolean(dislikedMap[item.id]),
+    );
     const editing = editingId === item.id;
     const deleting = confirmDeleteId === item.id;
     const canManage = item.isLocal === true || (source === 'live' && item.mine === true);
@@ -874,10 +908,13 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         time={humanTime(item.createdAt, lang === 'am')}
         likes={likes}
         liked={liked}
+        dislikes={dislikes}
+        disliked={disliked}
         nested={nested}
         highlighted={highlightId === item.id || freshIds[item.id] === true}
         canReply={!editing}
-        onLike={() => void toggleLike(item)}
+        onLike={() => void voteComment(item, 'like')}
+        onDislike={() => void voteComment(item, 'dislike')}
         onReply={() => startReply(item)}
         actions={
           editing

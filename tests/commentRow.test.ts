@@ -78,9 +78,19 @@ describe('a comment row', () => {
     const html = render({ lang: 'am', likes: 1, liked: false, text: 'x'.repeat(400) });
 
     expect(html).toContain('ውደድ');
+    expect(html).toContain('አልወደድኩም');
     expect(html).toContain('መልስ');
     expect(html).toContain('ተጨማሪ አሳይ');
     expect(render({ lang: 'am', liked: true, likes: 1 })).toContain('ተወዷል');
+    expect(render({ lang: 'am', disliked: true, dislikes: 2 })).toContain('አልተወደደም');
     expect(render({ lang: 'am', role: 'author' })).toContain('ጸሐፊ');
+  });
+
+  it('shows a Dislike button with count and active state', () => {
+    const html = render({ dislikes: 5, disliked: true });
+    expect(html).toContain('data-disliked="true"');
+    expect(html).toContain('Disliked');
+    expect(html).toContain('cmt-vote-count">5<');
+    expect(render({ dislikes: 0, disliked: false })).toContain('>Dislike<');
   });
 });
