@@ -3085,11 +3085,31 @@ var moderationRoutes = async (app) => {
     });
     return describeQueue(items, identify);
   });
-  app.get("/history", async () => {
+  app.get("/history", async (req) => {
+    const query = req.query ?? {};
+    const search = typeof query.search === "string" ? query.search.trim().slice(0, 100) : "";
+    const statusFilter = query.status;
+    const allowedStatuses = ["published", "rejected", "removed"];
+    const statuses = allowedStatuses.includes(statusFilter) ? [statusFilter] : [...allowedStatuses];
+    const numMatch = /^#?(\d{1,9})$/.exec(search);
+    const num = numMatch ? Number(numMatch[1]) : null;
+    const where = {
+      status: { in: statuses },
+      ...search ? {
+        OR: [
+          { content: { contains: search, mode: "insensitive" } },
+          { rejectionReason: { contains: search, mode: "insensitive" } },
+          { moderatorNote: { contains: search, mode: "insensitive" } },
+          { category: { nameEn: { contains: search, mode: "insensitive" } } },
+          { category: { nameAm: { contains: search, mode: "insensitive" } } },
+          ...num && Number.isSafeInteger(num) && num > 0 ? [{ confessionNumber: num }] : []
+        ]
+      } : {}
+    };
     const items = await prisma.confession.findMany({
-      where: { status: { in: ["published", "rejected", "removed"] } },
+      where,
       orderBy: { updatedAt: "desc" },
-      take: 40,
+      take: search ? 80 : 40,
       // Admins open a confession's replies from History; the count says how many students can see.
       include: { category: true, _count: { select: { comments: { where: VISIBLE_COMMENT } } } }
     });

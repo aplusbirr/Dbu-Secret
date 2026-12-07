@@ -89,4 +89,21 @@ describe('GET /moderation/history', () => {
       }),
     ]);
   });
+
+  it('filters moderation history by search query and status', async () => {
+    prismaMock.admin.findUnique.mockResolvedValue({ id: 'admin-1', username: 'owner', role: 'admin', isActive: true });
+    prismaMock.confession.findMany.mockResolvedValue([]);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/moderation/history?search=%2342&status=published',
+      headers: { authorization: `Bearer ${app.jwt.sign({ sub: 'admin-1' })}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const args = prismaMock.confession.findMany.mock.calls[0]?.[0];
+    expect(args.take).toBe(80);
+    expect(args.where.status).toEqual({ in: ['published'] });
+    expect(args.where.OR).toEqual(expect.arrayContaining([{ confessionNumber: 42 }]));
+  });
 });

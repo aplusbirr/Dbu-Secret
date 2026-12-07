@@ -1124,6 +1124,31 @@ export default function App() {
   }, [token, liveSync, loadAll]);
 
   useEffect(() => {
+    if (!token || section !== 'history') return;
+    const q = historySearch.trim();
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams();
+      if (q) params.set('search', q);
+      if (historyStatus !== 'all') params.set('status', historyStatus);
+      const qs = params.toString();
+      fetch(`${API}/moderation/history${qs ? `?${qs}` : ''}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            signOut();
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json().catch(() => null);
+          if (Array.isArray(data)) setHistory(data);
+        })
+        .catch(() => undefined);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [token, section, historySearch, historyStatus, signOut]);
+
+  useEffect(() => {
     const id = pendingReviewIdRef.current;
     if (!token || !id || !lastSync) return;
 
@@ -2111,12 +2136,17 @@ export default function App() {
       .filter((item) => catFilter === 'all' || item.category?.slug === catFilter)
       .filter((item) => {
         if (!needle) return true;
+        const identity = item.author?.identity;
         return (
           item.content.toLowerCase().includes(needle) ||
+          (item.confessionNumber ? `${padNum(item.confessionNumber)} ${item.confessionNumber}`.toLowerCase().includes(needle) : false) ||
           (needle.length >= 4 && item.id.toLowerCase().startsWith(needle)) ||
           (item.category?.nameEn ?? '').toLowerCase().includes(needle) ||
           (item.category?.nameAm ?? '').includes(needle) ||
-          personaFor(item.id).name.toLowerCase().includes(needle)
+          personaFor(item.id).name.toLowerCase().includes(needle) ||
+          (identity?.username ?? '').toLowerCase().includes(needle) ||
+          (identity?.name ?? '').toLowerCase().includes(needle) ||
+          (identity?.telegramId ?? '').includes(needle)
         );
       })
       .sort((a, b) =>
@@ -4204,6 +4234,24 @@ export default function App() {
               autoPublish={autoPublish}
               saving={autoPublishSaving}
               error={autoPublishError}
+              recentItems={[
+                ...queue.map((item) => ({
+                  id: item.id,
+                  number: item.confessionNumber ?? null,
+                  content: item.content,
+                  status: statusLabel(item.status, am),
+                  category: am ? item.category?.nameAm : item.category?.nameEn,
+                  createdAt: item.createdAt,
+                })),
+                ...history.map((item) => ({
+                  id: item.id,
+                  number: item.confessionNumber ?? null,
+                  content: item.content,
+                  status: statusLabel(item.status, am),
+                  category: am ? item.category?.nameAm : item.category?.nameEn,
+                  createdAt: item.updatedAt,
+                })),
+              ]}
               onChange={(next) => void changeAutoPublish(next)}
             />
           </section>

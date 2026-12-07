@@ -33,6 +33,11 @@ describe('Auto-post section', () => {
   it('shows why the last change did not save', () => {
     expect(render({ error: 'Could not save. Try again.' })).toContain('Could not save. Try again.');
   });
+
+  it('renders a search box when Auto-post has loaded', () => {
+    const html = render({ autoPublish: false });
+    expect(html).toContain('type="search"');
+  });
 });
 
 describe('autoPostLine', () => {

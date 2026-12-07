@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { API } from './shared';
+import { API, AdminSearchField } from './shared';
 
 type Lang = 'en' | 'am';
 type CleanupStatus = 'all' | 'pending' | 'under_review' | 'revision_requested' | 'approved' | 'rejected' | 'published';
@@ -117,8 +117,11 @@ export function CleanupSection({
   }, [onUnauthorized, token]);
 
   useEffect(() => {
-    void loadPreview(INITIAL_FILTERS);
-  }, [loadPreview]);
+    const timer = window.setTimeout(() => {
+      void loadPreview(filters);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [filters, loadPreview]);
 
   const updateFilter = (key: keyof CleanupFilters, value: string) => {
     setFilters((current) => {
@@ -194,22 +197,19 @@ export function CleanupSection({
       </div>
 
       <div className="cleanup-filters">
-        <label className="field cleanup-search-field">
+        <div className="field cleanup-search-field">
           <span>{am ? 'ኑዛዜ ፈልግ' : 'Search confessions'}</span>
-          <input
-            className="field-input"
-            type="search"
+          <AdminSearchField
             value={filters.search}
             maxLength={100}
-            autoComplete="off"
-            spellCheck={false}
             placeholder={am ? '#0006 ወይም ከኑዛዜው ቃላት' : '#0006 or words from the confession'}
-            onChange={(event) => updateFilter('search', event.target.value)}
+            clearLabel={am ? 'ፍለጋውን አጽዳ' : 'Clear search'}
+            onChange={(next) => updateFilter('search', next)}
           />
           <small className="cleanup-search-hint">
             {am ? 'ቁጥር ለመፈለግ #0006 ይጠቀሙ፤ ለቃላት ደግሞ ከኑዛዜው ጽሑፍ ይፈልጉ።' : 'Enter a number like #0006 or keywords from the post.'}
           </small>
-        </label>
+        </div>
         <label className="field">
           <span>{am ? 'ሁኔታ' : 'Status'}</span>
           <select className="field-input" value={filters.status} onChange={(event) => updateFilter('status', event.target.value)}>

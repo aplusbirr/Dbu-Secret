@@ -3,6 +3,8 @@
  * or wait in the Queue for an admin to approve them (Off). Confessions sent from a browser always wait.
  * The page only shows the setting; the console loads it and saves changes (GET/PUT /staff/publishing).
  */
+import { useState } from 'react';
+import { AdminSearchField, padNum, relTime } from './shared';
 
 type Lang = 'en' | 'am';
 
@@ -15,6 +17,10 @@ export const AUTO_POST_COPY = {
     summaryOff: 'Every confession waits for an admin to approve it. Nothing appears in the feed until someone approves it in the Queue.',
     loading: 'Loading the setting…',
     saving: 'Saving…',
+    searchPlaceholder: 'Search auto-post rules, #number, or confessions…',
+    clearSearch: 'Clear search',
+    noSearchMatch: 'No auto-post rules or matching confessions found.',
+    matchingPostsTitle: 'Matching confessions',
     flowTitle: 'What happens to a new confession',
     fromTelegram: 'Sent in Telegram',
     fromTelegramHint: 'The bot or the Mini App',
@@ -39,6 +45,10 @@ export const AUTO_POST_COPY = {
     summaryOff: 'እያንዳንዱ ኑዛዜ አስተዳዳሪ እስኪያጸድቀው ይጠብቃል። በሰልፉ ውስጥ እስኪጸድቅ ድረስ ምንም ነገር አይታይም።',
     loading: 'ቅንብሩ በመጫን ላይ…',
     saving: 'በማስቀመጥ ላይ…',
+    searchPlaceholder: 'የራስ-ሰር ማተም ህጎችን፣ #ቁጥር ወይም ኑዛዜ ፈልግ…',
+    clearSearch: 'ፍለጋውን አጽዳ',
+    noSearchMatch: 'ከፍለጋዎ ጋር የሚዛመድ ህግ ወይም ኑዛዜ አልተገኘም።',
+    matchingPostsTitle: 'ተዛማጅ ኑዛዜዎች',
     flowTitle: 'አዲስ ኑዛዜ ምን ይሆናል',
     fromTelegram: 'በቴሌግራም የተላከ',
     fromTelegramHint: 'ቦቱ ወይም ሚኒ አፑ',
@@ -63,17 +73,29 @@ export function autoPostLine(autoPublish: boolean, lang: Lang): string {
   return autoPublish ? t.lineOn : t.lineOff;
 }
 
+export interface AutoPostActivityItem {
+  id: string;
+  number?: number | null;
+  content: string;
+  status: string;
+  category?: string | null;
+  createdAt: string;
+}
+
 export interface AutoPostSectionProps {
   lang: Lang;
   /** null until the setting has loaded. */
   autoPublish: boolean | null;
   saving: boolean;
   error: string | null;
+  recentItems?: AutoPostActivityItem[];
   onChange: (next: boolean) => void;
 }
 
-export function AutoPostSection({ lang, autoPublish, saving, error, onChange }: AutoPostSectionProps) {
+export function AutoPostSection({ lang, autoPublish, saving, error, recentItems = [], onChange }: AutoPostSectionProps) {
   const t = AUTO_POST_COPY[lang];
+  const am = lang === 'am';
+  const [query, setQuery] = useState('');
   const errorLine = error ? <p className="autopost-error" role="alert">{error}</p> : null;
 
   if (autoPublish === null) {
@@ -84,8 +106,38 @@ export function AutoPostSection({ lang, autoPublish, saving, error, onChange }: 
     <span className="autopost-outcome" data-live={live}>{live ? t.goesLive : t.waits}</span>
   );
 
+  const needle = query.trim().toLowerCase();
+  const flows = [
+    { key: 'telegram', title: t.fromTelegram, hint: t.fromTelegramHint, live: autoPublish },
+    { key: 'browser', title: t.fromBrowser, hint: t.fromBrowserHint, live: false },
+  ].filter((entry) =>
+    !needle || `${entry.title} ${entry.hint} ${entry.live ? t.goesLive : t.waits}`.toLowerCase().includes(needle),
+  );
+  const notes = [t.alerts, t.waitingNote, t.auditNote].filter((note) => !needle || note.toLowerCase().includes(needle));
+  const matchedItems = !needle
+    ? []
+    : recentItems.filter((item) => {
+        const hay = [
+          item.number ? padNum(item.number) : '',
+          item.number ? String(item.number) : '',
+          item.content,
+          item.category ?? '',
+          item.status,
+        ].join(' ').toLowerCase();
+        return hay.includes(needle);
+      }).slice(0, 12);
+
   return (
     <div className="autopost" data-on={autoPublish}>
+      <div className="admin-section-search">
+        <AdminSearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={t.searchPlaceholder}
+          clearLabel={t.clearSearch}
+        />
+      </div>
+
       <div className="autopost-head">
         <div className="autopost-state">
           <span className="autopost-name">{t.title}</span>
@@ -108,31 +160,49 @@ export function AutoPostSection({ lang, autoPublish, saving, error, onChange }: 
       <p className="autopost-summary">{autoPublish ? t.summaryOn : t.summaryOff}</p>
       {errorLine}
 
-      <div className="autopost-flow">
-        <h3>{t.flowTitle}</h3>
-        <ul>
-          <li>
-            <span className="autopost-source">
-              <b>{t.fromTelegram}</b>
-              <small>{t.fromTelegramHint}</small>
-            </span>
-            {outcome(autoPublish)}
-          </li>
-          <li>
-            <span className="autopost-source">
-              <b>{t.fromBrowser}</b>
-              <small>{t.fromBrowserHint}</small>
-            </span>
-            {outcome(false)}
-          </li>
-        </ul>
-      </div>
+      {needle && flows.length === 0 && notes.length === 0 && matchedItems.length === 0 && (
+        <div className="admin-empty">{t.noSearchMatch}</div>
+      )}
 
-      <ul className="autopost-notes">
-        <li>{t.alerts}</li>
-        <li>{t.waitingNote}</li>
-        <li>{t.auditNote}</li>
-      </ul>
+      {flows.length > 0 && (
+        <div className="autopost-flow">
+          <h3>{t.flowTitle}</h3>
+          <ul>
+            {flows.map((entry) => (
+              <li key={entry.key}>
+                <span className="autopost-source">
+                  <b>{entry.title}</b>
+                  <small>{entry.hint}</small>
+                </span>
+                {outcome(entry.live)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {notes.length > 0 && (
+        <ul className="autopost-notes">
+          {notes.map((note) => <li key={note}>{note}</li>)}
+        </ul>
+      )}
+
+      {matchedItems.length > 0 && (
+        <div className="autopost-flow">
+          <h3>{t.matchingPostsTitle} ({matchedItems.length})</h3>
+          <ul className="cleanup-preview-list">
+            {matchedItems.map((item) => (
+              <li key={item.id}>
+                <div>
+                  <strong>{item.number ? padNum(item.number) : item.id.slice(0, 8)}</strong>
+                  <span>{relTime(item.createdAt, am)} · {item.status}{item.category ? ` · ${item.category}` : ''}</span>
+                </div>
+                <p>{item.content || '—'}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
