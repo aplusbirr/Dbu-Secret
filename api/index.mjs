@@ -5250,6 +5250,7 @@ var staffRoutes = async (app) => {
     const query = req.query ?? {};
     const status = query.status ?? "published";
     const userId = query.userId?.trim() || null;
+    const search = query.search?.trim() ?? "";
     const page = Number(query.page ?? 1);
     if (!REPLY_STATUSES.includes(status)) {
       return reply.status(400).send(errorShape4("validation_error", "Choose visible, removed, or all replies."));
@@ -5260,10 +5261,36 @@ var staffRoutes = async (app) => {
     if (userId !== null && !UUID.test(userId)) {
       return reply.status(400).send(errorShape4("validation_error", "That user id is not valid."));
     }
+    if (search.length > 64) {
+      return reply.status(400).send(errorShape4("validation_error", "Search text must be 64 characters or fewer."));
+    }
+    const searchWhere = !search ? {} : (() => {
+      const text = search.replace(/^@/, "");
+      const or = [
+        { content: { contains: search, mode: "insensitive" } },
+        { confession: { content: { contains: search, mode: "insensitive" } } },
+        { author: { alias: { contains: text, mode: "insensitive" } } },
+        { author: { telegramUsername: { contains: text, mode: "insensitive" } } },
+        { author: { telegramFirstName: { contains: text, mode: "insensitive" } } },
+        { author: { telegramLastName: { contains: text, mode: "insensitive" } } }
+      ];
+      const numMatch = /^#?(\d{1,9})$/.exec(search);
+      if (numMatch) {
+        const num = Number(numMatch[1]);
+        if (Number.isSafeInteger(num) && num > 0) {
+          or.push({ confession: { confessionNumber: num } });
+        }
+      }
+      if (/^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n) {
+        or.push({ author: { telegramId: BigInt(search) } });
+      }
+      return { OR: or };
+    })();
     const where = {
       // "Visible" means what students can see: a reply under a removed comment is hidden with it.
       ...status === "all" ? {} : status === "published" ? VISIBLE_COMMENT : { status },
-      ...userId ? { authorId: userId } : {}
+      ...userId ? { authorId: userId } : {},
+      ...searchWhere
     };
     const [total, comments] = await Promise.all([
       prisma.comment.count({ where }),

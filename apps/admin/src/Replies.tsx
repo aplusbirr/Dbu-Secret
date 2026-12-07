@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { API, KindBadge, LOOKUP_REASONS, padNum, relTime } from './shared';
+import { API, AdminSearchField, KindBadge, LOOKUP_REASONS, padNum, relTime } from './shared';
 
 /* Who wrote a reply. Only Telegram-verified accounts carry a name, @username and ID. */
 export interface Commenter {
@@ -85,6 +85,10 @@ const REPLY_COPY = {
     emptyVisible: 'When students reply to confessions, the replies show up here.',
     emptyRemoved: 'No reply has been removed yet.',
     emptyWriter: 'This person has no replies in this view.',
+    emptySearch: 'No replies match your search.',
+    searchPlaceholder: 'Search reply text, #post, @username or name',
+    searchPostRepliesPlaceholder: 'Filter replies in this thread',
+    clearSearch: 'Clear search',
     panelEmpty: 'No replies on this confession yet.',
     writerChip: (name: string) => `Replies by ${name}`,
     clearWriter: 'Show everyone',
@@ -142,6 +146,10 @@ const REPLY_COPY = {
     emptyVisible: 'ተማሪዎች ለኑዛዜዎች ምላሽ ሲሰጡ እዚህ ይታያሉ።',
     emptyRemoved: 'እስካሁን የተወገደ ምላሽ የለም።',
     emptyWriter: 'ይህ ሰው በዚህ እይታ ምንም ምላሽ የለውም።',
+    emptySearch: 'ከፍለጋዎ ጋር የሚዛመድ ምላሽ የለም።',
+    searchPlaceholder: 'ምላሽ፣ #ቁጥር፣ @username ወይም ስም ፈልግ',
+    searchPostRepliesPlaceholder: 'በዚህ ክር ውስጥ ምላሾችን ፈልግ',
+    clearSearch: 'ፍለጋውን አጽዳ',
     panelEmpty: 'በዚህ ኑዛዜ ላይ እስካሁን ምላሽ የለም።',
     writerChip: (name: string) => `የ${name} ምላሾች`,
     clearWriter: 'ሁሉንም አሳይ',
@@ -527,6 +535,8 @@ export function RepliesSection(
   const copy = REPLY_COPY[lang];
   const [filter, setFilter] = useState<ReplyFilter>(initialWriter ? 'all' : 'published');
   const [writer, setWriter] = useState<{ id: string; title: string } | null>(initialWriter ?? null);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<AdminReply[]>([]);
   const [total, setTotal] = useState(0);
@@ -534,10 +544,18 @@ export function RepliesSection(
   const { busyId, checks, removeReply, changeBan, checkTelegram } = useReplyActions(props, setItems);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
     const params = new URLSearchParams({ status: filter, page: String(page) });
     if (writer) params.set('userId', writer.id);
+    if (debouncedSearch) params.set('search', debouncedSearch);
     fetch(`${API}/staff/comments?${params}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async (res) => {
         const body = await res.json().catch(() => null);
@@ -559,7 +577,7 @@ export function RepliesSection(
     return () => {
       active = false;
     };
-  }, [token, lang, filter, writer, page, refreshKey, onUnauthorized, onError]);
+  }, [token, lang, filter, writer, debouncedSearch, page, refreshKey, onUnauthorized, onError]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const showWriter = (commenter: Commenter) => {
@@ -589,6 +607,18 @@ export function RepliesSection(
         ))}
       </div>
 
+      <div className="admin-section-search">
+        <AdminSearchField
+          value={search}
+          onChange={(next) => {
+            setSearch(next);
+            setPage(1);
+          }}
+          placeholder={copy.searchPlaceholder}
+          clearLabel={copy.clearSearch}
+        />
+      </div>
+
       {writer && (
         <div className="reply-writer-filter">
           <span>{copy.writerChip(writer.title)}</span>
@@ -611,7 +641,13 @@ export function RepliesSection(
       ) : items.length === 0 ? (
         <div className="admin-empty">
           <strong>{copy.emptyTitle}</strong>
-          {writer ? copy.emptyWriter : filter === 'removed' ? copy.emptyRemoved : copy.emptyVisible}
+          {debouncedSearch
+            ? copy.emptySearch
+            : writer
+              ? copy.emptyWriter
+              : filter === 'removed'
+                ? copy.emptyRemoved
+                : copy.emptyVisible}
         </div>
       ) : (
         <div className="reply-list" aria-busy={loading}>
@@ -651,6 +687,7 @@ export function ConfessionReplies(props: ReplyApiProps & { confessionId: string;
   const { token, lang, onUnauthorized, onError, confessionId } = props;
   const copy = REPLY_COPY[lang];
   const [items, setItems] = useState<AdminReply[] | null>(null);
+  const [threadSearch, setThreadSearch] = useState('');
   const updateItems = useCallback(
     (update: (prev: AdminReply[]) => AdminReply[]) => setItems((prev) => update(prev ?? [])),
     [],
@@ -681,15 +718,42 @@ export function ConfessionReplies(props: ReplyApiProps & { confessionId: string;
     };
   }, [token, lang, confessionId, onUnauthorized, onError]);
 
+  const needle = threadSearch.trim().toLowerCase();
+  const filteredItems = items
+    ? !needle
+      ? items
+      : items.filter((reply) => {
+          const who = reply.commenter;
+          const haystack = [
+            reply.content,
+            who?.alias ?? '',
+            who?.name ?? '',
+            who?.username ?? '',
+            who?.telegramId ?? '',
+          ].join(' ').toLowerCase();
+          return haystack.includes(needle);
+        })
+    : null;
+
   return (
     <div className="history-replies" id={props.id}>
-      {items === null ? (
+      {items && items.length > 0 && (
+        <div className="admin-section-search">
+          <AdminSearchField
+            value={threadSearch}
+            onChange={setThreadSearch}
+            placeholder={copy.searchPostRepliesPlaceholder}
+            clearLabel={copy.clearSearch}
+          />
+        </div>
+      )}
+      {filteredItems === null ? (
         <div className="admin-empty" role="status">{copy.loading}</div>
-      ) : items.length === 0 ? (
-        <div className="admin-empty">{copy.panelEmpty}</div>
+      ) : filteredItems.length === 0 ? (
+        <div className="admin-empty">{needle ? copy.emptySearch : copy.panelEmpty}</div>
       ) : (
         <div className="reply-list">
-          {items.map((reply) => (
+          {filteredItems.map((reply) => (
             <ReplyCard
               key={reply.id}
               reply={reply}

@@ -3356,3 +3356,85 @@ html[data-scheme='dark'] .tg-key {
     transition: none;
   }
 }
+
+/* ---------- Shared Admin Section Search ---------- */
+
+.admin-section-search {
+  margin-bottom: 12px;
+}
+
+.admin-search-field {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.admin-search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.admin-search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-sunk);
+  color: var(--tg-hint);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admin-search-clear:hover {
+  background: var(--hairline);
+  color: var(--tg-heading);
+}
+
+.admin-history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.admin-history-toolbar .admin-search-field {
+  flex: 1 1 240px;
+}
+
+.admin-history-status {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 150px;
+}
+
+.ov-search-wrap {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ov-search-results {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  display: grid;
+  gap: 8px;
+}
+
+.ov-search-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tg-hint);
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BotMenuConfig } from '@dbu/shared';
-import { API, relTime } from './shared';
+import { API, AdminSearchField, relTime } from './shared';
 import {
   BOT_MENU_STYLES,
   BROADCAST_TEMPLATES,
@@ -68,6 +68,11 @@ const OUTREACH_COPY = {
     deleteFailed: 'Could not delete the draft.',
     primaryOff: 'Keep "Open" or "Write" switched on. The bot needs at least one of them.',
     undoChanges: 'Undo changes',
+    searchTemplates: 'Search templates…',
+    noTemplatesMatch: 'No templates match your search.',
+    searchDrafts: 'Search drafts by title, text, or author…',
+    noDraftsMatch: 'No saved drafts match your search.',
+    clearSearch: 'Clear search',
   },
   am: {
     templatesTitle: 'ከዝግጁ አብነት ይጀምሩ',
@@ -114,6 +119,11 @@ const OUTREACH_COPY = {
     deleteFailed: 'ረቂቁን መሰረዝ አልተቻለም።',
     primaryOff: '"ክፈት" ወይም "ጻፍ" ቁልፍ እንደበራ ይቆይ። ቦቱ ቢያንስ አንዱን ይፈልጋል።',
     undoChanges: 'ለውጦችን መልስ',
+    searchTemplates: 'አብነቶችን ፈልግ…',
+    noTemplatesMatch: 'ከፍለጋዎ ጋር የሚዛመድ አብነት የለም።',
+    searchDrafts: 'ረቂቆችን በርዕስ፣ ጽሑፍ ወይም ደራሲ ፈልግ…',
+    noDraftsMatch: 'ከፍለጋዎ ጋር የሚዛመድ ረቂቅ የለም።',
+    clearSearch: 'ፍለጋውን አጽዳ',
   },
 };
 
@@ -239,27 +249,46 @@ export function TemplatePicker({
   onPick: (template: BroadcastTemplate) => void;
 }) {
   const copy = OUTREACH_COPY[lang];
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const visible = !needle
+    ? BROADCAST_TEMPLATES
+    : BROADCAST_TEMPLATES.filter((template) =>
+        `${template.name[lang]} ${template[lang].title} ${template[lang].message}`.toLowerCase().includes(needle),
+      );
   return (
     <section className="outreach-block" aria-labelledby="templates-title">
       <div className="outreach-block-head">
         <h3 id="templates-title">{copy.templatesTitle}</h3>
         <p>{copy.templatesHint}</p>
       </div>
-      <div className="template-grid">
-        {BROADCAST_TEMPLATES.map((template) => (
-          <button
-            type="button"
-            key={template.id}
-            className="template-chip"
-            disabled={disabled}
-            onClick={() => onPick(template)}
-            title={template[lang].title}
-          >
-            <span className="template-chip-icon" aria-hidden="true">{template.icon}</span>
-            <span>{template.name[lang]}</span>
-          </button>
-        ))}
+      <div className="admin-section-search">
+        <AdminSearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={copy.searchTemplates}
+          clearLabel={copy.clearSearch}
+        />
       </div>
+      {visible.length === 0 ? (
+        <p className="outreach-empty">{copy.noTemplatesMatch}</p>
+      ) : (
+        <div className="template-grid">
+          {visible.map((template) => (
+            <button
+              type="button"
+              key={template.id}
+              className="template-chip"
+              disabled={disabled}
+              onClick={() => onPick(template)}
+              title={template[lang].title}
+            >
+              <span className="template-chip-icon" aria-hidden="true">{template.icon}</span>
+              <span>{template.name[lang]}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -283,22 +312,41 @@ export function DraftsPanel({
 }) {
   const copy = OUTREACH_COPY[lang];
   const am = lang === 'am';
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const visible = !needle
+    ? items
+    : items.filter((draft) =>
+        `${draft.title} ${draft.message} ${draft.updatedBy ?? ''} ${draft.audience}`.toLowerCase().includes(needle),
+      );
   return (
     <section className="outreach-block" aria-labelledby="drafts-title">
       <div className="outreach-block-head">
         <h3 id="drafts-title">
           {copy.draftsTitle}
-          {items.length > 0 && <span className="outreach-count">{items.length}</span>}
+          {items.length > 0 && <span className="outreach-count">{needle ? `${visible.length}/${items.length}` : items.length}</span>}
         </h3>
         <p>{copy.draftsHint}</p>
       </div>
+      {items.length > 0 && (
+        <div className="admin-section-search">
+          <AdminSearchField
+            value={query}
+            onChange={setQuery}
+            placeholder={copy.searchDrafts}
+            clearLabel={copy.clearSearch}
+          />
+        </div>
+      )}
       {loading && items.length === 0 ? (
         <p className="outreach-empty" role="status">{copy.draftsLoading}</p>
       ) : items.length === 0 ? (
         <p className="outreach-empty">{copy.draftsEmpty}</p>
+      ) : visible.length === 0 ? (
+        <p className="outreach-empty">{copy.noDraftsMatch}</p>
       ) : (
         <ul className="draft-list">
-          {items.map((draft) => {
+          {visible.map((draft) => {
             const open = draft.id === openId;
             const title = draft.title || copy.untitled;
             return (

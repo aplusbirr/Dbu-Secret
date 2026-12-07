@@ -74,3 +74,51 @@ export const LOOKUP_REASONS: Record<'not_started' | 'blocked' | 'deleted' | 'una
     am: 'ቴሌግራም ምላሽ አልሰጠም። ትንሽ ቆይተው እንደገና ይሞክሩ።',
   },
 };
+
+/* Shared search input bar used across every Admin console section. */
+export function AdminSearchField({
+  id,
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+  clearLabel = 'Clear',
+  maxLength = 64,
+}: {
+  id?: string;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  ariaLabel?: string;
+  clearLabel?: string;
+  maxLength?: number;
+}) {
+  return (
+    <div className="mod-search admin-search-field">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+      <input
+        id={id}
+        type="search"
+        value={value}
+        maxLength={maxLength}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel ?? placeholder}
+        autoComplete="off"
+      />
+      {value && (
+        <button
+          type="button"
+          className="admin-search-clear"
+          aria-label={clearLabel}
+          onClick={() => onChange('')}
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}

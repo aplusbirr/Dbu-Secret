@@ -16,7 +16,7 @@ import {
   RefreshIcon,
   SectionIcon,
 } from './icons';
-import { API, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
+import { API, AdminSearchField, KindBadge, LOOKUP_REASONS, initialsOf, padNum, relTime } from './shared';
 import { ConfessionReplies, RepliesSection } from './Replies';
 import { AUTO_POST_COPY, AutoPostSection, autoPostLine } from './AutoPost';
 import { CleanupSection } from './Cleanup';
@@ -889,6 +889,12 @@ export default function App() {
   const [openDraft, setOpenDraft] = useState<BroadcastDraft | null>(null);
 
   const [search, setSearch] = useState('');
+  const [overviewSearch, setOverviewSearch] = useState('');
+  const [reportsSearch, setReportsSearch] = useState('');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyStatus, setHistoryStatus] = useState<'all' | 'published' | 'rejected' | 'removed'>('all');
+  const [staffSearch, setStaffSearch] = useState('');
+  const [buttonsSearch, setButtonsSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'oldest' | 'reported'>('oldest');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -2405,6 +2411,18 @@ export default function App() {
         slaTargetValue: '< 1 ሰዓት',
         university: 'ደብረ ብርሃን ዩኒቨርሲቲ',
         staffFallback: 'ሰራተኛ',
+        clearSearch: 'ፍለጋውን አጽዳ',
+        overviewSearchPlaceholder: 'በሰልፍ፣ ሪፖርቶች፣ ታሪክ ወይም ርዕሶች ውስጥ ፈልግ…',
+        overviewSearchResults: (n: number) => `${n} ውጤት`,
+        reportsSearchPlaceholder: 'በ#ቁጥር፣ ይዘት፣ ዝርዝር ወይም ምክንያት ፈልግ…',
+        reportsNoMatch: 'ከፍለጋዎ ጋር የሚዛመድ ሪፖርት የለም።',
+        historySearchPlaceholder: 'በ#ቁጥር፣ ይዘት፣ ርዕስ ወይም ማስታወሻ ፈልግ…',
+        historyNoMatch: 'ከፍለጋዎ ጋር የሚዛመድ ውሳኔ የለም።',
+        historyAllStatuses: 'ሁሉም ሁኔታዎች',
+        staffSearchPlaceholder: 'ሰራተኛ ወይም የኦዲት እንቅስቃሴ ፈልግ…',
+        staffNoMatch: 'ከፍለጋዎ ጋር የሚዛመድ ሰራተኛ የለም።',
+        buttonsSearchPlaceholder: 'ቁልፍን በእንግሊዝኛ ወይም በአማርኛ ፈልግ…',
+        buttonsNoMatch: 'ከፍለጋዎ ጋር የሚዛመድ የቦት ቁልፍ የለም።',
       }
     : {
         title: 'Moderation',
@@ -2629,6 +2647,18 @@ export default function App() {
         slaTargetValue: '< 1h',
         university: 'Debre Birhan University',
         staffFallback: 'Staff',
+        clearSearch: 'Clear search',
+        overviewSearchPlaceholder: 'Quick search queue, reports, history, or topics…',
+        overviewSearchResults: (n: number) => `${n} match${n === 1 ? '' : 'es'}`,
+        reportsSearchPlaceholder: 'Search #number, post text, details, or reason…',
+        reportsNoMatch: 'No reports match your search.',
+        historySearchPlaceholder: 'Search #number, text, topic, or moderator note…',
+        historyNoMatch: 'No decisions match your search.',
+        historyAllStatuses: 'All statuses',
+        staffSearchPlaceholder: 'Search staff accounts or recent activity…',
+        staffNoMatch: 'No staff accounts match your search.',
+        buttonsSearchPlaceholder: 'Search bot buttons by label or key…',
+        buttonsNoMatch: 'No bot buttons match your search.',
       };
 
   if (!token) {
@@ -2706,6 +2736,106 @@ export default function App() {
 
   const selectedItems = visibleQueue.filter((item) => selectedIds.includes(item.id));
   const shownReports = reportsFilter === 'open' ? openReports : resolvedReports;
+  const visibleReports = useMemo(() => {
+    const needle = reportsSearch.trim().toLowerCase();
+    if (!needle) return shownReports;
+    return shownReports.filter((report) => {
+      const hay = [
+        report.confession?.confessionNumber ? padNum(report.confession.confessionNumber) : '',
+        report.confession?.confessionNumber ? String(report.confession.confessionNumber) : '',
+        report.confession?.content ?? '',
+        report.details ?? '',
+        report.reason,
+        reasonLabel(report.reason, am),
+        report.confession?.category?.nameEn ?? '',
+        report.confession?.category?.nameAm ?? '',
+        statusLabel(report.status, am),
+      ].join(' ').toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [shownReports, reportsSearch, am]);
+
+  const visibleHistory = useMemo(() => {
+    const needle = historySearch.trim().toLowerCase();
+    return history.filter((item) => {
+      if (historyStatus !== 'all' && item.status !== historyStatus) return false;
+      if (!needle) return true;
+      const hay = [
+        item.confessionNumber ? padNum(item.confessionNumber) : '',
+        item.confessionNumber ? String(item.confessionNumber) : '',
+        item.content,
+        item.category?.nameEn ?? '',
+        item.category?.nameAm ?? '',
+        item.rejectionReason ?? '',
+        item.moderatorNote ?? '',
+        statusLabel(item.status, am),
+      ].join(' ').toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [history, historySearch, historyStatus, am]);
+
+  const visibleStaffAccounts = useMemo(() => {
+    const needle = staffSearch.trim().toLowerCase();
+    if (!needle) return staffAccounts;
+    return staffAccounts.filter((staff) =>
+      `${staff.username} ${staff.role} ${staff.isActive ? copy.enabled : copy.disabled}`.toLowerCase().includes(needle),
+    );
+  }, [staffAccounts, staffSearch, copy.enabled, copy.disabled]);
+
+  const visibleStaffActivity = useMemo(() => {
+    const needle = staffSearch.trim().toLowerCase();
+    if (!needle) return staffActivity;
+    return staffActivity.filter((item) =>
+      `${actionLabel(item.action, am)} ${item.admin?.username ?? ''} ${item.entity ?? ''} ${item.entityId ?? ''}`.toLowerCase().includes(needle),
+    );
+  }, [staffActivity, staffSearch, am]);
+
+  const overviewNeedle = overviewSearch.trim().toLowerCase();
+  const visibleTopicMix = useMemo(() => {
+    if (!overviewNeedle) return topicMix.slice(0, 6);
+    return topicMix.filter((entry) => `${entry.nameEn} ${entry.nameAm} ${entry.slug}`.toLowerCase().includes(overviewNeedle));
+  }, [topicMix, overviewNeedle]);
+
+  const visibleNotifications = useMemo(() => {
+    if (!overviewNeedle) return notifications.slice(0, 5);
+    return notifications.filter((n) => n.body.toLowerCase().includes(overviewNeedle));
+  }, [notifications, overviewNeedle]);
+
+  const overviewQuickMatches = useMemo(() => {
+    if (!overviewNeedle) return [] as { id: string; badge: string; text: string; targetSection: Section }[];
+    const matches: { id: string; badge: string; text: string; targetSection: Section }[] = [];
+    for (const item of queue) {
+      if (`${item.content} ${item.id} ${item.category?.nameEn ?? ''} ${item.category?.nameAm ?? ''}`.toLowerCase().includes(overviewNeedle)) {
+        matches.push({ id: `q-${item.id}`, badge: copy.sections.queue, text: item.content, targetSection: 'queue' });
+      }
+      if (matches.length >= 6) break;
+    }
+    for (const r of [...openReports, ...resolvedReports]) {
+      const hay = `${r.confession?.confessionNumber ?? ''} ${r.confession?.content ?? ''} ${r.details ?? ''} ${reasonLabel(r.reason, am)}`.toLowerCase();
+      if (hay.includes(overviewNeedle)) {
+        matches.push({
+          id: `r-${r.id}`,
+          badge: copy.sections.reports,
+          text: `${r.confession?.confessionNumber ? `${padNum(r.confession.confessionNumber)} · ` : ''}${r.confession?.content || reasonLabel(r.reason, am)}`,
+          targetSection: 'reports',
+        });
+      }
+      if (matches.length >= 10) break;
+    }
+    for (const h of history) {
+      const hay = `${h.confessionNumber ?? ''} ${h.content} ${h.category?.nameEn ?? ''} ${h.rejectionReason ?? ''}`.toLowerCase();
+      if (hay.includes(overviewNeedle)) {
+        matches.push({
+          id: `h-${h.id}`,
+          badge: copy.sections.history,
+          text: `${h.confessionNumber ? `${padNum(h.confessionNumber)} · ` : ''}${h.content}`,
+          targetSection: 'history',
+        });
+      }
+      if (matches.length >= 14) break;
+    }
+    return matches;
+  }, [overviewNeedle, queue, openReports, resolvedReports, history, copy.sections.queue, copy.sections.reports, copy.sections.history, am]);
   const canManageStaff = adminProfile?.role === 'super_admin';
   const canManageUsers = adminProfile?.role === 'admin' || canManageStaff;
   const canBroadcast = canManageUsers;
@@ -3148,6 +3278,15 @@ export default function App() {
               </button>
             </form>
 
+            <div className="admin-section-search">
+              <AdminSearchField
+                value={staffSearch}
+                onChange={setStaffSearch}
+                placeholder={copy.staffSearchPlaceholder}
+                clearLabel={copy.clearSearch}
+              />
+            </div>
+
             <div className="staff-account-list">
               {staffLoading ? (
                 <div className="admin-empty" role="status">{copy.loadingStaff}</div>
@@ -3156,7 +3295,9 @@ export default function App() {
                   <strong>{copy.noStaff}</strong>
                   {copy.staffDescription}
                 </div>
-              ) : staffAccounts.map((staff) => {
+              ) : visibleStaffAccounts.length === 0 ? (
+                <div className="admin-empty">{copy.staffNoMatch}</div>
+              ) : visibleStaffAccounts.map((staff) => {
                 const protectedAccount = staff.role === 'super_admin';
                 return (
                   <article className="staff-account-row" key={staff.id}>
@@ -3201,10 +3342,10 @@ export default function App() {
 
             <div className="staff-activity">
               <h3>{copy.activityTitle}</h3>
-              {staffActivity.length === 0 ? (
-                <p className="admin-empty">{copy.noActivity}</p>
+              {visibleStaffActivity.length === 0 ? (
+                <p className="admin-empty">{staffSearch.trim() ? copy.staffNoMatch : copy.noActivity}</p>
               ) : (
-                staffActivity.map((item) => (
+                visibleStaffActivity.map((item) => (
                   <div
                     className="staff-activity-row"
                     key={item.id}
@@ -3239,8 +3380,26 @@ export default function App() {
                 <BotMenuStyles lang={lang} current={botMenuConfig} disabled={botMenuSaving} onApply={setBotMenuConfig} />
                 <div className="outreach-split">
                   <form className="bot-menu-form" onSubmit={(e) => void saveBotMenu(e)}>
+                    <div className="admin-section-search">
+                      <AdminSearchField
+                        value={buttonsSearch}
+                        onChange={setButtonsSearch}
+                        placeholder={copy.buttonsSearchPlaceholder}
+                        clearLabel={copy.clearSearch}
+                      />
+                    </div>
                     <div className="bot-menu-button-list">
-                      {botMenuConfig.buttons.map((button) => (
+                      {(() => {
+                        const needle = buttonsSearch.trim().toLowerCase();
+                        const shownButtons = !needle
+                          ? botMenuConfig.buttons
+                          : botMenuConfig.buttons.filter((button) =>
+                              `${button.id} ${botButtonNames[button.id]} ${button.labelEn} ${button.labelAm}`.toLowerCase().includes(needle),
+                            );
+                        if (shownButtons.length === 0) {
+                          return <div className="admin-empty">{copy.buttonsNoMatch}</div>;
+                        }
+                        return shownButtons.map((button) => (
                         <article className="bot-menu-button-row" key={button.id} data-off={!button.enabled}>
                           <label className="bot-menu-toggle">
                             <input
@@ -3283,7 +3442,8 @@ export default function App() {
                             />
                           </label>
                         </article>
-                      ))}
+                        ));
+                      })()}
                     </div>
                     {botMenuPrimaryOff && <p className="outreach-warning" role="alert">{outreach.primaryOff}</p>}
                     <div className="bot-menu-actions">
@@ -3569,6 +3729,40 @@ export default function App() {
               </div>
             </section>
 
+            <div className="admin-section-search ov-search-wrap">
+              <AdminSearchField
+                value={overviewSearch}
+                onChange={setOverviewSearch}
+                placeholder={copy.overviewSearchPlaceholder}
+                clearLabel={copy.clearSearch}
+              />
+              {overviewNeedle && (
+                <div className="ov-search-results">
+                  <div className="ov-search-meta">{copy.overviewSearchResults(overviewQuickMatches.length)}</div>
+                  {overviewQuickMatches.length > 0 && (
+                    <div className="admin-list">
+                      {overviewQuickMatches.map((match) => (
+                        <button
+                          type="button"
+                          key={match.id}
+                          className="admin-list-row"
+                          onClick={() => {
+                            if (match.targetSection === 'queue') setSearch(overviewSearch);
+                            if (match.targetSection === 'reports') setReportsSearch(overviewSearch);
+                            if (match.targetSection === 'history') setHistorySearch(overviewSearch);
+                            setSection(match.targetSection);
+                          }}
+                        >
+                          <span className="num-badge">{match.badge}</span>
+                          <span className="admin-list-text">{match.text}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="admin-stats">
               <button type="button" className="admin-stat admin-stat-btn" onClick={() => setSection('queue')}>
                 <b>{queue.length}</b>
@@ -3648,11 +3842,11 @@ export default function App() {
                 </div>
                 <span className="admin-card-value">{summary?.confessions ?? 0}</span>
               </div>
-              {topicMix.length === 0 ? (
+              {visibleTopicMix.length === 0 ? (
                 <div style={{ fontSize: 13, color: 'var(--tg-hint)' }}>{copy.noConfessionsYet}</div>
               ) : (
                 <div className="admin-cat-mix">
-                  {topicMix.slice(0, 6).map((entry) => (
+                  {visibleTopicMix.map((entry) => (
                     <button
                       type="button"
                       key={entry.slug}
@@ -3681,9 +3875,9 @@ export default function App() {
                   <span>{notifications.length > 0 ? copy.unreadAlerts(unreadCount) : copy.attentionEmpty}</span>
                 </div>
               </div>
-              {notifications.length > 0 && (
+              {visibleNotifications.length > 0 && (
                 <div className="admin-list">
-                  {notifications.slice(0, 5).map((n) => (
+                  {visibleNotifications.map((n) => (
                     <button type="button" key={n.id} className="admin-list-row" onClick={() => openNotification(n)}>
                       <span className="attn-icon" data-kind={n.kind}>
                         <KindIcon kind={n.kind} />
@@ -3749,20 +3943,13 @@ export default function App() {
             </div>
 
             <div className="mod-toolbar">
-              <div className="mod-search">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="m21 21-4.3-4.3" />
-                </svg>
-                <input
-                  id="queue-search"
-                  name="queueSearch"
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={copy.search}
-                />
-              </div>
+              <AdminSearchField
+                id="queue-search"
+                value={search}
+                onChange={setSearch}
+                placeholder={copy.search}
+                clearLabel={copy.clearSearch}
+              />
               <div className="mod-filters">
                 <select aria-label={copy.allTopics} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
                   <option value="all">{copy.allTopics}</option>
@@ -3938,16 +4125,25 @@ export default function App() {
                   <h2>{copy.reportsTitle}</h2>
                   <span>{copy.reportsSub}</span>
                 </div>
-                <span className="admin-card-value">{shownReports.length}</span>
+                <span className="admin-card-value">{visibleReports.length}</span>
               </div>
 
-              {shownReports.length === 0 ? (
+              <div className="admin-section-search">
+                <AdminSearchField
+                  value={reportsSearch}
+                  onChange={setReportsSearch}
+                  placeholder={copy.reportsSearchPlaceholder}
+                  clearLabel={copy.clearSearch}
+                />
+              </div>
+
+              {visibleReports.length === 0 ? (
                 <div className="admin-empty">
-                  <strong>{reportsFilter === 'open' ? copy.noOpenReports : copy.noResolvedReports}</strong>
-                  {copy.reportsEmptyBody}
+                  <strong>{reportsSearch.trim() ? copy.reportsNoMatch : reportsFilter === 'open' ? copy.noOpenReports : copy.noResolvedReports}</strong>
+                  {reportsSearch.trim() ? copy.reportsSearchPlaceholder : copy.reportsEmptyBody}
                 </div>
               ) : (
-                shownReports.map((report) => (
+                visibleReports.map((report) => (
                   <div className="report-row" key={report.id}>
                     <div className="report-top">
                       {report.confession?.confessionNumber ? (
@@ -4044,15 +4240,34 @@ export default function App() {
                 <h2>{copy.historyTitle}</h2>
                 <span>{copy.historySub}</span>
               </div>
-              <span className="admin-card-value">{history.length}</span>
+              <span className="admin-card-value">{visibleHistory.length}</span>
             </div>
-            {history.length === 0 ? (
+            <div className="mod-toolbar admin-history-toolbar">
+              <AdminSearchField
+                value={historySearch}
+                onChange={setHistorySearch}
+                placeholder={copy.historySearchPlaceholder}
+                clearLabel={copy.clearSearch}
+              />
+              <select
+                className="field-input admin-history-status"
+                aria-label={copy.historyAllStatuses}
+                value={historyStatus}
+                onChange={(e) => setHistoryStatus(e.target.value as 'all' | 'published' | 'rejected' | 'removed')}
+              >
+                <option value="all">{copy.historyAllStatuses}</option>
+                <option value="published">{statusLabel('published', am)}</option>
+                <option value="rejected">{statusLabel('rejected', am)}</option>
+                <option value="removed">{statusLabel('removed', am)}</option>
+              </select>
+            </div>
+            {visibleHistory.length === 0 ? (
               <div className="admin-empty">
-                <strong>{copy.historyEmptyTitle}</strong>
-                {copy.historyEmptyBody}
+                <strong>{historySearch.trim() || historyStatus !== 'all' ? copy.historyNoMatch : copy.historyEmptyTitle}</strong>
+                {historySearch.trim() || historyStatus !== 'all' ? copy.historySearchPlaceholder : copy.historyEmptyBody}
               </div>
             ) : (
-              history.map((item) => (
+              visibleHistory.map((item) => (
                 <article className="mod-decided" key={item.id}>
                   <div className="mod-decided-head">
                     <span className={`mod-outcome ${item.status === 'published' ? 'mod-outcome-approved' : 'mod-outcome-rejected'}`}>

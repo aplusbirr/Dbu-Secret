@@ -360,9 +360,10 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
   app.get('/comments', async (req, reply) => {
     const actor = await activeAdmin(req, reply, false, true);
     if (!actor) return reply;
-    const query = (req.query ?? {}) as { status?: string; userId?: string; page?: string };
+    const query = (req.query ?? {}) as { status?: string; userId?: string; page?: string; search?: string };
     const status = (query.status ?? 'published') as ReplyStatus;
     const userId = query.userId?.trim() || null;
+    const search = query.search?.trim() ?? '';
     const page = Number(query.page ?? 1);
     if (!REPLY_STATUSES.includes(status)) {
       return reply.status(400).send(errorShape('validation_error', 'Choose visible, removed, or all replies.'));
@@ -373,11 +374,40 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (userId !== null && !UUID.test(userId)) {
       return reply.status(400).send(errorShape('validation_error', 'That user id is not valid.'));
     }
+    if (search.length > 64) {
+      return reply.status(400).send(errorShape('validation_error', 'Search text must be 64 characters or fewer.'));
+    }
+
+    const searchWhere: Prisma.CommentWhereInput = !search
+      ? {}
+      : (() => {
+          const text = search.replace(/^@/, '');
+          const or: Prisma.CommentWhereInput[] = [
+            { content: { contains: search, mode: 'insensitive' } },
+            { confession: { content: { contains: search, mode: 'insensitive' } } },
+            { author: { alias: { contains: text, mode: 'insensitive' } } },
+            { author: { telegramUsername: { contains: text, mode: 'insensitive' } } },
+            { author: { telegramFirstName: { contains: text, mode: 'insensitive' } } },
+            { author: { telegramLastName: { contains: text, mode: 'insensitive' } } },
+          ];
+          const numMatch = /^#?(\d{1,9})$/.exec(search);
+          if (numMatch) {
+            const num = Number(numMatch[1]);
+            if (Number.isSafeInteger(num) && num > 0) {
+              or.push({ confession: { confessionNumber: num } });
+            }
+          }
+          if (/^\d{1,19}$/.test(search) && BigInt(search) >= 1n && BigInt(search) <= 9223372036854775807n) {
+            or.push({ author: { telegramId: BigInt(search) } });
+          }
+          return { OR: or };
+        })();
 
     const where: Prisma.CommentWhereInput = {
       // "Visible" means what students can see: a reply under a removed comment is hidden with it.
       ...(status === 'all' ? {} : status === 'published' ? VISIBLE_COMMENT : { status }),
       ...(userId ? { authorId: userId } : {}),
+      ...searchWhere,
     };
     const [total, comments] = await Promise.all([
       prisma.comment.count({ where }),

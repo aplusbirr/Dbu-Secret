@@ -873,6 +873,30 @@ describe('admin reply moderation', () => {
       expect(prismaMock.comment.findMany).not.toHaveBeenCalled();
       expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
     });
+
+    it('filters replies by text, confession number, or writer when search is provided', async () => {
+      const headers = signedInAs('admin');
+      prismaMock.comment.count.mockResolvedValue(0);
+      prismaMock.comment.findMany.mockResolvedValue([]);
+
+      const numRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/staff/comments?search=%2312',
+        headers,
+      });
+      expect(numRes.statusCode).toBe(200);
+      const args = prismaMock.comment.findMany.mock.calls[0]?.[0];
+      expect(args.where.OR).toEqual(
+        expect.arrayContaining([{ confession: { confessionNumber: 12 } }]),
+      );
+
+      const longRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/staff/comments?search=${'a'.repeat(65)}`,
+        headers,
+      });
+      expect(longRes.statusCode).toBe(400);
+    });
   });
 
   it('removes a reply and records the action', async () => {
