@@ -651,7 +651,8 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     let active = false;
     await prisma.$transaction(async (tx) => {
       // Serialize toggles for this user/post pair so concurrent kinds cannot survive together.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
+      // $executeRaw, not $queryRaw: the lock function returns `void`, a column Prisma cannot read.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
       const open = await tx.reaction.findMany({
         where: { confessionId: id, telegramId: identity.telegramId },
         select: { kind: true },

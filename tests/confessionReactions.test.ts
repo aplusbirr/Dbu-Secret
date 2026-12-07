@@ -11,6 +11,7 @@ const prismaMock = vi.hoisted(() => ({
 }));
 const txMock = {
   $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
   reaction: {
     findMany: vi.fn(),
     deleteMany: vi.fn(),
@@ -58,7 +59,9 @@ beforeEach(async () => {
   prismaMock.user.upsert.mockReset().mockResolvedValue({ id: 'user-1', isBanned: false });
   prismaMock.$queryRaw.mockReset().mockResolvedValue([]);
   prismaMock.$transaction.mockReset().mockImplementation((callback) => callback(txMock));
-  txMock.$queryRaw.mockReset().mockResolvedValue([]);
+  // The lock function returns `void`, which Prisma cannot read back: $queryRaw really does fail this way.
+  txMock.$queryRaw.mockReset().mockRejectedValue(new Error("Failed to deserialize column of type 'void'"));
+  txMock.$executeRaw.mockReset().mockResolvedValue(1);
   txMock.reaction.findMany.mockReset().mockImplementation(async () => state.rows.map(({ kind }) => ({ kind })));
   txMock.reaction.deleteMany.mockReset().mockImplementation(async () => {
     const count = state.rows.length;
@@ -94,6 +97,6 @@ describe('reaction toggles', () => {
     expect(state.rows.map((row) => row.kind)).toEqual(['love']);
     expect((await post('vomit')).json().active).toBe(true);
     expect(state.rows.map((row) => row.kind)).toEqual(['vomit']);
-    expect(txMock.$queryRaw).toHaveBeenCalledTimes(4);
+    expect(txMock.$executeRaw).toHaveBeenCalledTimes(4);
   });
 });

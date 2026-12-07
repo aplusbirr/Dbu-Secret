@@ -214,6 +214,15 @@ export async function broadcastToUsers(input: {
   };
 }
 
+/* The staff console sends a reason's id; the student reads these words. The same labels as the console's. */
+const REJECT_REASON_LABELS: Record<string, { en: string; am: string }> = {
+  identifies: { en: 'Identifies someone', am: 'ማንነት ይገልጻል' },
+  harmful: { en: 'Harmful or abusive', am: 'ጎጂ ወይም ስድብ' },
+  spam: { en: 'Spam or advertising', am: 'ስፓም ወይም ማስታወቂያ' },
+  offtopic: { en: 'Off-topic', am: 'ከርዕስ ውጪ' },
+  duplicate: { en: 'Duplicate submission', am: 'ተደጋጋሚ ልጥፍ' },
+};
+
 export async function notifyRejected(input: {
   telegramId: bigint;
   language: string | null;
@@ -221,12 +230,13 @@ export async function notifyRejected(input: {
   reason: string | null;
 }): Promise<boolean> {
   const isAm = lang(input.language) === 'am';
-  const reason = input.reason ? escapeHtml(preview(input.reason, 220)) : null;
+  const label = input.reason ? REJECT_REASON_LABELS[input.reason]?.[isAm ? 'am' : 'en'] ?? input.reason : null;
+  const reason = label ? escapeHtml(preview(label, 220)) : null;
   const reasonEn = reason ? `\n\n<b>Reason:</b> ${reason}` : '';
   const reasonAm = reason ? `\n\n<b>ምክንያት:</b> ${reason}` : '';
   const text = isAm
-    ? `📝 <b>ምስጢርዎ አልታተመም</b>\n\n${tag(input.number)} ከተገመገመ በኋላ ለህትመት አልተፈቀደም።${reasonAm}\n\nየቴሌግራም የመገለጫ መረጃዎ አልተጋራም። ከማህበረሰቡ መመሪያ ጋር የሚስማማ አዲስ ምስጢር ማቅረብ ይችላሉ።`
-    : `📝 <b>Your confession was not published</b>\n\n${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}\n\nYour Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
+    ? `📝 <b>ምስጢርዎ አልታተመም</b>\n\n${input.number ? tag(input.number) : 'ምስጢርዎ'} ከተገመገመ በኋላ ለህትመት አልተፈቀደም።${reasonAm}\n\nየቴሌግራም የመገለጫ መረጃዎ አልተጋራም። ከማህበረሰቡ መመሪያ ጋር የሚስማማ አዲስ ምስጢር ማቅረብ ይችላሉ።`
+    : `📝 <b>Your confession was not published</b>\n\n${input.number ? tag(input.number) : 'Your confession'} was reviewed and was not approved for publication.${reasonEn}\n\nYour Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
   return deliver(input.telegramId, text, {
     label: isAm ? '💬 ውይይቱን ይክፈቱ' : '💬 Open discussion',
     url: miniAppPostUrl(input.number),

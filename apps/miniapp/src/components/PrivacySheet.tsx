@@ -23,7 +23,7 @@ const copy = {
       'Who reacted to or reported a confession',
     ],
     shownItems: [
-      'Your anonymous name, e.g. @quiet.cedar.204',
+      'A nickname and picture made from your anonymous username, so your posts and replies can be recognised as one person’s',
       'The confessions and comments you choose to send',
       'Reactions you tap are counted, not attributed',
     ],
@@ -68,7 +68,7 @@ const copy = {
       'ማን ምላሽ እንደሰጠ ወይም እንዳሳወቀ',
     ],
     shownItems: [
-      'ስም-አልባ ስምዎ፣ ለምሳሌ @quiet.cedar.204',
+      'ከስም-አልባ የተጠቃሚ ስምዎ የተሰራ ቅጽል ስምና ምስል፤ ልጥፎችዎና ምላሾችዎ የአንድ ሰው መሆናቸው ሊታወቅ ይችላል',
       'የላኩት ማሳወቂያዎችና አስተያየቶች',
       'የሚነኩት ምላሽ ይቆጠራል፣ ተጠቃሚው አይታወቅም',
     ],
@@ -180,6 +180,12 @@ export function PrivacySheet({ lang, onClose, onCleared, initialTab = 'identity'
                   {c.clear}
                 </button>
               </section>
+
+              {/* The reaction artwork's licence (CC BY 4.0) asks for this credit. */}
+              <p className="privacy-hint">
+                Animated emoji by Google (<a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noreferrer">Noto Emoji</a>,{' '}
+                <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>)
+              </p>
 
               {confirming && (
                 <div className="privacy-confirm" role="alertdialog" aria-label={c.clearConfirm}>

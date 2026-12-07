@@ -2766,79 +2766,6 @@ export default function App() {
         buttonsNoMatch: 'No bot buttons match your search.',
       };
 
-  if (!token) {
-    return (
-      <div className="auth-shell">
-        <div className="auth-card">
-          <div className="auth-top">
-            <div className="brand-lockup">
-              <img className="brand-logo" src={LOGO_SRC} alt="DBU Secret" />
-              <div>
-                <div className="brand-eyebrow">{copy.university}</div>
-                <div className="brand-title">DBU Secret</div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="pill-btn" onClick={() => setLang(am ? 'en' : 'am')}>
-                {am ? 'EN' : 'አማ'}
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                aria-label={copy.toggleTheme}
-              >
-                <ThemeIcon theme={theme} />
-              </button>
-            </div>
-          </div>
-
-          <h1 className="auth-title">
-            {copy.signInTitle}. <em>{am ? 'በሚስጥር' : 'Staff'}</em>
-          </h1>
-          <p className="auth-sub">{copy.signInSub}</p>
-
-          <form className="auth-form" onSubmit={handleLogin}>
-            <div className="field">
-              <label htmlFor="admin-username">{copy.username}</label>
-              <input
-                id="admin-username"
-                name="username"
-                className="field-input"
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                autoComplete="username"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="admin-password">{copy.password}</label>
-              <input
-                id="admin-password"
-                name="password"
-                className="field-input"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-            </div>
-            {loginError && (
-              <div style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }} role="alert">
-                {loginError}
-              </div>
-            )}
-            <button type="submit" className="admin-cta" disabled={loggingIn}>
-              {loggingIn ? copy.signingIn : copy.signIn}
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
   const selectedItems = visibleQueue.filter((item) => selectedIds.includes(item.id));
   const shownReports = reportsFilter === 'open' ? openReports : resolvedReports;
   const visibleReports = useMemo(() => {
@@ -2966,6 +2893,79 @@ export default function App() {
     channel: copy.botButtonChannel,
     language: copy.botButtonLanguage,
   };
+
+  if (!token) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-top">
+            <div className="brand-lockup">
+              <img className="brand-logo" src={LOGO_SRC} alt="DBU Secret" />
+              <div>
+                <div className="brand-eyebrow">{copy.university}</div>
+                <div className="brand-title">DBU Secret</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="pill-btn" onClick={() => setLang(am ? 'en' : 'am')}>
+                {am ? 'EN' : 'አማ'}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                aria-label={copy.toggleTheme}
+              >
+                <ThemeIcon theme={theme} />
+              </button>
+            </div>
+          </div>
+
+          <h1 className="auth-title">
+            {copy.signInTitle}. <em>{am ? 'በሚስጥር' : 'Staff'}</em>
+          </h1>
+          <p className="auth-sub">{copy.signInSub}</p>
+
+          <form className="auth-form" onSubmit={handleLogin}>
+            <div className="field">
+              <label htmlFor="admin-username">{copy.username}</label>
+              <input
+                id="admin-username"
+                name="username"
+                className="field-input"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                autoComplete="username"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="admin-password">{copy.password}</label>
+              <input
+                id="admin-password"
+                name="password"
+                className="field-input"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                autoComplete="current-password"
+              />
+            </div>
+            {loginError && (
+              <div style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }} role="alert">
+                {loginError}
+              </div>
+            )}
+            <button type="submit" className="admin-cta" disabled={loggingIn}>
+              {loggingIn ? copy.signingIn : copy.signIn}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="admin-shell">
@@ -4402,7 +4402,11 @@ export default function App() {
                           type="button"
                           className="mod-btn mod-btn-danger"
                           disabled={busyId === report.id}
-                          onClick={() => void resolveReport(report.id, 'remove')}
+                          onClick={() => {
+                            if (window.confirm(copy.confirmDeleteConfession(padNum(report.confession?.confessionNumber ?? null)))) {
+                              void resolveReport(report.id, 'remove');
+                            }
+                          }}
                         >
                           {copy.remove}
                         </button>

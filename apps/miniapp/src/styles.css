@@ -1677,52 +1677,6 @@ textarea::placeholder {
   -webkit-tap-highlight-color: transparent;
 }
 
-.rbadge {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  overflow: hidden;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.5),
-    inset 0 -1.5px 2px rgb(0 0 0 / 0.16),
-    0 2px 5px -1px rgb(20 16 10 / 0.3);
-  transition:
-    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.28s ease,
-    filter 0.2s ease;
-}
-
-.rbadge svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.rbadge-like {
-  background: linear-gradient(180deg, #59a5ff, #1266d6 74%);
-}
-
-.rbadge-love {
-  background: linear-gradient(180deg, #ff6b8b, #e11d48 74%);
-}
-
-.rbadge-dislike {
-  background: linear-gradient(180deg, #8d9aae, #4c586b 74%);
-}
-
-.rbadge-haha,
-.rbadge-sad,
-.rbadge-cry,
-.rbadge-vomit {
-  background: none;
-  box-shadow:
-    inset 0 -1.5px 2px rgb(0 0 0 / 0.1),
-    0 2px 5px -1px rgb(20 16 10 / 0.3);
-}
-
 .react-count {
   display: inline-block;
   min-width: 1ch;
@@ -1740,7 +1694,6 @@ textarea::placeholder {
 
   .react:hover .rbadge {
     transform: translateY(-2px) scale(1.07);
-    filter: saturate(1.08);
   }
 }
 
@@ -1772,7 +1725,7 @@ textarea::placeholder {
 }
 
 .react[data-kind='sad'] {
-  --tint: #d93a30;
+  --tint: #d99a1c;
 }
 
 .react[data-kind='cry'] {
@@ -1802,13 +1755,6 @@ textarea::placeholder {
     0 4px 12px -6px color-mix(in srgb, var(--tint) 60%, transparent);
 }
 
-.react[data-active='true'] .rbadge {
-  transform: translateY(-1px) scale(1.05);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.55),
-    0 3px 9px -2px color-mix(in srgb, var(--tint) 62%, transparent);
-}
-
 .react[data-pop='true'] .rbadge {
   animation: badge-pop 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1825,39 +1771,6 @@ textarea::placeholder {
   border: 1.5px solid color-mix(in srgb, var(--tint) 45%, transparent);
   animation: react-burst 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   pointer-events: none;
-}
-
-.react-sparks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.react-sparks i {
-  position: absolute;
-  left: 21px;
-  top: 50%;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--tint);
-  opacity: 0;
-  animation: spark 0.55s ease-out forwards;
-  animation-delay: calc(var(--i) * 10ms);
-}
-
-@keyframes spark {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) rotate(calc(var(--i) * 72deg)) translateY(-5px) scale(0.4);
-  }
-  30% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -50%) rotate(calc(var(--i) * 72deg)) translateY(-20px) scale(1);
-  }
 }
 
 @keyframes badge-pop {
@@ -2249,8 +2162,7 @@ textarea::placeholder {
 @media (prefers-reduced-motion: reduce) {
   .react[data-pop='true'] .rbadge,
   .react[data-pop='true'] .react-count,
-  .react[data-pop='true']::after,
-  .react-sparks { animation: none; }
+  .react[data-pop='true']::after { animation: none; }
   .react,
   .rbadge { transition: none; }
   .attachment-button { transition: none; }

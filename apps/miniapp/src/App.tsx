@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './styles.css';
 import './refresh.css';
+import './reactions/reactions.css';
 import { Feed } from './components/Feed';
 import { TabBar, type Tab } from './components/TabBar';
 import { UserAvatar } from './components/UserAvatar';

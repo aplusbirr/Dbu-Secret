@@ -1,0 +1,109 @@
+/* Reaction stills on the buttons, the selected state, and the floating burst. Imported after the app styles. */
+
+.rbadge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+}
+
+.rbadge img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* A soft shadow below and a little extra depth, so the art sits above the button. */
+  filter: drop-shadow(0 2px 2px rgb(20 16 10 / 0.28)) saturate(1.08);
+  transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+  -webkit-user-drag: none;
+}
+
+.app .react[data-active='true'] {
+  border-color: color-mix(in srgb, var(--tint) 62%, transparent);
+  background: color-mix(in srgb, var(--tint) 17%, var(--tg-card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tint) 18%, transparent), 0 6px 14px -8px var(--tint);
+}
+
+.app .react[data-active='true'] .react-count {
+  color: color-mix(in srgb, var(--tint) 70%, var(--tg-heading));
+}
+
+.react[data-active='true'] .rbadge img {
+  transform: scale(1.16);
+}
+
+.rx-burst {
+  position: fixed;
+  z-index: 1000;
+  width: 104px;
+  height: 104px;
+  pointer-events: none;
+  contain: layout style;
+
+  --tint: #e8a11c;
+}
+
+.rx-burst[data-kind='like'] { --tint: #2d8cff; }
+.rx-burst[data-kind='love'] { --tint: #ff2f62; }
+.rx-burst[data-kind='dislike'] { --tint: #7b879c; }
+.rx-burst[data-kind='sad'] { --tint: #e8a11c; }
+.rx-burst[data-kind='cry'] { --tint: #3fa9ff; }
+.rx-burst[data-kind='vomit'] { --tint: #69c224; }
+
+.rx-glow,
+.rx-flight,
+.rx-body,
+.rx-body > img,
+.rx-lottie {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.rx-glow {
+  inset: -16px;
+  width: auto;
+  height: auto;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--tint) 58%, transparent), transparent 68%);
+  opacity: 0;
+}
+
+.rx-flight {
+  will-change: transform, opacity;
+}
+
+.rx-flight > .rx-body {
+  filter: drop-shadow(0 10px 10px rgb(20 16 10 / 0.3));
+}
+
+.rx-particle {
+  position: absolute;
+  left: calc(50% - 5px);
+  top: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.rx-dot {
+  box-shadow: inset -2px -2px 3px rgb(0 0 0 / 0.18), 0 0 6px currentColor;
+}
+
+.rx-drop {
+  width: 8px;
+  height: 11px;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  box-shadow: inset 2px 2px 2px rgb(255 255 255 / 0.7);
+}
+
+.rx-heart {
+  width: 13px;
+  height: 12px;
+  border-radius: 0;
+  clip-path: path('M6.5 12C2 8.8 0 6.4 0 3.8 0 1.7 1.6 0 3.5 0 4.8 0 6 .8 6.5 2 7 .8 8.2 0 9.5 0 11.4 0 13 1.7 13 3.8c0 2.6-2 5-6.5 8.2Z');
+}

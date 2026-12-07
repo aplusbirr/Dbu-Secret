@@ -2383,9 +2383,17 @@ ${escapeHtml2(input.message.trim())}`;
     done
   };
 }
+var REJECT_REASON_LABELS = {
+  identifies: { en: "Identifies someone", am: "\u121B\u1295\u1290\u1275 \u12ED\u1308\u120D\u133B\u120D" },
+  harmful: { en: "Harmful or abusive", am: "\u130E\u1302 \u12C8\u12ED\u121D \u1235\u12F5\u1265" },
+  spam: { en: "Spam or advertising", am: "\u1235\u1353\u121D \u12C8\u12ED\u121D \u121B\u1235\u1273\u12C8\u1242\u12EB" },
+  offtopic: { en: "Off-topic", am: "\u12A8\u122D\u12D5\u1235 \u12CD\u132A" },
+  duplicate: { en: "Duplicate submission", am: "\u1270\u12F0\u130B\u130B\u121A \u120D\u1325\u134D" }
+};
 async function notifyRejected(input) {
   const isAm = lang(input.language) === "am";
-  const reason = input.reason ? escapeHtml2(preview(input.reason, 220)) : null;
+  const label = input.reason ? REJECT_REASON_LABELS[input.reason]?.[isAm ? "am" : "en"] ?? input.reason : null;
+  const reason = label ? escapeHtml2(preview(label, 220)) : null;
   const reasonEn = reason ? `
 
 <b>Reason:</b> ${reason}` : "";
@@ -2394,11 +2402,11 @@ async function notifyRejected(input) {
 <b>\u121D\u12AD\u1295\u12EB\u1275:</b> ${reason}` : "";
   const text = isAm ? `\u{1F4DD} <b>\u121D\u1235\u1322\u122D\u12CE \u12A0\u120D\u1273\u1270\u1218\u121D</b>
 
-${tag(input.number)} \u12A8\u1270\u1308\u1218\u1308\u1218 \u1260\u128B\u120B \u1208\u1205\u1275\u1218\u1275 \u12A0\u120D\u1270\u1348\u1240\u12F0\u121D\u1362${reasonAm}
+${input.number ? tag(input.number) : "\u121D\u1235\u1322\u122D\u12CE"} \u12A8\u1270\u1308\u1218\u1308\u1218 \u1260\u128B\u120B \u1208\u1205\u1275\u1218\u1275 \u12A0\u120D\u1270\u1348\u1240\u12F0\u121D\u1362${reasonAm}
 
 \u12E8\u1274\u120C\u130D\u122B\u121D \u12E8\u1218\u1308\u1208\u132B \u1218\u1228\u1303\u12CE \u12A0\u120D\u1270\u130B\u122B\u121D\u1362 \u12A8\u121B\u1205\u1260\u1228\u1230\u1261 \u1218\u1218\u122A\u12EB \u130B\u122D \u12E8\u121A\u1235\u121B\u121B \u12A0\u12F2\u1235 \u121D\u1235\u1322\u122D \u121B\u1245\u1228\u1265 \u12ED\u127D\u120B\u1209\u1362` : `\u{1F4DD} <b>Your confession was not published</b>
 
-${tag(input.number)} was reviewed and was not approved for publication.${reasonEn}
+${input.number ? tag(input.number) : "Your confession"} was reviewed and was not approved for publication.${reasonEn}
 
 Your Telegram profile details were not shared. You may submit a new confession that follows the community guidelines.`;
   return deliver(input.telegramId, text, {
@@ -3001,7 +3009,7 @@ var confessionRoutes = async (app) => {
     }
     let active = false;
     await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;
       const open3 = await tx.reaction.findMany({
         where: { confessionId: id, telegramId: identity.telegramId },
         select: { kind: true }

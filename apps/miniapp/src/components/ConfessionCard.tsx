@@ -1,5 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CommentItem, Confession, ReactionKind } from '../data';
 import { categories, demoComments } from '../data';
 import { reactTo } from '../api';
@@ -8,6 +7,9 @@ import { CommentsSheet } from './CommentsSheet';
 import { ConfessionMedia } from './ConfessionMedia';
 import { CategoryIcon, IconBookmark, IconBookmarkFilled, IconChevron, IconComment, IconFemale, IconFlag, IconMale, IconShare } from './Icons';
 import { ReactionBadge } from './Reactions';
+import { playBurst } from '../reactions/burst';
+import { loadAnimation, preloadReactions } from '../reactions/player';
+import { createReactionSync } from '../reactions/sync';
 import { ReportSheet } from './ReportSheet';
 import { ShareSheet } from './ShareSheet';
 import { UserAvatar } from './UserAvatar';
@@ -95,6 +97,18 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
   const [openShare, setOpenShare] = useState(false);
   const [commentRev, setCommentRev] = useState(0);
   const [popping, setPopping] = useState<ReactionKind | null>(null);
+  /* Counts the taps, so tapping again restarts the button's pop. */
+  const [pops, setPops] = useState(0);
+  const popTimer = useRef<number>();
+  const [sync] = useState(() => createReactionSync<Awaited<ReturnType<typeof reactTo>>>());
+  useEffect(() => {
+    preloadReactions();
+    return () => window.clearTimeout(popTimer.current);
+  }, []);
+  // The feed refreshes on its own; take its newer counts so a card on screen doesn't go stale.
+  useEffect(() => {
+    if (!confession.id.startsWith('demo-') && sync.canAdopt()) setCounts(confession.reactions);
+  }, [confession.id, confession.reactions, sync]);
   const [youName] = useState(() => ensureAlias());
   const [youLook, setYouLook] = useState<AvatarLook>(() =>
     ensureAvatarLook(tgUser?.id ? String(tgUser.id) : youName),
@@ -122,7 +136,7 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
     [confession.id, confession.authorAlias, youName, youLook],
   );
 
-  const toggle = async (kind: ReactionKind) => {
+  const toggle = async (kind: ReactionKind, button: HTMLButtonElement) => {
     const previous = mine;
     const next = previous === kind ? null : kind;
 
@@ -135,13 +149,18 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
     setMine(next);
     writeReaction(confession.id, next);
     setPopping(kind);
-    window.setTimeout(() => setPopping(null), 520);
+    setPops((count) => count + 1);
+    window.clearTimeout(popTimer.current);
+    popTimer.current = window.setTimeout(() => setPopping(null), 600);
+    // Taking a reaction back is quiet; only adding one gets the big animation.
+    if (next) playBurst(button, next);
     haptic(next ? 'success' : 'tap');
 
     if (confession.id.startsWith('demo-')) return;
 
     try {
-      const result = await reactTo(confession.id, kind);
+      const result = await sync.send(() => reactTo(confession.id, kind));
+      if (!result) return;
       setCounts(result.reactions);
       setMine(result.active ? kind : null);
       writeReaction(confession.id, result.active ? kind : null);
@@ -277,17 +296,11 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
               aria-pressed={active}
               aria-label={`${lang === 'am' ? labelAm : label}, ${counts[kind]}`}
               title={active ? (lang === 'am' ? 'ለመሻር ይንኩ' : 'Tap to undo') : lang === 'am' ? labelAm : label}
-              onClick={() => void toggle(kind)}
+              onPointerDown={() => void loadAnimation(kind).catch(() => undefined)}
+              onClick={(event) => void toggle(kind, event.currentTarget)}
             >
-              <ReactionBadge kind={kind} />
+              <ReactionBadge key={popping === kind ? pops : 'rest'} kind={kind} />
               <span className="react-count">{counts[kind]}</span>
-              {popping === kind && (
-                <span className="react-sparks" aria-hidden="true">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <i key={i} style={{ '--i': i } as CSSProperties} />
-                  ))}
-                </span>
-              )}
             </button>
           );
         })}
