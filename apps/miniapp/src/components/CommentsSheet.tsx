@@ -9,6 +9,7 @@ import {
   failureNote,
   loadComments,
   postComment,
+  refusalCode,
   reportComment,
   setCommentDislike,
   setCommentLike,
@@ -215,6 +216,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         writeReply: 'ምላሽ ይጻፉ…',
         send: 'ላክ',
         failed: 'አልተላከም። እንደገና ይሞክሩ።',
+        replyGone: 'ያ አስተያየት ተወግዷል። መልስዎ እዚሁ አለ፤ እንደ አዲስ አስተያየት መላክ ይችላሉ።',
         loadFailed: 'አስተያየቶችን መጫን አልተቻለም።',
         report: 'ሪፖርት',
         sendReport: 'ሪፖርት ላክ',
@@ -272,6 +274,7 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
         writeReply: 'Write a reply…',
         send: 'Send',
         failed: 'Could not send. Try again.',
+        replyGone: 'That comment was removed. Your reply is still here, so you can post it as a new comment.',
         loadFailed: 'Could not load live comments.',
         report: 'Report',
         sendReport: 'Send report',
@@ -803,7 +806,23 @@ export function CommentsSheet({ confession, lang, onClose, onCount, focusComment
     } catch (cause) {
       // Nothing was posted: the draft and the reply stay, so sending again is one tap. The server's reason
       // (a removed comment, a ban) is shown, so nobody retries something that cannot work.
-      setNote(failureNote(cause, t.failed, refusals));
+      let gone = false;
+      if (target && refusalCode(cause) === 'not_found') {
+        // The comment being answered may have been removed while this sheet was open (the live check only
+        // brings new comments). If it is gone, drop it and let the draft go out as a new comment.
+        try {
+          const fresh = await loadComments(confession.id);
+          if (!fresh.items.some((c) => c.id === target.id)) {
+            gone = true;
+            removedRef.current.add(target.id);
+            commitItems((prev) => prev.filter((c) => c.id !== target.id && c.parentId !== target.id));
+            setReplyTo(null);
+          }
+        } catch {
+          /* keep the generic note */
+        }
+      }
+      setNote(gone ? t.replyGone : failureNote(cause, t.failed, refusals));
       haptic('error');
     } finally {
       setSending(false);

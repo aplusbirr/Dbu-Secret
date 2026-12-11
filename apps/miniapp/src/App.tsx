@@ -12,6 +12,7 @@ import { loadBotStaffAccess, loadFeed, loadMyUsername } from './api';
 import { ensureAvatarLook, subscribeAvatarLook, type AvatarLook } from './avatar';
 import { captureIncomingReferral } from './referral';
 import { readCommentLink } from './deepLink';
+import { SessionExpiredNotice } from './components/SessionExpiredNotice';
 
 // Screens that are not on the first view load on demand, so the feed appears sooner.
 const loadExplore = () => import('./components/Explore').then((m) => ({ default: m.Explore }));
@@ -426,6 +427,7 @@ export default function App() {
       )}
       </Suspense>
 
+      <SessionExpiredNotice lang={lang} />
       {toast && (
         <div className="toast" role="status" aria-live="polite">
           {toast}

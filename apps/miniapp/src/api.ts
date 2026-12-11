@@ -3,6 +3,7 @@ import { ensureAnonymousId, readHiddenConfessionIds, readOwnConfessions, type Us
 import { webApp } from './telegram';
 import type { ServerStatus } from './ownStatus';
 import { readAttachment } from './media';
+import { announceSessionExpired } from './sessionExpiry';
 
 export interface FeedPage {
   items: Confession[];
@@ -509,7 +510,15 @@ class ServerReason extends Error {
 async function problem(res: Response, fallback: string): Promise<Error> {
   const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
   const message = body?.error?.message;
-  return message ? new ServerReason(message, body?.error?.code ?? null) : new Error(fallback);
+  const code = body?.error?.code ?? null;
+  // A refused login while the app holds Telegram launch data means that data has expired: ask for a reopen.
+  if (res.status === 401 && code === 'unauthorized' && webApp?.initData) announceSessionExpired();
+  return message ? new ServerReason(message, code) : new Error(fallback);
+}
+
+/** The server's refusal code carried by a failed call, or null (no connection, crash). */
+export function refusalCode(cause: unknown): string | null {
+  return cause instanceof ServerReason ? cause.code : null;
 }
 
 /**
