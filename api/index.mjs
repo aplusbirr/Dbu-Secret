@@ -3062,12 +3062,17 @@ var confessionRoutes = async (app) => {
     reply.header("cache-control", "no-store");
     const communityStatsRecord = await readCommunityStatsRecord();
     const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    const publishedConfessions = typeof prisma.confession.count === "function" ? await prisma.confession.count({ where: { status: "published" } }).catch(() => 0) : 0;
+    const commentDelegate = prisma.comment;
+    const replies = typeof commentDelegate?.count === "function" ? await commentDelegate.count({ where: { status: "published" } }).catch(() => 0) : 0;
+    const boards = typeof prisma.category.count === "function" ? await prisma.category.count({}).catch(() => 0) : 0;
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
         enabled: communityStatsRecord.stats.enabled,
         count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers
-      }
+      },
+      publicStats: { confessions: publishedConfessions, replies, boards }
     };
   });
   app.get("/mine", async (req, reply) => {

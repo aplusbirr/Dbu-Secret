@@ -53,6 +53,7 @@ export function Feed({
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
   const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number }>({ enabled: false, count: 0 });
+  const [publicStats, setPublicStats] = useState<{ confessions: number; replies: number; boards: number } | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
@@ -72,7 +73,10 @@ export function Feed({
     let active = true;
     const refresh = () => {
       void fetchPublishingSettings().then((settings) => {
-        if (active) setCommunityStats(settings.communityStats);
+        if (active) {
+          setCommunityStats(settings.communityStats);
+          setPublicStats(settings.publicStats);
+        }
       });
     };
     refresh();
@@ -339,20 +343,20 @@ export function Feed({
 
           {hero.showStats && (
             <dl className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
-              <div>
+              <div data-stat="confessions">
                 <dt>{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</dt>
-                <dd>{loading ? <span className="skel skel-stat" aria-hidden="true" /> : items.length}</dd>
+                <dd>{loading && !publicStats ? <span className="skel skel-stat" aria-hidden="true" /> : (publicStats?.confessions ?? total)}</dd>
               </div>
-              <div>
+              <div data-stat="replies">
                 <dt>{lang === 'am' ? 'ምላሾች' : 'Replies'}</dt>
-                <dd>{loading ? <span className="skel skel-stat" aria-hidden="true" /> : totals.comments}</dd>
+                <dd>{loading && !publicStats ? <span className="skel skel-stat" aria-hidden="true" /> : (publicStats?.replies ?? totals.comments)}</dd>
               </div>
-              <div>
+              <div data-stat="boards">
                 <dt>{lang === 'am' ? 'ምድቦች' : 'Boards'}</dt>
-                <dd>{categories.length}</dd>
+                <dd>{publicStats?.boards ?? categories.length}</dd>
               </div>
               {communityStats.enabled && (
-                <div>
+                <div data-stat="members">
                   <dt>{lang === 'am' ? 'የቦት ተጠቃሚዎች' : 'Bot members'}</dt>
                   <dd>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</dd>
                 </div>

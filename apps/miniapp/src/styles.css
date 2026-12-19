@@ -474,10 +474,13 @@ button {
 .hero-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin: 0 -20px;
-  padding: 14px 20px 16px;
+  padding: 12px 20px 16px;
   border-top: 1px solid var(--tg-line);
-  background: var(--surface-2);
+  background:
+    radial-gradient(circle at 92% 8%, rgba(99, 102, 241, 0.08), transparent 28%),
+    var(--surface-2);
 }
 
 .hero-stats[data-count="4"] {
@@ -486,34 +489,56 @@ button {
 
 .hero-stats > div {
   display: flex;
-  flex-direction: column-reverse;
-  gap: 2px;
-  padding-left: 14px;
-  border-left: 1px solid var(--tg-line);
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-height: 68px;
+  padding: 10px 10px 9px 13px;
+  border: 1px solid var(--tg-line);
+  border-left: 3px solid var(--stat-accent, var(--tg-button));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tg-card) 92%, transparent);
+  box-shadow: 0 4px 14px rgba(20, 24, 40, 0.05);
 }
 
-.hero-stats > div:first-child {
-  padding-left: 0;
-  border-left: 0;
+.hero-stats > div[data-stat="confessions"] { --stat-accent: #6366f1; }
+.hero-stats > div[data-stat="replies"] { --stat-accent: #0ea5e9; }
+.hero-stats > div[data-stat="boards"] { --stat-accent: #f59e0b; }
+.hero-stats > div[data-stat="members"] { --stat-accent: #22a06b; }
+
+.hero-stats dt {
+  order: 2;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--tg-hint);
+  white-space: normal;
+  line-height: 1.15;
 }
 
 .hero-stats dd {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--tg-heading);
   font-variant-numeric: tabular-nums;
 }
 
-.hero-stats dt {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--tg-hint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+@media (max-width: 539px) {
+  .hero-stats,
+  .hero-stats[data-count="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hero-stats {
+    gap: 7px;
+  }
+
+  .hero-stats > div {
+    min-height: 64px;
+  }
 }
 
 @media (min-width: 540px) {

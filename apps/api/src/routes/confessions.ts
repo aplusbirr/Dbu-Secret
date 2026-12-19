@@ -363,12 +363,23 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     reply.header('cache-control', 'no-store');
     const communityStatsRecord = await readCommunityStatsRecord();
     const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    const publishedConfessions = typeof (prisma.confession as { count?: unknown }).count === 'function'
+      ? await (prisma.confession as { count: (args: unknown) => Promise<number> }).count({ where: { status: 'published' } }).catch(() => 0)
+      : 0;
+    const commentDelegate = (prisma as unknown as { comment?: { count?: (args: unknown) => Promise<number> } }).comment;
+    const replies = typeof commentDelegate?.count === 'function'
+      ? await commentDelegate.count({ where: { status: 'published' } }).catch(() => 0)
+      : 0;
+    const boards = typeof (prisma.category as { count?: unknown }).count === 'function'
+      ? await (prisma.category as { count: (args?: unknown) => Promise<number> }).count({}).catch(() => 0)
+      : 0;
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
         enabled: communityStatsRecord.stats.enabled,
         count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers,
       },
+      publicStats: { confessions: publishedConfessions, replies, boards },
     };
   });
 
