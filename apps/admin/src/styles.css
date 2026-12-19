@@ -617,9 +617,57 @@ button {
   font-weight: 650;
 }
 
+.home-hero-total-users {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.home-hero-total-users-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.home-hero-total-users-head > div {
+  display: grid;
+  gap: 2px;
+}
+
+.home-hero-total-users-head strong {
+  color: var(--tg-heading);
+  font-size: 13px;
+}
+
+.home-hero-total-users-head span {
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.home-hero-total-users-head b {
+  color: var(--tg-heading);
+  font-family: var(--font-mono);
+  font-size: 22px;
+}
+
+.home-hero-total-users-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 720px) {
   .home-hero-admin-grid {
     grid-template-columns: 1fr;
+  }
+
+  .home-hero-total-users-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 }
 

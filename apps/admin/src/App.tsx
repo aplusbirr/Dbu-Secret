@@ -4252,6 +4252,47 @@ export default function App() {
                   />
                   <span>{am ? 'የስታትስቲክስ ካርዶች አሳይ' : 'Show stats cards'}</span>
                 </label>
+                <div className="home-hero-total-users">
+                  <div className="home-hero-total-users-head">
+                    <div>
+                      <strong>{am ? 'ጠቅላላ የቦት ተጠቃሚዎች' : 'Total bot users'}</strong>
+                      <span>{am ? 'በቦት ውስጥ እውነተኛ ተጠቃሚዎች' : 'Real users in the bot'}</span>
+                    </div>
+                    <b>{(communityStats?.realCount ?? 0).toLocaleString()}</b>
+                  </div>
+                  <label className="field">
+                    <span>{am ? 'በሚኒ አፕ የሚታይ ቁጥር' : 'Public number shown in Mini App'}</span>
+                    <input
+                      className="field-input"
+                      type="number"
+                      min={0}
+                      max={999999999}
+                      step={1}
+                      value={communityCountDraft}
+                      onChange={(event) => setCommunityCountDraft(event.target.value)}
+                    />
+                  </label>
+                  <div className="home-hero-total-users-actions">
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      disabled={communityStatsSaving || communityStats === null}
+                      onClick={() => void saveCommunityStats(communityStats?.enabled ?? false)}
+                    >
+                      {communityStatsSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'ቁጥር አስቀምጥ' : 'Save number')}
+                    </button>
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      disabled={communityStatsSaving || communityStats === null}
+                      onClick={() => void saveCommunityStats(!(communityStats?.enabled ?? false))}
+                    >
+                      {communityStats?.enabled
+                        ? (am ? 'ከመነሻ ደብቅ' : 'Hide from home')
+                        : (am ? 'በመነሻ አሳይ' : 'Show on home')}
+                    </button>
+                  </div>
+                </div>
                 <button type="button" className="pill-btn" disabled={homeHeroSaving} onClick={() => void saveHomeHero()}>
                   {homeHeroSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'የመነሻ ክፍል አስቀምጥ' : 'Save home section')}
                 </button>
