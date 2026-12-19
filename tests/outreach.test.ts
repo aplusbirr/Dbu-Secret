@@ -9,7 +9,7 @@ import {
 } from '../apps/admin/src/outreachData';
 
 describe('broadcast templates', () => {
-  it('has the seven starters, each written in English and Amharic', () => {
+  it('has broadcast starters, each written in English and Amharic', () => {
     expect(BROADCAST_TEMPLATES.map((t) => t.id)).toEqual([
       'welcome',
       'exam',
@@ -18,6 +18,16 @@ describe('broadcast templates', () => {
       'maintenance',
       'event',
       'thanks',
+      'campus-update',
+      'survey',
+      'student-support',
+      'library',
+      'registration',
+      'safety',
+      'milestone',
+      'weekend',
+      'contest',
+      'feedback',
     ]);
     for (const template of BROADCAST_TEMPLATES) {
       for (const lang of ['en', 'am'] as const) {

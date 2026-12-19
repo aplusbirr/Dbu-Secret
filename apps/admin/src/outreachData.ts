@@ -158,6 +158,136 @@ export const BROADCAST_TEMPLATES: BroadcastTemplate[] = [
         'እርስ በርሳችሁ መተሳሰባችሁን ቀጥሉ። 💚',
     },
   },
+  {
+    id: 'campus-update',
+    icon: '🏫',
+    name: { en: 'Campus update', am: 'የግቢ ዝመና' },
+    en: {
+      title: 'Campus update: [topic]',
+      message: 'Here is the latest update for [topic].\n\n[Add the key details, date and where students should get more information.]',
+    },
+    am: {
+      title: 'የግቢ ዝመና፦ [topic]',
+      message: 'ስለ [topic] የቅርቡ ዝመናው፦\n\n[ዋና ዋና ዝርዝሮች፣ ቀንና ተጨማሪ መረጃ የሚገኝበት ቦታ።]',
+    },
+  },
+  {
+    id: 'survey',
+    icon: '📊',
+    name: { en: 'Community survey', am: 'የማህበረሰብ ጥናት' },
+    en: {
+      title: 'Help us improve DBU Secret',
+      message: 'Could you spare [time] to answer a short survey?\n\n[Survey link or instructions]\n\nYour feedback helps us build a better experience.',
+    },
+    am: {
+      title: 'DBU Secretን ለማሻሻል ይረዱን',
+      message: '[time] አጭር ጥናት ለመስጠት ይፈቅዱን?\n\n[የጥናት ማገናኛ ወይም መመሪያ]\n\nአስተያየትዎ የተሻለ ተሞክሮ እንድንገነባ ይረዳናል።',
+    },
+  },
+  {
+    id: 'student-support',
+    icon: '🤝',
+    name: { en: 'Student support', am: 'የተማሪ ድጋፍ' },
+    en: {
+      title: 'Need support?',
+      message: 'If you are struggling or need someone to talk to, support is available.\n\n[Service name, location and contact information]\n\nYou do not have to face it alone.',
+    },
+    am: {
+      title: 'ድጋፍ ይፈልጋሉ?',
+      message: 'ከባድ ጊዜ ውስጥ ከሆኑ ወይም ሊነጋገሩት የሚችሉትን ሰው ከሚፈልጉ፣ ድጋፍ አለ።\n\n[የአገልግሎት ስም፣ ቦታና የመገኛ መረጃ]\n\nብቻዎን አይደሉም።',
+    },
+  },
+  {
+    id: 'library',
+    icon: '📖',
+    name: { en: 'Library notice', am: 'የቤተ-መጻሕፍት ማስታወቂያ' },
+    en: {
+      title: 'Library update',
+      message: 'Library notice: [opening hours / resource / closure].\n\nPlease plan accordingly: [dates or extra details].',
+    },
+    am: {
+      title: 'የቤተ-መጻሕፍት ዝመና',
+      message: 'የቤተ-መጻሕፍት ማስታወቂያ፦ [የሥራ ሰዓት / ምንጭ / መዘጋት]።\n\nእባክዎ [ቀንና ተጨማሪ ዝርዝር]ን ከግምት ውስጥ ያስገቡ።',
+    },
+  },
+  {
+    id: 'registration',
+    icon: '📝',
+    name: { en: 'Registration reminder', am: 'የምዝገባ ማስታወሻ' },
+    en: {
+      title: 'Registration deadline: [date]',
+      message: 'The deadline for [registration type] is [date].\n\nComplete [required action] before [time]. If you need help, contact [office or link].',
+    },
+    am: {
+      title: 'የምዝገባ የመጨረሻ ቀን፦ [date]',
+      message: 'የ[registration type] የመጨረሻ ቀን [date] ነው።\n\n[required action]ን ከ[time] በፊት ያጠናቅቁ። እርዳታ ከፈለጉ [office/link]ን ያነጋግሩ።',
+    },
+  },
+  {
+    id: 'safety',
+    icon: '🚨',
+    name: { en: 'Safety notice', am: 'የደህንነት ማስጠንቀቂያ' },
+    en: {
+      title: 'Safety notice',
+      message: 'Please take note: [safety information].\n\nIf you are in immediate danger, contact [emergency service]. Avoid [area/action] until further notice.',
+    },
+    am: {
+      title: 'የደህንነት ማስጠንቀቂያ',
+      message: 'እባክዎ ያስተውሉ፦ [safety information]።\n\nአስቸኳይ አደጋ ካለ [emergency service]ን ያነጋግሩ። ተጨማሪ መመሪያ እስኪሆን [area/action]ን ያስወግዱ።',
+    },
+  },
+  {
+    id: 'milestone',
+    icon: '🎯',
+    name: { en: 'Community milestone', am: 'የማህበረሰብ ስኬት' },
+    en: {
+      title: '[number] community milestone!',
+      message: 'We have reached [number] [users / confessions / reactions]. Thank you for helping DBU Secret grow.\n\n[Short thank-you or next goal.]',
+    },
+    am: {
+      title: '[number] የማህበረሰብ ድል!',
+      message: '[number] [users / confessions / reactions] ላይ ደርሰናል። DBU Secret እንዲያድግ ስላገዙን እናመሰግናለን።\n\n[አጭር ምስጋና ወይም ቀጣይ ግብ።]',
+    },
+  },
+  {
+    id: 'weekend',
+    icon: '☀️',
+    name: { en: 'Weekend prompt', am: 'የሳምንት መጨረሻ ጥያቄ' },
+    en: {
+      title: 'How was your week?',
+      message: 'We hope you had a good week. How are you really feeling about [topic]?\n\nShare anonymously in DBU Secret.',
+    },
+    am: {
+      title: 'ሳምንቱ እንዴት ነበር?',
+      message: 'ሳምንቱ ጥሩ እንደነበረ እንተማመናለን። ስለ [topic] በእውነት እንዴት ይሰማዎታል?\n\nበDBU Secret ስም-አልባ ያጋሩ።',
+    },
+  },
+  {
+    id: 'contest',
+    icon: '🏆',
+    name: { en: 'Contest or challenge', am: 'ውድድር ወይም ፈተና' },
+    en: {
+      title: '[Challenge name] is live!',
+      message: 'Take part in [challenge name] from [start date] to [end date].\n\nHow to enter: [steps]\nPrize or recognition: [details]',
+    },
+    am: {
+      title: '[Challenge name] ተጀምሯል!',
+      message: 'በ[challenge name] ከ[start date] እስከ [end date] ይሳተፉ።\n\nእንዴት እንደሚሳተፉ፦ [steps]\nሽልማት/ዕውቅና፦ [details]',
+    },
+  },
+  {
+    id: 'feedback',
+    icon: '💬',
+    name: { en: 'Feedback request', am: 'የአስተያየት ጥያቄ' },
+    en: {
+      title: 'We want your feedback',
+      message: 'We are considering [change or feature]. What would work best for you?\n\nReply with [method] or use [link].',
+    },
+    am: {
+      title: 'አስተያየትዎን እንፈልጋለን',
+      message: '[change or feature]ን እያሰብን ነው። ለእርስዎ የተሻለው ምንድነው?\n\nበ[method] ይመልሱ ወይም [link]ን ይጠቀሙ።',
+    },
+  },
 ];
 
 /* A broadcast is one message, so "all users" gets both languages, English first. */
