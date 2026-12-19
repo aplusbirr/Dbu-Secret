@@ -52,8 +52,6 @@ export function Feed({
   const [sort, setSort] = useState<'new' | 'loved' | 'saved'>('new');
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
-  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number }>({ enabled: false, count: 0 });
-  const [publicStats, setPublicStats] = useState<{ confessions: number; replies: number; boards: number } | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
@@ -74,8 +72,6 @@ export function Feed({
     const refresh = () => {
       void fetchPublishingSettings().then((settings) => {
         if (active) {
-          setCommunityStats(settings.communityStats);
-          setPublicStats(settings.publicStats);
           if (settings.homeHero) setHero(mergeHeroConfig(settings.homeHero));
         }
       });
@@ -340,31 +336,6 @@ export function Feed({
               <span>{heroCopy.cta}</span>
             </button>
             <p className="hero-assure">{heroCopy.assure}</p>
-          </div>
-
-          <div className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
-              <div data-stat="confessions">
-                <span className="hero-stat-icon" aria-hidden="true">✦</span>
-                <strong className="hero-stat-value">{loading && !publicStats ? '—' : (publicStats?.confessions ?? total)}</strong>
-                <span className="hero-stat-label">{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</span>
-              </div>
-              <div data-stat="replies">
-                <span className="hero-stat-icon" aria-hidden="true">↗</span>
-                <strong className="hero-stat-value">{loading && !publicStats ? '—' : (publicStats?.replies ?? totals.comments)}</strong>
-                <span className="hero-stat-label">{lang === 'am' ? 'ምላሾች' : 'Replies'}</span>
-              </div>
-              <div data-stat="boards">
-                <span className="hero-stat-icon" aria-hidden="true">▦</span>
-                <strong className="hero-stat-value">{publicStats?.boards ?? categories.length}</strong>
-                <span className="hero-stat-label">{lang === 'am' ? 'ምድቦች' : 'Boards'}</span>
-              </div>
-              {communityStats.enabled && (
-                <div data-stat="members">
-                  <span className="hero-stat-icon" aria-hidden="true">●</span>
-                  <strong className="hero-stat-value">{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</strong>
-                  <span className="hero-stat-label">{lang === 'am' ? 'የቦት ተጠቃሚዎች' : 'Bot members'}</span>
-                </div>
-              )}
           </div>
         </section>
       )}
