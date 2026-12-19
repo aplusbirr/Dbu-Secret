@@ -737,21 +737,32 @@ button {
   }
 }
 
-@media (min-width: 540px) {
+@media (min-width: 540px) and (max-width: 699px) {
+  .hero-actions {
+    width: 100%;
+  }
+
+  .hero-member-total {
+    width: 100%;
+  }
+}
+
+@media (min-width: 700px) {
   .hero {
     margin: 6px 16px 14px;
-    padding: 26px 24px 0;
+    padding: 26px 24px 30px;
   }
 
   .hero-actions {
     display: grid;
-    grid-template-columns: auto minmax(280px, 1fr);
+    grid-template-columns: auto minmax(210px, 1fr);
     align-items: center;
     gap: 12px 14px;
   }
 
   .hero-member-total {
     justify-self: end;
+    width: min(330px, 100%);
   }
 
   .hero-assure {

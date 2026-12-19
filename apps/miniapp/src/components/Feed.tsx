@@ -337,14 +337,14 @@ export function Feed({
               <IconSend width={17} height={17} />
               <span>{heroCopy.cta}</span>
             </button>
-            <p className="hero-assure">{heroCopy.assure}</p>
             {communityStats.enabled && (
               <div className="hero-member-total" aria-label={lang === 'am' ? 'የቦት ተጠቃሚዎች ጠቅላላ' : 'Total bot users'}>
                 <span className="hero-member-total-dot" aria-hidden="true" />
                 <strong>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}+</strong>
-                <span>{lang === 'am' ? 'ጠቅላላ ተጠቃሚዎች' : 'total users'}</span>
+                <span>{lang === 'am' ? 'በማህበረሰባችን ያሉ ተማሪዎች' : 'students in our community'}</span>
               </div>
             )}
+            <p className="hero-assure">{heroCopy.assure}</p>
           </div>
         </section>
       )}
