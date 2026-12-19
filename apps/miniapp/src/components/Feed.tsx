@@ -342,26 +342,30 @@ export function Feed({
             <p className="hero-assure">{heroCopy.assure}</p>
           </div>
 
-          <dl className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
+          <div className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
               <div data-stat="confessions">
-                <dt>{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</dt>
-                <dd>{loading && !publicStats ? <span className="skel skel-stat" aria-hidden="true" /> : (publicStats?.confessions ?? total)}</dd>
+                <span className="hero-stat-icon" aria-hidden="true">✦</span>
+                <strong className="hero-stat-value">{loading && !publicStats ? '—' : (publicStats?.confessions ?? total)}</strong>
+                <span className="hero-stat-label">{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</span>
               </div>
               <div data-stat="replies">
-                <dt>{lang === 'am' ? 'ምላሾች' : 'Replies'}</dt>
-                <dd>{loading && !publicStats ? <span className="skel skel-stat" aria-hidden="true" /> : (publicStats?.replies ?? totals.comments)}</dd>
+                <span className="hero-stat-icon" aria-hidden="true">↗</span>
+                <strong className="hero-stat-value">{loading && !publicStats ? '—' : (publicStats?.replies ?? totals.comments)}</strong>
+                <span className="hero-stat-label">{lang === 'am' ? 'ምላሾች' : 'Replies'}</span>
               </div>
               <div data-stat="boards">
-                <dt>{lang === 'am' ? 'ምድቦች' : 'Boards'}</dt>
-                <dd>{publicStats?.boards ?? categories.length}</dd>
+                <span className="hero-stat-icon" aria-hidden="true">▦</span>
+                <strong className="hero-stat-value">{publicStats?.boards ?? categories.length}</strong>
+                <span className="hero-stat-label">{lang === 'am' ? 'ምድቦች' : 'Boards'}</span>
               </div>
               {communityStats.enabled && (
                 <div data-stat="members">
-                  <dt>{lang === 'am' ? 'የቦት ተጠቃሚዎች' : 'Bot members'}</dt>
-                  <dd>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</dd>
+                  <span className="hero-stat-icon" aria-hidden="true">●</span>
+                  <strong className="hero-stat-value">{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</strong>
+                  <span className="hero-stat-label">{lang === 'am' ? 'የቦት ተጠቃሚዎች' : 'Bot members'}</span>
                 </div>
               )}
-          </dl>
+          </div>
         </section>
       )}
 
