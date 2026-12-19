@@ -362,10 +362,10 @@ export async function prepareAttachment(file: File, onProgress?: (fraction: numb
  * Whether confessions sent in Telegram go live at once. Anything but a clear "on" reads as off, so the app
  * never promises instant publishing that the server has not confirmed.
  */
-export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean; communityStats: { enabled: boolean; count: number }; publicStats: { confessions: number; replies: number; boards: number } | null }> {
+export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean; communityStats: { enabled: boolean; count: number }; publicStats: { confessions: number; replies: number; boards: number } | null; homeHero: unknown }> {
   try {
     const res = await fetch(`${API}/confessions/settings`, { cache: 'no-store' });
-    if (!res.ok) return { autoPublish: false, communityStats: { enabled: false, count: 0 }, publicStats: null };
+    if (!res.ok) return { autoPublish: false, communityStats: { enabled: false, count: 0 }, publicStats: null, homeHero: null };
     const body = await res.json().catch(() => null);
     return {
       autoPublish: body?.autoPublish === true,
@@ -378,9 +378,10 @@ export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean;
       publicStats: body?.publicStats && ['confessions', 'replies', 'boards'].every((key) => typeof body.publicStats[key] === 'number')
       ? body.publicStats as { confessions: number; replies: number; boards: number }
       : null,
+      homeHero: body?.homeHero ?? null,
     };
   } catch {
-    return { autoPublish: false, communityStats: { enabled: false, count: 0 }, publicStats: null };
+    return { autoPublish: false, communityStats: { enabled: false, count: 0 }, publicStats: null, homeHero: null };
   }
 }
 

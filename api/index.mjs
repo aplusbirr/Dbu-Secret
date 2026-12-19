@@ -479,6 +479,49 @@ async function writeCommunityStats(tx, stats) {
   `;
 }
 
+// apps/api/src/homeHero.ts
+var HOME_HERO_SETTING_ID = "home_hero";
+var DEFAULT_HOME_HERO = {
+  visible: true,
+  showStats: true,
+  showPrompts: true,
+  en: {
+    eyebrow: "Debre Birhan University \xB7 @dbusecretbot",
+    headline: "Say it.",
+    emphasis: "Nobody knows it was you.",
+    body: "Read quietly, react with one tap, or share what is on your mind in under a minute.",
+    cta: "Write a confession",
+    assure: "No names. No profiles. Report harmful posts."
+  },
+  am: {
+    eyebrow: "\u12F0\u1265\u1228 \u1265\u122D\u1203\u1295 \u12E9\u1292\u1268\u122D\u1232\u1272 \xB7 @dbusecretbot",
+    headline: "\u1270\u1293\u1308\u122D\u1362",
+    emphasis: "\u121B\u1295\u1290\u1275\u1205 \u12A0\u12ED\u1273\u12C8\u1245\u121D\u1362",
+    body: "\u1260\u1338\u1325\u1273 \u12EB\u1295\u1265\u1261\u1363 \u1260\u12A0\u1295\u12F5 \u1295\u12AD\u12AA \u121D\u120B\u123D \u12ED\u1235\u1321 \u12C8\u12ED\u121D \u12A8\u12A0\u1295\u12F5 \u12F0\u1242\u1243 \u1260\u1273\u127D \u12E8\u122B\u1235\u12CE\u1295 \u1273\u122A\u12AD \u12ED\u120B\u12A9\u1362",
+    cta: "\u121B\u1233\u12C8\u1242\u12EB \u120B\u12AD",
+    assure: "\u1235\u121D\u121D \u1218\u1273\u12C8\u1242\u12EB\u121D \u12A0\u12ED\u1273\u1270\u121D\u121D\u1362"
+  },
+  prompts: []
+};
+async function readHomeHero() {
+  try {
+    const rows = await prisma.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${HOME_HERO_SETTING_ID} LIMIT 1
+    `;
+    return rows[0]?.config && typeof rows[0].config === "object" ? rows[0].config : { ...DEFAULT_HOME_HERO };
+  } catch {
+    return { ...DEFAULT_HOME_HERO };
+  }
+}
+async function writeHomeHero(tx, config) {
+  await tx.$executeRaw`
+    INSERT INTO bot_menu_settings (id, config, updated_at)
+    VALUES (${HOME_HERO_SETTING_ID}, ${JSON.stringify(config)}::jsonb, NOW())
+    ON CONFLICT (id) DO UPDATE
+    SET config = EXCLUDED.config, updated_at = NOW()
+  `;
+}
+
 // apps/api/src/requestIdentity.ts
 import { createHash } from "node:crypto";
 
@@ -3083,7 +3126,8 @@ var confessionRoutes = async (app) => {
         enabled: communityStatsRecord.stats.enabled,
         count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers
       },
-      publicStats: { confessions: publishedConfessions, replies, boards }
+      publicStats: { confessions: publishedConfessions, replies, boards },
+      homeHero: await readHomeHero()
     };
   });
   app.get("/mine", async (req, reply) => {
@@ -7258,7 +7302,7 @@ var telegramRoutes = async (app) => {
 
 // apps/api/src/routes/staff.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { Prisma as Prisma6, UserRole } from "@prisma/client";
+import { Prisma as Prisma7, UserRole } from "@prisma/client";
 import bcrypt2 from "bcryptjs";
 
 // apps/api/src/telegramAccount.ts
@@ -7587,7 +7631,7 @@ var staffRoutes = async (app) => {
           }))
         });
         return result.count;
-      }, { isolationLevel: Prisma6.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma7.TransactionIsolationLevel.Serializable });
       return { ok: true, removed };
     } catch (error) {
       if (error instanceof Error && error.message === "cleanup_preview_changed") {
@@ -8115,6 +8159,26 @@ var staffRoutes = async (app) => {
     });
     const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return { ok: true, ...stats, realCount };
+  });
+  app.get("/home-hero", async (req, reply) => {
+    if (!await activeAdmin(req, reply, false, true)) return reply;
+    return await readHomeHero();
+  });
+  app.put("/home-hero", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const config = body.config ?? body;
+    if (!config || typeof config !== "object") {
+      return reply.status(400).send(errorShape4("validation_error", "Choose a valid hero configuration."));
+    }
+    await prisma.$transaction(async (tx) => {
+      await writeHomeHero(tx, config);
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: "update_home_hero", entity: "home_hero", entityId: HOME_HERO_SETTING_ID }
+      });
+    });
+    return { ok: true, config };
   });
   app.get("/admins", async (req, reply) => {
     const actor = await activeAdmin(req, reply, true);

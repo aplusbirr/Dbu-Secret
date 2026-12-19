@@ -257,6 +257,15 @@ interface AdminNotification {
   unread: boolean;
 }
 
+interface HomeHeroConfig {
+  visible: boolean;
+  showStats: boolean;
+  showPrompts: boolean;
+  en: { eyebrow: string; headline: string; emphasis: string; body: string; cta: string; assure: string };
+  am: { eyebrow: string; headline: string; emphasis: string; body: string; cta: string; assure: string };
+  prompts: unknown[];
+}
+
 const TOKEN_KEY = 'dbu-admin-jwt';
 const THEME_KEY = 'dbu-admin-theme';
 const LANG_KEY = 'dbu-admin-lang';
@@ -946,6 +955,9 @@ export default function App() {
   const [communityCountDraft, setCommunityCountDraft] = useState('');
   const [communityStatsSaving, setCommunityStatsSaving] = useState(false);
   const [communityStatsError, setCommunityStatsError] = useState<string | null>(null);
+  const [homeHero, setHomeHero] = useState<HomeHeroConfig | null>(null);
+  const [homeHeroSaving, setHomeHeroSaving] = useState(false);
+  const [homeHeroError, setHomeHeroError] = useState<string | null>(null);
 
   const seenQueueRef = useRef<Set<string> | null>(null);
   const seenReportsRef = useRef<Set<string> | null>(null);
@@ -1995,6 +2007,43 @@ export default function App() {
       active = false;
     };
   }, [token, section, sectionRefresh, signOut, adminProfile?.role]);
+
+  useEffect(() => {
+    const canManage = adminProfile?.role === 'admin' || adminProfile?.role === 'super_admin';
+    if (!token || section !== 'overview' || !canManage) return;
+    let active = true;
+    fetch(`${API}/staff/home-hero`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(body?.error?.message ?? `Could not load home section (${res.status})`);
+        if (active) setHomeHero(body as HomeHeroConfig);
+      })
+      .catch((error) => {
+        if (active) setHomeHeroError(error instanceof Error ? error.message : 'Could not load home section.');
+      });
+    return () => { active = false; };
+  }, [token, section, sectionRefresh, adminProfile?.role]);
+
+  const saveHomeHero = async () => {
+    if (!token || !homeHero || homeHeroSaving) return;
+    setHomeHeroSaving(true);
+    setHomeHeroError(null);
+    try {
+      const res = await fetch(`${API}/staff/home-hero`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ config: homeHero }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? 'Could not save home section.');
+      showToast(am ? 'የመነሻ ክፍል ተቀምጧል' : 'Home section saved.');
+      setSectionRefresh((value) => value + 1);
+    } catch (error) {
+      setHomeHeroError(error instanceof Error ? error.message : 'Could not save home section.');
+    } finally {
+      setHomeHeroSaving(false);
+    }
+  };
 
   const saveCommunityStats = async (enabled: boolean) => {
     if (!token || communityStatsSaving) return;
@@ -4164,6 +4213,49 @@ export default function App() {
                   </div>
                 </div>
                 {communityStatsError && <p className="community-members-error" role="alert">{communityStatsError}</p>}
+              </section>
+            )}
+
+            {canManageUsers && homeHero && (
+              <section className="admin-card home-hero-admin-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h2>{am ? 'የመነሻ ክፍል አስተዳደር' : 'Home hero management'}</h2>
+                    <span>{am ? 'በሚኒ አፑ የሚታይ ክፍል ጽሑፍ እና አቅርቦት ያስተካክሉ።' : 'Manage the hero copy and stats shown in the Mini App.'}</span>
+                  </div>
+                </div>
+                <div className="home-hero-admin-grid">
+                  {(['eyebrow', 'headline', 'emphasis', 'body', 'cta', 'assure'] as const).map((field) => (
+                    <label className="field" key={field}>
+                      <span>{field}</span>
+                      {field === 'body' || field === 'assure' ? (
+                        <textarea
+                          className="field-input"
+                          value={homeHero.en[field]}
+                          onChange={(event) => setHomeHero((current) => current ? { ...current, en: { ...current.en, [field]: event.target.value } } : current)}
+                        />
+                      ) : (
+                        <input
+                          className="field-input"
+                          value={homeHero.en[field]}
+                          onChange={(event) => setHomeHero((current) => current ? { ...current, en: { ...current.en, [field]: event.target.value } } : current)}
+                        />
+                      )}
+                    </label>
+                  ))}
+                </div>
+                <label className="home-hero-admin-toggle">
+                  <input
+                    type="checkbox"
+                    checked={homeHero.showStats}
+                    onChange={(event) => setHomeHero((current) => current ? { ...current, showStats: event.target.checked } : current)}
+                  />
+                  <span>{am ? 'የስታትስቲክስ ካርዶች አሳይ' : 'Show stats cards'}</span>
+                </label>
+                <button type="button" className="pill-btn" disabled={homeHeroSaving} onClick={() => void saveHomeHero()}>
+                  {homeHeroSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'የመነሻ ክፍል አስቀምጥ' : 'Save home section')}
+                </button>
+                {homeHeroError && <p className="community-members-error" role="alert">{homeHeroError}</p>}
               </section>
             )}
 

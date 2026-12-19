@@ -28,6 +28,7 @@ import {
   writeCommunityStats,
   type CommunityStats,
 } from '../communityStats.js';
+import { HOME_HERO_SETTING_ID, readHomeHero, writeHomeHero } from '../homeHero.js';
 
 const PAGE_SIZE = 25;
 
@@ -923,6 +924,28 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     });
     const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return { ok: true, ...stats, realCount };
+  });
+
+  app.get('/home-hero', async (req, reply) => {
+    if (!(await activeAdmin(req, reply, false, true))) return reply;
+    return await readHomeHero();
+  });
+
+  app.put('/home-hero', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const config = body.config ?? body;
+    if (!config || typeof config !== 'object') {
+      return reply.status(400).send(errorShape('validation_error', 'Choose a valid hero configuration.'));
+    }
+    await prisma.$transaction(async (tx) => {
+      await writeHomeHero(tx, config);
+      await tx.auditLog.create({
+        data: { adminId: actor.id, action: 'update_home_hero', entity: 'home_hero', entityId: HOME_HERO_SETTING_ID },
+      });
+    });
+    return { ok: true, config };
   });
 
   app.get('/admins', async (req, reply) => {

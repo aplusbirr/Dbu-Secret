@@ -187,6 +187,19 @@ export function readHeroConfig(): HeroConfig {
   };
 }
 
+export function mergeHeroConfig(raw: unknown): HeroConfig {
+  const saved = raw && typeof raw === 'object' ? raw as Partial<HeroConfig> : null;
+  if (!saved) return readHeroConfig();
+  return {
+    visible: typeof saved.visible === 'boolean' ? saved.visible : DEFAULT_HERO_CONFIG.visible,
+    showStats: typeof saved.showStats === 'boolean' ? saved.showStats : DEFAULT_HERO_CONFIG.showStats,
+    showPrompts: typeof saved.showPrompts === 'boolean' ? saved.showPrompts : DEFAULT_HERO_CONFIG.showPrompts,
+    en: sanitizeCopy(saved.en, DEFAULT_HERO_CONFIG.en),
+    am: sanitizeCopy(saved.am, DEFAULT_HERO_CONFIG.am),
+    prompts: sanitizePrompts(saved.prompts),
+  };
+}
+
 export function writeHeroConfig(next: HeroConfig): HeroConfig {
   const clean: HeroConfig = {
     visible: Boolean(next.visible),

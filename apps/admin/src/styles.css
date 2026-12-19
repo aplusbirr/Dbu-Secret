@@ -593,6 +593,36 @@ button {
   font-size: 12px;
 }
 
+.home-hero-admin-card {
+  display: grid;
+  gap: 14px;
+}
+
+.home-hero-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.home-hero-admin-grid .field textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.home-hero-admin-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+@media (max-width: 720px) {
+  .home-hero-admin-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .history-reaction-control {
   display: grid;
   grid-template-columns: minmax(140px, 1fr) 130px 110px auto;

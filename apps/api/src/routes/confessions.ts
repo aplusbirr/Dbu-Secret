@@ -4,6 +4,7 @@ import { commentEditSchema, commentListQuerySchema, commentSchema, editConfessio
 import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
 import { telegramProfileData } from '../telegramAuth.js';
 import { readCommunityStatsRecord } from '../communityStats.js';
+import { readHomeHero } from '../homeHero.js';
 import { identityFrom } from '../requestIdentity.js';
 import { env } from '../env.js';
 import { botStaffAccessFor } from '../botAdmins.js';
@@ -380,6 +381,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
         count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers,
       },
       publicStats: { confessions: publishedConfessions, replies, boards },
+      homeHero: await readHomeHero(),
     };
   });
 

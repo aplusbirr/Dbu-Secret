@@ -5,7 +5,7 @@ import { linkFocus, withLinkedPost, type LinkLookup } from '../linkedPost';
 import { ConfessionCard } from './ConfessionCard';
 import { CategoryIcon, IconBookmark, IconChevron, IconClose, IconFlame, IconLock, IconRefresh, IconSearch, IconSend, IconShield, IconSparkle } from './Icons';
 import { FeedSkeleton } from './Skeletons';
-import { readHeroConfig, subscribeHeroConfig, type HeroConfig } from '../heroConfig';
+import { mergeHeroConfig, readHeroConfig, subscribeHeroConfig, type HeroConfig } from '../heroConfig';
 import { haptic } from '../telegram';
 import { readSavedIds } from '../storage';
 
@@ -76,6 +76,7 @@ export function Feed({
         if (active) {
           setCommunityStats(settings.communityStats);
           setPublicStats(settings.publicStats);
+          if (settings.homeHero) setHero(mergeHeroConfig(settings.homeHero));
         }
       });
     };
