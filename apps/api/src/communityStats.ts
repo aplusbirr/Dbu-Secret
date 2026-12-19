@@ -29,6 +29,18 @@ export async function readCommunityStats(): Promise<CommunityStats> {
   }
 }
 
+export async function readCommunityStatsRecord(): Promise<{ stats: CommunityStats; configured: boolean }> {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ config: unknown }>>`
+      SELECT config FROM bot_menu_settings WHERE id = ${COMMUNITY_STATS_SETTING_ID} LIMIT 1
+    `;
+    if (!rows[0]) return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
+    return { stats: parseCommunityStats(rows[0].config), configured: true };
+  } catch {
+    return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
+  }
+}
+
 export async function writeCommunityStats(tx: Prisma.TransactionClient, stats: CommunityStats): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO bot_menu_settings (id, config, updated_at)

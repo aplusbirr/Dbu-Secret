@@ -3,7 +3,7 @@ import { createPendingConfession, createPublishedConfession, prisma, Prisma, rea
 import { commentEditSchema, commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
 import { telegramProfileData } from '../telegramAuth.js';
-import { readCommunityStats } from '../communityStats.js';
+import { readCommunityStatsRecord } from '../communityStats.js';
 import { identityFrom } from '../requestIdentity.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
@@ -360,13 +360,13 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // The composer words its button by this: Publish while Auto-post is on, Send for review while it is off.
   app.get('/settings', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
-    const communityStats = await readCommunityStats();
+    const communityStatsRecord = await readCommunityStatsRecord();
     const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
-        enabled: communityStats.enabled,
-        count: communityStats.count + telegramMembers,
+        enabled: communityStatsRecord.stats.enabled,
+        count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers,
       },
     };
   });

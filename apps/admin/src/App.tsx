@@ -939,7 +939,7 @@ export default function App() {
   const [autoPublish, setAutoPublish] = useState<boolean | null>(null);
   const [autoPublishSaving, setAutoPublishSaving] = useState(false);
   const [autoPublishError, setAutoPublishError] = useState<string | null>(null);
-  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number } | null>(null);
+  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number; realCount: number } | null>(null);
   const [communityCountDraft, setCommunityCountDraft] = useState('');
   const [communityStatsSaving, setCommunityStatsSaving] = useState(false);
   const [communityStatsError, setCommunityStatsError] = useState<string | null>(null);
@@ -1976,11 +1976,11 @@ export default function App() {
           if (active) signOut();
           return;
         }
-        if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number') {
+        if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number' || typeof body?.realCount !== 'number') {
           throw new Error(body?.error?.message ?? `Could not load member count (${res.status})`);
         }
         if (active) {
-          setCommunityStats({ enabled: body.enabled, count: body.count });
+          setCommunityStats({ enabled: body.enabled, count: body.count, realCount: body.realCount });
           setCommunityCountDraft(String(body.count));
           setCommunityStatsError(null);
         }
@@ -2013,10 +2013,10 @@ export default function App() {
         signOut();
         return;
       }
-      if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number') {
+      if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number' || typeof body?.realCount !== 'number') {
         throw new Error(body?.error?.message ?? `Could not save member count (${res.status})`);
       }
-      setCommunityStats({ enabled: body.enabled, count: body.count });
+      setCommunityStats({ enabled: body.enabled, count: body.count, realCount: body.realCount });
       setCommunityCountDraft(String(body.count));
       showToast(lang === 'am' ? 'የአባላት ቁጥር ተቀምጧል።' : 'Member count saved.');
     } catch (err) {
@@ -4081,12 +4081,16 @@ export default function App() {
                 <div className="admin-card-head">
                   <div>
                     <h2>{am ? 'የቦት አባላት ቁጥር' : 'Bot member count'}</h2>
-                    <span>{am ? 'እውነተኛው የቦት ተጠቃሚ ቁጥር ከመጀመሪያ ቁጥር ጋር በመነሻ ገጽ ይታያል።' : 'The home card shows real Telegram bot users plus your starting offset.'}</span>
+                    <span>{am ? 'አስተዳዳሪው እውነተኛውን ቁጥር ያያል፤ ተጠቃሚዎች የተስተካከለውን የፊት ቁጥር ያያሉ።' : 'Admins see the real user count; users see the public display number you set.'}</span>
                   </div>
                 </div>
                 <div className="community-members-controls">
+                  <div className="community-members-real">
+                    <span>{am ? 'እውነተኛ የቦት ተጠቃሚዎች' : 'Real bot users'}</span>
+                    <strong>{(communityStats?.realCount ?? 0).toLocaleString()}</strong>
+                  </div>
                   <label className="field">
-                    <span>{am ? 'መጀመሪያ ቁጥር (ዕድገት)' : 'Starting offset'}</span>
+                    <span>{am ? 'ተጠቃሚዎች የሚያዩት ቁጥር' : 'Public display number'}</span>
                     <input
                       className="field-input"
                       type="number"

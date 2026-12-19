@@ -24,7 +24,7 @@ import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../t
 import { commentMediaLink, removeCommentMedia, sendCommentMedia } from '../commentMedia.js';
 import {
   COMMUNITY_STATS_SETTING_ID,
-  readCommunityStats,
+  readCommunityStatsRecord,
   writeCommunityStats,
   type CommunityStats,
 } from '../communityStats.js';
@@ -862,7 +862,13 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/community-stats', async (req, reply) => {
     if (!(await activeAdmin(req, reply, false, true))) return reply;
-    return await readCommunityStats();
+    const record = await readCommunityStatsRecord();
+    const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    return {
+      enabled: record.stats.enabled,
+      count: record.configured ? record.stats.count : realCount,
+      realCount,
+    };
   });
 
   app.put('/community-stats', async (req, reply) => {
@@ -889,7 +895,8 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
         },
       });
     });
-    return { ok: true, ...stats };
+    const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    return { ok: true, ...stats, realCount };
   });
 
   app.get('/admins', async (req, reply) => {

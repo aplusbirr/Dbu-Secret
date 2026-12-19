@@ -459,14 +459,15 @@ function parseCommunityStats(raw) {
   const count = typeof value.count === "number" && Number.isSafeInteger(value.count) && value.count >= 0 ? Math.min(value.count, 999999999) : 0;
   return { enabled: value.enabled === true, count };
 }
-async function readCommunityStats() {
+async function readCommunityStatsRecord() {
   try {
     const rows = await prisma.$queryRaw`
       SELECT config FROM bot_menu_settings WHERE id = ${COMMUNITY_STATS_SETTING_ID} LIMIT 1
     `;
-    return parseCommunityStats(rows[0]?.config);
+    if (!rows[0]) return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
+    return { stats: parseCommunityStats(rows[0].config), configured: true };
   } catch {
-    return { ...DEFAULT_COMMUNITY_STATS };
+    return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
   }
 }
 async function writeCommunityStats(tx, stats) {
@@ -3038,13 +3039,13 @@ var confessionRoutes = async (app) => {
   });
   app.get("/settings", async (_req, reply) => {
     reply.header("cache-control", "no-store");
-    const communityStats = await readCommunityStats();
+    const communityStatsRecord = await readCommunityStatsRecord();
     const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
-        enabled: communityStats.enabled,
-        count: communityStats.count + telegramMembers
+        enabled: communityStatsRecord.stats.enabled,
+        count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers
       }
     };
   });
@@ -7992,7 +7993,13 @@ var staffRoutes = async (app) => {
   });
   app.get("/community-stats", async (req, reply) => {
     if (!await activeAdmin(req, reply, false, true)) return reply;
-    return await readCommunityStats();
+    const record = await readCommunityStatsRecord();
+    const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    return {
+      enabled: record.stats.enabled,
+      count: record.configured ? record.stats.count : realCount,
+      realCount
+    };
   });
   app.put("/community-stats", async (req, reply) => {
     const actor = await activeAdmin(req, reply, false, true);
@@ -8018,7 +8025,8 @@ var staffRoutes = async (app) => {
         }
       });
     });
-    return { ok: true, ...stats };
+    const realCount = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
+    return { ok: true, ...stats, realCount };
   });
   app.get("/admins", async (req, reply) => {
     const actor = await activeAdmin(req, reply, true);

@@ -526,6 +526,28 @@ button {
   width: 180px;
 }
 
+.community-members-real {
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+  padding: 8px 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.community-members-real span {
+  color: var(--tg-hint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.community-members-real strong {
+  color: var(--tg-heading);
+  font-family: var(--font-mono);
+  font-size: 16px;
+}
+
 .community-members-error {
   margin: 0;
   color: var(--danger);
