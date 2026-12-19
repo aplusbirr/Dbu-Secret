@@ -52,6 +52,7 @@ export function Feed({
   const [sort, setSort] = useState<'new' | 'loved' | 'saved'>('new');
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
+  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number }>({ enabled: false, count: 0 });
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
@@ -72,6 +73,7 @@ export function Feed({
     const refresh = () => {
       void fetchPublishingSettings().then((settings) => {
         if (active) {
+          setCommunityStats(settings.communityStats);
           if (settings.homeHero) setHero(mergeHeroConfig(settings.homeHero));
         }
       });
@@ -336,6 +338,13 @@ export function Feed({
               <span>{heroCopy.cta}</span>
             </button>
             <p className="hero-assure">{heroCopy.assure}</p>
+            {communityStats.enabled && (
+              <div className="hero-member-total" aria-label={lang === 'am' ? 'የቦት ተጠቃሚዎች ጠቅላላ' : 'Total bot users'}>
+                <span className="hero-member-total-dot" aria-hidden="true" />
+                <strong>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}+</strong>
+                <span>{lang === 'am' ? 'ጠቅላላ ተጠቃሚዎች' : 'total users'}</span>
+              </div>
+            )}
           </div>
         </section>
       )}
