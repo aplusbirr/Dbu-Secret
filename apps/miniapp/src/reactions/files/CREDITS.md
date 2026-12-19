@@ -15,5 +15,10 @@ The app shows it in the Privacy sheet. The files are unmodified, only renamed.
 | sad | 😢 | 1f622 |
 | cry | 😭 | 1f62d |
 | vomit | 🤮 | 1f92e |
+| middle | 🖕 | 1f595 |
+| angry | 😡 | 1f621 |
+| wow | 😮 | 1f62e |
+| clap | 👏 | 1f44f |
+| fire | 🔥 | 1f525 |
 
 Source: `https://fonts.gstatic.com/s/e/notoemoji/latest/<code point>/lottie.json` (or `emoji.svg`).

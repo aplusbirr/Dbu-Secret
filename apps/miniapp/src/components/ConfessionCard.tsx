@@ -54,6 +54,11 @@ const REACTIONS: { kind: ReactionKind; label: string; labelAm: string }[] = [
   { kind: 'sad', label: 'Sad', labelAm: 'አሳዘነኝ' },
   { kind: 'cry', label: 'Cry', labelAm: 'አለቀስኩ' },
   { kind: 'vomit', label: 'Vomit', labelAm: 'ያስጠላል' },
+  { kind: 'middle', label: 'Middle finger', labelAm: 'ያናድዳል' },
+  { kind: 'angry', label: 'Angry', labelAm: 'ተናደድኩ' },
+  { kind: 'wow', label: 'Wow', labelAm: 'አስደነቀኝ' },
+  { kind: 'clap', label: 'Clap', labelAm: 'አጨበጨብኩ' },
+  { kind: 'fire', label: 'Fire', labelAm: 'እሳት ነው' },
 ];
 
 function renderHighlighted(text: string, query?: string) {

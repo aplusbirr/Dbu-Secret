@@ -71,7 +71,7 @@ export const reportSchema = z.object({
   details: z.string().trim().max(1000).optional(),
 });
 
-export const REACTION_KINDS = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit'] as const;
+export const REACTION_KINDS = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit', 'middle', 'angry', 'wow', 'clap', 'fire'] as const;
 
 export const reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS),

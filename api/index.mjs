@@ -224,7 +224,7 @@ var reportSchema = z.object({
   ]),
   details: z.string().trim().max(1e3).optional()
 });
-var REACTION_KINDS = ["like", "love", "dislike", "haha", "sad", "cry", "vomit"];
+var REACTION_KINDS = ["like", "love", "dislike", "haha", "sad", "cry", "vomit", "middle", "angry", "wow", "clap", "fire"];
 var reactionSchema = z.object({
   kind: z.enum(REACTION_KINDS)
 });
@@ -1761,9 +1761,9 @@ function miniAppCommentUrl(number, commentId) {
 }
 
 // apps/api/src/reactionStats.ts
-var REACTION_KINDS2 = ["like", "love", "dislike", "haha", "sad", "cry", "vomit"];
+var REACTION_KINDS2 = ["like", "love", "dislike", "haha", "sad", "cry", "vomit", "middle", "angry", "wow", "clap", "fire"];
 function noReactions() {
-  return { total: 0, byKind: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 } };
+  return { total: 0, byKind: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0, middle: 0, angry: 0, wow: 0, clap: 0, fire: 0 } };
 }
 async function reactionsReceived(authorIds) {
   const totals = /* @__PURE__ */ new Map();
@@ -2905,7 +2905,7 @@ function isAdmin(req) {
   return activeAdmin(req).then(Boolean);
 }
 function emptyTotals() {
-  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 };
+  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0, middle: 0, angry: 0, wow: 0, clap: 0, fire: 0 };
 }
 var commentDislikesReady = null;
 async function ensureCommentDislikesTable() {
@@ -3374,7 +3374,7 @@ var confessionRoutes = async (app) => {
     const { id } = req.params;
     const parsed = reactionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.status(400).send(errorShape("validation_error", "Pick like, love, dislike, haha, sad, cry or vomit."));
+      return reply.status(400).send(errorShape("validation_error", "Pick a reaction from the list."));
     }
     const identity = identityFrom(req);
     if (!identity) {
@@ -7826,7 +7826,7 @@ var staffRoutes = async (app) => {
     if (!actor) return reply;
     const { id } = req.params;
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const kinds = ["like", "love", "dislike", "haha", "sad", "cry", "vomit"];
+    const kinds = ["like", "love", "dislike", "haha", "sad", "cry", "vomit", "middle", "angry", "wow", "clap", "fire"];
     if (typeof body.kind !== "string" || !kinds.includes(body.kind)) {
       return reply.status(400).send(errorShape4("validation_error", "Choose a valid reaction."));
     }

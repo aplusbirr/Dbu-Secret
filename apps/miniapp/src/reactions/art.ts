@@ -11,6 +11,11 @@ import likeStill from './files/like.svg';
 import loveStill from './files/love.svg';
 import sadStill from './files/sad.svg';
 import vomitStill from './files/vomit.svg';
+import middleStill from './files/middle.svg';
+import angryStill from './files/angry.svg';
+import wowStill from './files/wow.svg';
+import clapStill from './files/clap.svg';
+import fireStill from './files/fire.svg';
 
 interface ReactionArt {
   still: string;
@@ -27,4 +32,9 @@ export const reactionArt: Record<ReactionKind, ReactionArt> = {
   sad: { still: sadStill, load: () => import('./files/sad.json').then(data) },
   cry: { still: cryStill, load: () => import('./files/cry.json').then(data) },
   vomit: { still: vomitStill, load: () => import('./files/vomit.json').then(data) },
+  middle: { still: middleStill, load: () => import('./files/middle.json').then(data) },
+  angry: { still: angryStill, load: () => import('./files/angry.json').then(data) },
+  wow: { still: wowStill, load: () => import('./files/wow.json').then(data) },
+  clap: { still: clapStill, load: () => import('./files/clap.json').then(data) },
+  fire: { still: fireStill, load: () => import('./files/fire.json').then(data) },
 };

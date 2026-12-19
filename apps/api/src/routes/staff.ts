@@ -543,7 +543,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (!actor) return reply;
     const { id } = req.params as { id: string };
     const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
-    const kinds = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit'];
+    const kinds = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit', 'middle', 'angry', 'wow', 'clap', 'fire'];
     if (typeof body.kind !== 'string' || !kinds.includes(body.kind)) {
       return reply.status(400).send(errorShape('validation_error', 'Choose a valid reaction.'));
     }

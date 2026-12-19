@@ -1883,6 +1883,7 @@ textarea::placeholder {
 /* ---------- reactions ---------- */
 .react-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 14px;
@@ -1977,6 +1978,26 @@ textarea::placeholder {
 
 .react[data-kind='vomit'] {
   --tint: #58a62a;
+}
+
+.react[data-kind='middle'] {
+  --tint: #e53935;
+}
+
+.react[data-kind='angry'] {
+  --tint: #f4511e;
+}
+
+.react[data-kind='wow'] {
+  --tint: #d9a000;
+}
+
+.react[data-kind='clap'] {
+  --tint: #e08a00;
+}
+
+.react[data-kind='fire'] {
+  --tint: #ff6a00;
 }
 
 :root {

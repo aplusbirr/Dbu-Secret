@@ -115,6 +115,80 @@ export const burstSpec: Record<ReactionKind, BurstSpec> = {
     },
     particles: { pattern: 'splash', count: 20, colors: ['#86de31', '#bef264', '#409914'], shape: 'blob' },
   },
+  middle: {
+    // A stiff, aggressive jab: pushes toward the viewer twice, then snaps back.
+    ms: 1900,
+    move: {
+      ms: 300,
+      frames: [
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateY(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 24px) rotateY(-10deg) scale3d(1.14, 1.14, 1)', offset: 0.2 },
+        { transform: 'perspective(460px) translate3d(0, 0, 6px) rotateY(8deg) scale3d(1.04, 1.04, 1)', offset: 0.4 },
+        { transform: 'perspective(460px) translate3d(0, 0, 22px) rotateY(-6deg) scale3d(1.12, 1.12, 1)', offset: 0.6 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateY(0deg) scale3d(1, 1, 1)' },
+      ],
+    },
+    particles: { pattern: 'star', count: 8, colors: ['#ff4d4d', '#ff9e9e', '#ffffff'], shape: 'dot' },
+  },
+  angry: {
+    // Vibrates with rage, a fast shake that never settles.
+    ms: 1900,
+    move: {
+      ms: 180,
+      frames: [
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateZ(0deg)' },
+        { transform: 'perspective(460px) translate3d(-4px, 0, 8px) rotateZ(-6deg)', offset: 0.25 },
+        { transform: 'perspective(460px) translate3d(4px, 0, 8px) rotateZ(6deg)', offset: 0.5 },
+        { transform: 'perspective(460px) translate3d(-3px, 0, 6px) rotateZ(-4deg)', offset: 0.75 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateZ(0deg)' },
+      ],
+    },
+    particles: { pattern: 'puff', count: 9, colors: ['#ff3b1f', '#ff7a59', '#ffb199'], shape: 'dot' },
+  },
+  wow: {
+    // A surprised pop: jumps up toward the viewer, then settles.
+    ms: 1800,
+    move: {
+      ms: 700,
+      frames: [
+        { transform: 'perspective(460px) translate3d(0, 0, 0) scale3d(0.9, 0.9, 1)' },
+        { transform: 'perspective(460px) translate3d(0, -8px, 20px) rotateX(-8deg) scale3d(1.22, 1.22, 1)', offset: 0.3 },
+        { transform: 'perspective(460px) translate3d(0, -2px, 10px) rotateX(-2deg) scale3d(1.05, 1.05, 1)', offset: 0.6 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) scale3d(0.9, 0.9, 1)' },
+      ],
+    },
+    particles: { pattern: 'rise', count: 10, colors: ['#ffe14d', '#fff7b2', '#ffffff'], shape: 'dot' },
+  },
+  clap: {
+    // Squashes and stretches like two palms meeting, over and over.
+    ms: 2000,
+    move: {
+      ms: 240,
+      frames: [
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(0, 0, 8px) rotateX(10deg) scale3d(0.86, 1.12, 1)', offset: 0.25 },
+        { transform: 'perspective(460px) translate3d(0, 0, 4px) rotateX(-6deg) scale3d(1.12, 0.9, 1)', offset: 0.5 },
+        { transform: 'perspective(460px) translate3d(0, 0, 8px) rotateX(6deg) scale3d(0.9, 1.1, 1)', offset: 0.75 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateX(0deg) scale3d(1, 1, 1)' },
+      ],
+    },
+    particles: { pattern: 'star', count: 10, colors: ['#ffcc33', '#ffa41b', '#fff1a8'], shape: 'dot' },
+  },
+  fire: {
+    // Flickers and sways upward like a flame.
+    ms: 2100,
+    move: {
+      ms: 600,
+      frames: [
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateZ(0deg) scale3d(1, 1, 1)' },
+        { transform: 'perspective(460px) translate3d(-2px, -6px, 6px) rotateZ(-5deg) scale3d(1.04, 1.1, 1)', offset: 0.2 },
+        { transform: 'perspective(460px) translate3d(2px, -10px, 10px) rotateZ(4deg) scale3d(0.98, 1.14, 1)', offset: 0.5 },
+        { transform: 'perspective(460px) translate3d(-1px, -4px, 4px) rotateZ(-2deg) scale3d(1.02, 1.06, 1)', offset: 0.8 },
+        { transform: 'perspective(460px) translate3d(0, 0, 0) rotateZ(0deg) scale3d(1, 1, 1)' },
+      ],
+    },
+    particles: { pattern: 'rise', count: 12, colors: ['#ff6a00', '#ffb300', '#ff3d00'], shape: 'drop' },
+  },
 };
 
 const at = (x: number, y: number, scale: number, opacity: number, offset?: number, turn = 0): Keyframe => ({

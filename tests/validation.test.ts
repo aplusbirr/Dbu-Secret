@@ -111,11 +111,11 @@ describe('other input contracts', () => {
     expect(commentSchema.safeParse({ content: 'x'.repeat(2000) }).success).toBe(true);
   });
 
-  it('accepts only the seven reaction kinds', () => {
-    for (const kind of ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit']) {
+  it('accepts only the listed reaction kinds', () => {
+    for (const kind of ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit', 'middle', 'angry', 'wow', 'clap', 'fire']) {
       expect(reactionSchema.safeParse({ kind }).success).toBe(true);
     }
-    expect(reactionSchema.safeParse({ kind: 'angry' }).success).toBe(false);
+    expect(reactionSchema.safeParse({ kind: 'thumbsup' }).success).toBe(false);
   });
 
   it('requires an id and a known reason for a report', () => {

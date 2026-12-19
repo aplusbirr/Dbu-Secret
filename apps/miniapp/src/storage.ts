@@ -29,7 +29,7 @@ export function ensureAnonymousId(): string {
 }
 
 /** Reactions the live API could not record (no Telegram session / offline). */
-export type LocalReaction = 'like' | 'love' | 'dislike' | 'haha' | 'sad' | 'cry' | 'vomit';
+export type LocalReaction = 'like' | 'love' | 'dislike' | 'haha' | 'sad' | 'cry' | 'vomit' | 'middle' | 'angry' | 'wow' | 'clap' | 'fire';
 
 export function readReaction(confessionId: string): LocalReaction | null {
   const map = readJson<Record<string, LocalReaction>>('reactions', {});

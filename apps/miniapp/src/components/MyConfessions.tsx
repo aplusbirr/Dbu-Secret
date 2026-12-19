@@ -170,7 +170,7 @@ export function MyConfessions({ lang, onClose, onCompose }: Props) {
     category: post.category,
     categoryAm: post.categoryAm,
     createdAt: post.createdAt,
-    reactions: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 },
+    reactions: { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0, middle: 0, angry: 0, wow: 0, clap: 0, fire: 0 },
     comments: counts[post.id] ?? localComments(post.id).length,
   });
 

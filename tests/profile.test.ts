@@ -223,8 +223,8 @@ describe('feed helpers', () => {
   });
 
   it('zeroes all seven reaction kinds', () => {
-    expect(emptyReactions()).toEqual({ like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 });
-    expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit']);
+    expect(emptyReactions()).toEqual({ like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0, middle: 0, angry: 0, wow: 0, clap: 0, fire: 0 });
+    expect(reactionMeta.map((meta) => meta.kind)).toEqual(['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit', 'middle', 'angry', 'wow', 'clap', 'fire']);
   });
 });
 

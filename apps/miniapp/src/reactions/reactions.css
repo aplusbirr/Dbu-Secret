@@ -67,6 +67,11 @@
 .rx-burst[data-kind='sad'] { --tint: #e8a11c; }
 .rx-burst[data-kind='cry'] { --tint: #3fa9ff; }
 .rx-burst[data-kind='vomit'] { --tint: #69c224; }
+.rx-burst[data-kind='middle'] { --tint: #e53935; }
+.rx-burst[data-kind='angry'] { --tint: #f4511e; }
+.rx-burst[data-kind='wow'] { --tint: #ffb300; }
+.rx-burst[data-kind='clap'] { --tint: #f5a524; }
+.rx-burst[data-kind='fire'] { --tint: #ff6a00; }
 
 .rx-glow,
 .rx-flight,

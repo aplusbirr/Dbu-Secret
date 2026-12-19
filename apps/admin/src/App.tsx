@@ -4870,6 +4870,11 @@ export default function App() {
                         <option value="sad">Sad</option>
                         <option value="cry">Cry</option>
                         <option value="vomit">Vomit</option>
+                        <option value="middle">Middle finger</option>
+                        <option value="angry">Angry</option>
+                        <option value="wow">Wow</option>
+                        <option value="clap">Clap</option>
+                        <option value="fire">Fire</option>
                       </select>
                       <input
                         className="field-input"

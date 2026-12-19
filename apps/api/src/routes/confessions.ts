@@ -53,7 +53,7 @@ function isAdmin(req: FastifyRequest): Promise<boolean> {
 type ReactionTotals = Record<ReactionKind, number>;
 
 function emptyTotals(): ReactionTotals {
-  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0 };
+  return { like: 0, love: 0, dislike: 0, haha: 0, sad: 0, cry: 0, vomit: 0, middle: 0, angry: 0, wow: 0, clap: 0, fire: 0 };
 }
 
 let commentDislikesReady: Promise<void> | null = null;
@@ -676,7 +676,7 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     const parsed = reactionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.status(400).send(errorShape('validation_error', 'Pick like, love, dislike, haha, sad, cry or vomit.'));
+      return reply.status(400).send(errorShape('validation_error', 'Pick a reaction from the list.'));
     }
 
     const identity = identityFrom(req as never);
