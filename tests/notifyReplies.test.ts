@@ -45,7 +45,7 @@ describe('published confession Telegram notifications', () => {
     expect(payload.reply_markup.inline_keyboard[0]).toEqual([
       {
         text: '📖 Read & react',
-        web_app: { url: 'https://dbu-secret-bot.vercel.app/?post=7' },
+        web_app: { url: 'https://dbu-secret-bot.vercel.app/?v=2628ace&post=7' },
       },
       { text: '💬 Reply', callback_data: 'reply:confession-123456' },
     ]);
@@ -60,12 +60,12 @@ describe('published confession Telegram notifications', () => {
       JSON.parse((call[1] as RequestInit).body as string),
     );
     expect(payloads[0].reply_markup.inline_keyboard[0][0].web_app.url)
-      .toBe('https://dbu-secret-bot.vercel.app/?post=12');
+      .toBe('https://dbu-secret-bot.vercel.app/?v=2628ace&post=12');
     expect(payloads[1].text).toContain('Your comment on confession #12 has been posted.');
     expect(payloads[1].reply_markup.inline_keyboard[0][0].web_app.url)
-      .toBe('https://dbu-secret-bot.vercel.app/?post=12');
+      .toBe('https://dbu-secret-bot.vercel.app/?v=2628ace&post=12');
     expect(payloads[2].reply_markup.inline_keyboard[0][0].web_app.url)
-      .toBe('https://dbu-secret-bot.vercel.app/?post=13');
+      .toBe('https://dbu-secret-bot.vercel.app/?v=2628ace&post=13');
   });
 
   it('sends a reply notice with View reply and Reply', async () => {
@@ -78,7 +78,7 @@ describe('published confession Telegram notifications', () => {
     expect(en.text).toContain('confession #12');
     expect(en.text).toContain('<i>“Same &lt;here&gt;.”</i>');
     expect(en.reply_markup.inline_keyboard[0]).toEqual([
-      { text: '👀 View reply', web_app: { url: `https://dbu-secret-bot.vercel.app/?post=12&comment=${replyId}` } },
+      { text: '👀 View reply', web_app: { url: `https://dbu-secret-bot.vercel.app/?v=2628ace&post=12&comment=${replyId}` } },
       { text: '💬 Reply', callback_data: `rc:${replyId}` },
     ]);
     // Telegram allows 64 bytes of button data.

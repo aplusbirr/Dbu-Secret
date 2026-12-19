@@ -1,6 +1,13 @@
 /** Links from bot messages into the Mini App. */
 export function miniAppUrl(): string {
-  return process.env.MINIAPP_URL?.trim() || 'https://dbu-secret-bot.vercel.app/';
+  const base = process.env.MINIAPP_URL?.trim() || 'https://dbu-secret-bot.vercel.app/';
+  try {
+    const url = new URL(base);
+    if (url.hostname === 'dbu-secret-bot.vercel.app' && !url.searchParams.has('v')) url.searchParams.set('v', '2628ace');
+    return url.toString();
+  } catch {
+    return base;
+  }
 }
 
 /** Opens the Mini App on one published confession. */

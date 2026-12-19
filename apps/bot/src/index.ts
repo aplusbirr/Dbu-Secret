@@ -297,7 +297,14 @@ function tr(lang: Lang) {
 }
 
 function miniAppUrl(): string {
-  return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+  const base = process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+  try {
+    const url = new URL(base);
+    if (url.hostname === 'dbu-secret-bot.vercel.app' && !url.searchParams.has('v')) url.searchParams.set('v', '2628ace');
+    return url.toString();
+  } catch {
+    return base;
+  }
 }
 
 /** Telegram IDs from env (Root bot owners — kept hidden from non-owners). */
