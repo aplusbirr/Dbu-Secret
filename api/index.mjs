@@ -485,6 +485,8 @@ var DEFAULT_HOME_HERO = {
   visible: true,
   showStats: true,
   showPrompts: true,
+  fontFamily: "fraunces",
+  fontSize: "large",
   en: {
     eyebrow: "Debre Birhan University \xB7 @dbusecretbot",
     headline: "Say it.",
