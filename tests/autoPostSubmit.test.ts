@@ -58,7 +58,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.readAutoPublish.mockResolvedValue(false);
   prismaMock.$queryRaw.mockResolvedValue([]);
-  prismaMock.user.count.mockResolvedValue(0);
+  prismaMock.user.count.mockResolvedValue(43);
   prismaMock.$executeRaw.mockResolvedValue(1);
   prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: 2001n, language: 'en', isBanned: false });
@@ -133,7 +133,16 @@ describe('what the Mini App asks about posting', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/settings' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ autoPublish: false, communityStats: { enabled: true, count: 0 } });
+    expect(res.json()).toMatchObject({ autoPublish: false, communityStats: { enabled: true, count: 43 } });
+  });
+
+  it('uses the admin public display override in the feed', async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ config: { enabled: true, count: 120 } }]);
+    const app = await server();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/settings' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ communityStats: { enabled: true, count: 120 } });
   });
 
   it("lists the statuses of the caller's own confessions only", async () => {

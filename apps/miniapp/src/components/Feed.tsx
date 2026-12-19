@@ -339,7 +339,7 @@ export function Feed({
               </div>
               {communityStats.enabled && (
                 <div>
-                  <dt>{lang === 'am' ? 'አባላት' : 'Members'}</dt>
+                  <dt>{lang === 'am' ? 'የቦት ተጠቃሚዎች' : 'Bot members'}</dt>
                   <dd>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</dd>
                 </div>
               )}

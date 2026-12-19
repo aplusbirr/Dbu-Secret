@@ -4081,7 +4081,7 @@ export default function App() {
                 <div className="admin-card-head">
                   <div>
                     <h2>{am ? 'የቦት አባላት ቁጥር' : 'Bot member count'}</h2>
-                    <span>{am ? 'አስተዳዳሪው እውነተኛውን ቁጥር ያያል፤ ተጠቃሚዎች የተስተካከለውን የፊት ቁጥር ያያሉ።' : 'Admins see the real user count; users see the public display number you set.'}</span>
+                    <span>{am ? 'አስተዳዳሪው እውነተኛውን ቁጥር ያያል፤ ተጠቃሚዎች በፊድ የተስተካከለውን የቦት ተጠቃሚ ቁጥር ያያሉ።' : 'Admins see the real bot user count; users see the public bot-member number in the feed.'}</span>
                   </div>
                 </div>
                 <div className="community-members-controls">
@@ -4116,8 +4116,8 @@ export default function App() {
                     onClick={() => void saveCommunityStats(!(communityStats?.enabled ?? false))}
                   >
                     {communityStats?.enabled
-                      ? (am ? 'በመነሻ ደብቅ' : 'Hide on home')
-                      : (am ? 'በመነሻ አሳይ' : 'Show on home')}
+                      ? (am ? 'በፊድ ደብቅ' : 'Hide in feed')
+                      : (am ? 'በፊድ አሳይ' : 'Show in feed')}
                   </button>
                 </div>
                 {communityStatsError && <p className="community-members-error" role="alert">{communityStatsError}</p>}
