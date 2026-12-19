@@ -36,6 +36,7 @@ import {
 interface Props {
   confession: Confession;
   lang: 'en' | 'am';
+  unlimitedReactions?: boolean;
   onToast: (message: string) => void;
   onSavedChange?: () => void;
   anchorId?: string;
@@ -77,7 +78,7 @@ function renderHighlighted(text: string, query?: string) {
   );
 }
 
-export const ConfessionCard = memo(function ConfessionCard({ confession, lang, onToast, onSavedChange, anchorId, highlighted, highlightQuery, openCommentId = null }: Props) {
+export const ConfessionCard = memo(function ConfessionCard({ confession, lang, unlimitedReactions = false, onToast, onSavedChange, anchorId, highlighted, highlightQuery, openCommentId = null }: Props) {
   const [mine, setMine] = useState<ReactionKind | null>(() => readReaction(confession.id));
   const [counts, setCounts] = useState(() => localReactionCounts(confession.id, confession.reactions));
   const [saved, setSaved] = useState<boolean>(() => isSavedId(confession.id));
@@ -137,6 +138,25 @@ export const ConfessionCard = memo(function ConfessionCard({ confession, lang, o
   );
 
   const toggle = async (kind: ReactionKind, button: HTMLButtonElement) => {
+    if (unlimitedReactions) {
+      setCounts((current) => ({ ...current, [kind]: current[kind] + 1 }));
+      setMine(kind);
+      writeReaction(confession.id, kind);
+      setPopping(kind);
+      setPops((count) => count + 1);
+      window.clearTimeout(popTimer.current);
+      popTimer.current = window.setTimeout(() => setPopping(null), 600);
+      playBurst(button, kind);
+      haptic('success');
+      if (confession.id.startsWith('demo-')) return;
+      try {
+        const result = await sync.send(() => reactTo(confession.id, kind));
+        if (result) setCounts(result.reactions);
+      } catch {
+        onToast(lang === 'am' ? 'በዚህ መሣሪያ ላይ ተቀምጧል' : 'Saved on this device');
+      }
+      return;
+    }
     const previous = mine;
     const next = previous === kind ? null : kind;
 

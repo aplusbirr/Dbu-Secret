@@ -906,6 +906,9 @@ export default function App() {
   const [reportsSearch, setReportsSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatus, setHistoryStatus] = useState<'all' | 'published' | 'rejected' | 'removed'>('all');
+  const [reactionBoostKind, setReactionBoostKind] = useState('like');
+  const [reactionBoostCount, setReactionBoostCount] = useState<Record<string, string>>({});
+  const [reactionBoostSaving, setReactionBoostSaving] = useState<string | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
   const [buttonsSearch, setButtonsSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
@@ -2054,6 +2057,31 @@ export default function App() {
       setAutoPublishError(err instanceof Error ? err.message : 'Could not save Auto-post.');
     } finally {
       setAutoPublishSaving(false);
+    }
+  };
+
+  const saveReactionBoost = async (confessionId: string) => {
+    if (!token || reactionBoostSaving) return;
+    const count = Number(reactionBoostCount[confessionId] ?? 0);
+    if (!Number.isSafeInteger(count) || count < 0 || count > 999999) {
+      showToast(am ? '0 እስከ 999999 ቁጥር ያስገቡ' : 'Enter a whole number from 0 to 999999.');
+      return;
+    }
+    setReactionBoostSaving(confessionId);
+    try {
+      const res = await fetch(`${API}/staff/confessions/${encodeURIComponent(confessionId)}/reaction-boost`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ kind: reactionBoostKind, count }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? 'Could not save reaction count.');
+      showToast(am ? 'የምላሽ ቁጥር ተቀምጧል' : 'Reaction count saved.');
+      setSectionRefresh((value) => value + 1);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not save reaction count.');
+    } finally {
+      setReactionBoostSaving(null);
     }
   };
 
@@ -4655,6 +4683,43 @@ export default function App() {
                   </div>
                   {item.content.trim() && <p className="report-text">{item.content}</p>}
                   {item.media && token && <Attachment id={item.id} media={item.media} token={token} lang={lang} />}
+                  {canManageUsers && item.status === 'published' && (
+                    <div className="history-reaction-control">
+                      <strong>{am ? 'የምላሽ ቁጥር ቅንብር' : 'Reaction count'}</strong>
+                      <select
+                        className="field-input"
+                        value={reactionBoostKind}
+                        onChange={(event) => setReactionBoostKind(event.target.value)}
+                        aria-label={am ? 'የምላሽ ዓይነት' : 'Reaction type'}
+                      >
+                        <option value="like">Like</option>
+                        <option value="love">Love</option>
+                        <option value="dislike">Dislike</option>
+                        <option value="haha">Haha</option>
+                        <option value="sad">Sad</option>
+                        <option value="cry">Cry</option>
+                        <option value="vomit">Vomit</option>
+                      </select>
+                      <input
+                        className="field-input"
+                        type="number"
+                        min={0}
+                        max={999999}
+                        step={1}
+                        value={reactionBoostCount[item.id] ?? '0'}
+                        onChange={(event) => setReactionBoostCount((current) => ({ ...current, [item.id]: event.target.value }))}
+                        aria-label={am ? 'የምላሽ ቁጥር' : 'Reaction amount'}
+                      />
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        disabled={reactionBoostSaving === item.id}
+                        onClick={() => void saveReactionBoost(item.id)}
+                      >
+                        {reactionBoostSaving === item.id ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'አስቀምጥ' : 'Set count')}
+                      </button>
+                    </div>
+                  )}
                   {(item.rejectionReason || item.moderatorNote) && (
                     <div className="report-meta">
                       {copy.noteShort}

@@ -18,6 +18,7 @@ function totalReactions(c: Confession): number {
 
 interface Props {
   lang: 'en' | 'am';
+  unlimitedReactions?: boolean;
   refreshKey?: number;
   focusNumber?: number | null;
   /** A comment on the focused post to open (from a reply notice's "View reply"). */
@@ -30,6 +31,7 @@ interface Props {
 
 export function Feed({
   lang,
+  unlimitedReactions = false,
   refreshKey = 0,
   focusNumber = null,
   focusCommentId = null,
@@ -689,6 +691,7 @@ export function Feed({
               key={c.id}
               confession={c}
               lang={lang}
+              unlimitedReactions={unlimitedReactions}
               onToast={onToast}
               onSavedChange={syncSaved}
               anchorId={`confession-${c.id}`}

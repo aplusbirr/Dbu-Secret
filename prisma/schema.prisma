@@ -187,6 +187,7 @@ model Reaction {
   confessionId String   @map("confession_id")
   telegramId   BigInt   @map("telegram_id")
   kind         String   @default("like")
+  count        Int      @default(1)
   createdAt    DateTime @default(now()) @map("created_at")
 
   confession Confession @relation(fields: [confessionId], references: [id])

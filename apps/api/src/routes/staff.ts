@@ -515,6 +515,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     if (!actor) return reply;
     const { id } = req.params as { id: string };
     const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true, status: true } });
+
     if (!confession) return reply.status(404).send(errorShape('not_found', 'Confession not found.'));
     if (confession.status === 'removed') {
       return reply.status(409).send(errorShape('already_removed', 'This confession has already been removed.'));
@@ -534,6 +535,31 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       });
     });
     return { ok: true, id, status: 'removed' };
+  });
+
+  app.put('/confessions/:id/reaction-boost', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const { id } = req.params as { id: string };
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const kinds = ['like', 'love', 'dislike', 'haha', 'sad', 'cry', 'vomit'];
+    if (typeof body.kind !== 'string' || !kinds.includes(body.kind)) {
+      return reply.status(400).send(errorShape('validation_error', 'Choose a valid reaction.'));
+    }
+    if (typeof body.count !== 'number' || !Number.isSafeInteger(body.count) || body.count < 0 || body.count > 999999) {
+      return reply.status(400).send(errorShape('validation_error', 'Reaction count must be from 0 to 999999.'));
+    }
+    const confession = await prisma.confession.findUnique({ where: { id }, select: { id: true } });
+    if (!confession) return reply.status(404).send(errorShape('not_found', 'Confession not found.'));
+    await prisma.reaction.upsert({
+      where: { confessionId_telegramId_kind: { confessionId: id, telegramId: 0n, kind: body.kind } },
+      update: { count: body.count },
+      create: { confessionId: id, telegramId: 0n, kind: body.kind, count: body.count },
+    });
+    await prisma.auditLog.create({
+      data: { adminId: actor.id, action: 'set_reaction_boost', entity: 'confession', entityId: id },
+    });
+    return { ok: true, kind: body.kind, count: body.count };
   });
 
   app.post('/comments/:id/remove', async (req, reply) => {

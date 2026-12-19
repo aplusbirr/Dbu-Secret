@@ -46,6 +46,7 @@ vi.mock('../apps/api/src/notify.js', () => ({
 vi.mock('../apps/api/src/background.js', () => ({ inBackground: vi.fn() }));
 vi.mock('../apps/api/src/staffAuth.js', () => ({ activeAdmin: vi.fn(async () => null) }));
 vi.mock('../apps/api/src/userAliases.js', () => ({ ensureUsername: vi.fn(async () => 'Anonymous Cedar') }));
+vi.mock('../apps/api/src/botAdmins.js', () => ({ botStaffAccessFor: vi.fn(async () => ({ isStaff: false })) }));
 
 import { confessionRoutes } from '../apps/api/src/routes/confessions';
 

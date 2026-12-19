@@ -6,6 +6,7 @@ import { telegramProfileData } from '../telegramAuth.js';
 import { readCommunityStatsRecord } from '../communityStats.js';
 import { identityFrom } from '../requestIdentity.js';
 import { env } from '../env.js';
+import { botStaffAccessFor } from '../botAdmins.js';
 import { randomUUID } from 'node:crypto';
 import {
   MediaError,
@@ -117,7 +118,7 @@ async function reactionTotals(confessionIds: string[]): Promise<Map<string, Reac
   if (confessionIds.length === 0) return totals;
 
   const groups = await prisma.$queryRaw<Array<{ confessionId: string; kind: string; count: number }>>`
-    SELECT confession_id AS "confessionId", kind, COUNT(*)::int AS count
+    SELECT confession_id AS "confessionId", kind, COALESCE(SUM(count), COUNT(*))::int AS count
     FROM reactions
     WHERE confession_id IN (${Prisma.join(confessionIds)})
     GROUP BY confession_id, kind
@@ -679,8 +680,24 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(403).send(errorShape('banned', 'You cannot react right now.'));
     }
 
+    const staffAccess = await botStaffAccessFor(identity.telegramId);
     let active = false;
     await prisma.$transaction(async (tx) => {
+      if (staffAccess.isStaff) {
+        await tx.reaction.upsert({
+          where: {
+            confessionId_telegramId_kind: {
+              confessionId: id,
+              telegramId: identity.telegramId,
+              kind: parsed.data.kind,
+            },
+          },
+          update: { count: { increment: 1 } },
+          create: { confessionId: id, telegramId: identity.telegramId, kind: parsed.data.kind, count: 1 },
+        });
+        active = true;
+        return;
+      }
       // Serialize toggles for this user/post pair so concurrent kinds cannot survive together.
       // $executeRaw, not $queryRaw: the lock function returns `void`, a column Prisma cannot read.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}), hashtext(${identity.telegramId.toString()}))`;

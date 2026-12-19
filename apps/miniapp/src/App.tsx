@@ -358,6 +358,7 @@ export default function App() {
           {tab === 'feed' && (
             <Feed
               lang={lang}
+              unlimitedReactions={isAdmin}
               refreshKey={feedNonce}
               focusNumber={focusNumber}
               focusCommentId={focusCommentId}
