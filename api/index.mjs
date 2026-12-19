@@ -1687,7 +1687,14 @@ async function sendCommentMedia(id, req, reply) {
 
 // apps/api/src/miniApp.ts
 function miniAppUrl() {
-  return process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
+  const base = process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
+  try {
+    const url = new URL(base);
+    if (url.hostname === "dbu-secret-bot.vercel.app" && !url.searchParams.has("v")) url.searchParams.set("v", "2628ace");
+    return url.toString();
+  } catch {
+    return base;
+  }
 }
 function miniAppPostUrl(number) {
   const base = miniAppUrl();
@@ -4662,7 +4669,14 @@ It is used to identify your posts in the app; your Telegram profile details are 
   return lang2 === "am" ? am : en;
 }
 function miniAppUrl2() {
-  return process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+  const base = process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
+  try {
+    const url = new URL(base);
+    if (url.hostname === "dbu-secret-bot.vercel.app" && !url.searchParams.has("v")) url.searchParams.set("v", "2628ace");
+    return url.toString();
+  } catch {
+    return base;
+  }
 }
 function adminTelegramIds() {
   return envAdminTelegramIds();
