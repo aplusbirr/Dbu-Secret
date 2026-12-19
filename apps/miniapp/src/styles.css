@@ -538,12 +538,28 @@ button {
 
 .hero-member-total strong {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 15px;
+  font-weight: 900;
   line-height: 1;
+  letter-spacing: -0.02em;
+  animation: hero-member-pulse 2.4s ease-in-out infinite;
+  text-shadow: 0 0 14px rgba(114, 223, 168, 0.48);
 }
 
 .hero-member-total > span:last-child {
   color: var(--tg-hint);
+  font-weight: 700;
+}
+
+@keyframes hero-member-pulse {
+  0%, 100% {
+    transform: scale(1);
+    color: inherit;
+  }
+  50% {
+    transform: scale(1.08);
+    color: #72dfa8;
+  }
 }
 
 .hero-stats {
@@ -698,6 +714,9 @@ button {
   .hero-stats > div {
     animation: none;
     transition: none;
+  }
+  .hero-member-total strong {
+    animation: none;
   }
 }
 
