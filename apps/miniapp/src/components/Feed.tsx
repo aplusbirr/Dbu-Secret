@@ -68,11 +68,23 @@ export function Feed({
   useEffect(() => subscribeHeroConfig(setHero), []);
   useEffect(() => {
     let active = true;
-    void fetchPublishingSettings().then((settings) => {
-      if (active) setCommunityStats(settings.communityStats);
-    });
+    const refresh = () => {
+      void fetchPublishingSettings().then((settings) => {
+        if (active) setCommunityStats(settings.communityStats);
+      });
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 15_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refresh);
     return () => {
       active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refresh);
     };
   }, []);
   useEffect(() => {
