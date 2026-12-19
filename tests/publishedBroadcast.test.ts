@@ -10,7 +10,7 @@ vi.mock('../apps/api/src/media.js', () => ({ readMedia: readMediaMock }));
 
 import { broadcastPublishedConfession, type PublishedConfession } from '../apps/api/src/publishedBroadcast';
 
-const APP = 'https://dbu-secret-bot.vercel.app/?v=2628ace&';
+const APP = 'https://dbu-secret-bot.vercel.app/telegram/?v=7a94ee7&';
 const ID = 'confession-123456';
 const EN_CARD = '📰 <b>New confession</b> · <b>#42</b>\n🏷 Campus life';
 const AM_CARD = '📰 <b>አዲስ ምስጢር</b> · <b>#42</b>\n🏷 የካምፓስ ሕይወት';

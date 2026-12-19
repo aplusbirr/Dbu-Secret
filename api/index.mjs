@@ -1690,7 +1690,11 @@ function miniAppUrl() {
   const base = process.env.MINIAPP_URL?.trim() || "https://dbu-secret-bot.vercel.app/";
   try {
     const url = new URL(base);
-    if (url.hostname === "dbu-secret-bot.vercel.app" && !url.searchParams.has("v")) url.searchParams.set("v", "2628ace");
+    if (url.hostname === "dbu-secret-bot.vercel.app") {
+      url.pathname = "/telegram/";
+      url.search = "";
+      url.searchParams.set("v", "7a94ee7");
+    }
     return url.toString();
   } catch {
     return base;
@@ -4672,7 +4676,11 @@ function miniAppUrl2() {
   const base = process.env.MINIAPP_URL?.trim() || DEFAULT_MINIAPP_URL;
   try {
     const url = new URL(base);
-    if (url.hostname === "dbu-secret-bot.vercel.app" && !url.searchParams.has("v")) url.searchParams.set("v", "2628ace");
+    if (url.hostname === "dbu-secret-bot.vercel.app") {
+      url.pathname = "/telegram/";
+      url.search = "";
+      url.searchParams.set("v", "7a94ee7");
+    }
     return url.toString();
   } catch {
     return base;
