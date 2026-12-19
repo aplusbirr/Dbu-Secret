@@ -527,14 +527,13 @@ button {
   width: min(330px, 100%);
   box-sizing: border-box;
   padding: 9px 13px;
-  border: 1px solid rgba(255,255,255,.24);
+  border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 16px;
-  background: linear-gradient(135deg, rgba(114,223,168,.16), rgba(255,255,255,.08));
-  backdrop-filter: blur(8px);
-  color: inherit;
+  background: #ffffff;
+  color: #111827;
   font-size: 11.5px;
   overflow: visible;
-  box-shadow: 0 10px 24px rgba(4, 26, 21, 0.16), inset 0 1px 0 rgba(255,255,255,.12);
+  box-shadow: 0 10px 24px rgba(4, 26, 21, 0.16);
   animation: hero-member-enter 620ms cubic-bezier(.2,.75,.25,1) both;
 }
 
@@ -542,8 +541,8 @@ button {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #72dfa8;
-  box-shadow: 0 0 0 4px rgba(114,223,168,.14);
+  background: #16a34a;
+  box-shadow: 0 0 0 4px rgba(22,163,74,.14), 0 0 10px rgba(22,163,74,.38);
 }
 
 .hero-member-total strong {
@@ -552,30 +551,23 @@ button {
   font-weight: 900;
   line-height: 1;
   letter-spacing: -0.02em;
-  animation: hero-member-pulse 2.4s ease-in-out infinite;
-  text-shadow: 0 0 14px rgba(114, 223, 168, 0.48);
+  color: #111827;
+  text-shadow: none;
 }
 
 .hero-member-total > span:last-child {
-  color: var(--tg-hint);
-  font-weight: 700;
+  color: #374151;
+  font-weight: 800;
   line-height: 1.2;
   white-space: normal;
 }
 
-@keyframes hero-member-enter {
-  from { opacity: 0; transform: translateY(8px) scale(.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes hero-member-pulse {
-  0%, 100% {
-    transform: scale(1);
-    color: inherit;
+@media (prefers-reduced-motion: reduce) {
+  .hero-member-total {
+    animation: none;
   }
-  50% {
-    transform: scale(1.08);
-    color: #72dfa8;
+  .hero-member-total strong {
+    animation: none;
   }
 }
 
