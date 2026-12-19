@@ -91,7 +91,7 @@ describe('community member count', () => {
       headers,
     });
     expect(loaded.statusCode).toBe(200);
-    expect(loaded.json()).toEqual({ enabled: true, count: 1250, realCount: 43 });
+    expect(loaded.json()).toEqual({ enabled: true, count: 1250, hourlyIncrease: 0, realCount: 43 });
 
     const saved = await app.inject({
       method: 'PUT',
@@ -100,7 +100,7 @@ describe('community member count', () => {
       payload: { enabled: false, count: 2400 },
     });
     expect(saved.statusCode).toBe(200);
-    expect(saved.json()).toEqual({ ok: true, enabled: false, count: 2400, realCount: 43 });
+    expect(saved.json()).toEqual({ ok: true, enabled: false, count: 2400, hourlyIncrease: 0, realCount: 43 });
     expect(prismaMock.$executeRaw).toHaveBeenCalled();
   });
 

@@ -894,6 +894,7 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     return {
       enabled: record.stats.enabled,
       count: record.configured ? record.stats.count : realCount,
+      hourlyIncrease: record.stats.hourlyIncrease,
       realCount,
     };
   });
@@ -904,13 +905,17 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
     const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
     const enabled = body.enabled;
     const count = body.count;
+    const hourlyIncrease = body.hourlyIncrease === undefined ? 0 : body.hourlyIncrease;
     if (typeof enabled !== 'boolean') {
       return reply.status(400).send(errorShape('validation_error', 'Choose enabled or disabled.'));
     }
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 999_999_999) {
       return reply.status(400).send(errorShape('validation_error', 'Member count must be a whole number from 0 to 999999999.'));
     }
-    const stats: CommunityStats = { enabled, count };
+    if (typeof hourlyIncrease !== 'number' || !Number.isSafeInteger(hourlyIncrease) || hourlyIncrease < 0 || hourlyIncrease > 8) {
+      return reply.status(400).send(errorShape('validation_error', 'Hourly increase must be from 0 to 8.'));
+    }
+    const stats: CommunityStats = { enabled, count, hourlyIncrease };
     await prisma.$transaction(async (tx) => {
       await writeCommunityStats(tx, stats);
       await tx.auditLog.create({

@@ -374,11 +374,17 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
     const boards = typeof (prisma.category as { count?: unknown }).count === 'function'
       ? await (prisma.category as { count: (args?: unknown) => Promise<number> }).count({}).catch(() => 0)
       : 0;
+    const elapsedHours = communityStatsRecord.updatedAt
+      ? Math.max(0, Math.floor((Date.now() - new Date(communityStatsRecord.updatedAt).getTime()) / 3_600_000))
+      : 0;
+    const publicCommunityCount = communityStatsRecord.configured
+      ? communityStatsRecord.stats.count + elapsedHours * communityStatsRecord.stats.hourlyIncrease
+      : telegramMembers;
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
         enabled: communityStatsRecord.stats.enabled,
-        count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers,
+        count: publicCommunityCount,
       },
       publicStats: { confessions: publishedConfessions, replies, boards },
       homeHero: await readHomeHero(),

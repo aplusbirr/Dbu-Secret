@@ -953,7 +953,8 @@ export default function App() {
   const [autoPublish, setAutoPublish] = useState<boolean | null>(null);
   const [autoPublishSaving, setAutoPublishSaving] = useState(false);
   const [autoPublishError, setAutoPublishError] = useState<string | null>(null);
-  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number; realCount: number } | null>(null);
+  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number; hourlyIncrease: number; realCount: number } | null>(null);
+  const [hourlyIncreaseDraft, setHourlyIncreaseDraft] = useState(0);
   const [communityCountDraft, setCommunityCountDraft] = useState('');
   const [communityStatsSaving, setCommunityStatsSaving] = useState(false);
   const [communityStatsError, setCommunityStatsError] = useState<string | null>(null);
@@ -1997,8 +1998,9 @@ export default function App() {
           throw new Error(body?.error?.message ?? `Could not load member count (${res.status})`);
         }
         if (active) {
-          setCommunityStats({ enabled: body.enabled, count: body.count, realCount: body.realCount });
+          setCommunityStats({ enabled: body.enabled, count: body.count, hourlyIncrease: typeof body.hourlyIncrease === 'number' ? body.hourlyIncrease : 0, realCount: body.realCount });
           setCommunityCountDraft(String(body.count));
+          setHourlyIncreaseDraft(typeof body.hourlyIncrease === 'number' ? body.hourlyIncrease : 0);
           setCommunityStatsError(null);
         }
       })
@@ -2060,7 +2062,7 @@ export default function App() {
       const res = await fetch(`${API}/staff/community-stats`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enabled, count }),
+        body: JSON.stringify({ enabled, count, hourlyIncrease: hourlyIncreaseDraft }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 401) {
@@ -2070,8 +2072,9 @@ export default function App() {
       if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number' || typeof body?.realCount !== 'number') {
         throw new Error(body?.error?.message ?? `Could not save member count (${res.status})`);
       }
-      setCommunityStats({ enabled: body.enabled, count: body.count, realCount: body.realCount });
+      setCommunityStats({ enabled: body.enabled, count: body.count, hourlyIncrease: typeof body.hourlyIncrease === 'number' ? body.hourlyIncrease : hourlyIncreaseDraft, realCount: body.realCount });
       setCommunityCountDraft(String(body.count));
+      setHourlyIncreaseDraft(typeof body.hourlyIncrease === 'number' ? body.hourlyIncrease : hourlyIncreaseDraft);
       showToast(lang === 'am' ? 'የአባላት ቁጥር ተቀምጧል።' : 'Member count saved.');
     } catch (err) {
       setCommunityStatsError(err instanceof Error ? err.message : 'Could not save member count.');
@@ -4300,6 +4303,12 @@ export default function App() {
                       value={communityCountDraft}
                       onChange={(event) => setCommunityCountDraft(event.target.value)}
                     />
+                  </label>
+                  <label className="field">
+                    <span>{am ? 'በየሰዓት የሚጨምር ተጠቃሚዎች (0–8)' : 'Hourly growth (0–8 users)'}</span>
+                    <select className="field-input" value={hourlyIncreaseDraft} onChange={(event) => setHourlyIncreaseDraft(Number(event.target.value))}>
+                      {Array.from({ length: 9 }, (_, value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
                   </label>
                   <div className="home-hero-total-users-actions">
                     <button

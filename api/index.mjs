@@ -452,22 +452,23 @@ function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
 
 // apps/api/src/communityStats.ts
 var COMMUNITY_STATS_SETTING_ID = "community_stats";
-var DEFAULT_COMMUNITY_STATS = { enabled: true, count: 0 };
+var DEFAULT_COMMUNITY_STATS = { enabled: true, count: 0, hourlyIncrease: 0 };
 function parseCommunityStats(raw) {
   if (raw === void 0 || raw === null) return { ...DEFAULT_COMMUNITY_STATS };
   const value = raw && typeof raw === "object" ? raw : {};
   const count = typeof value.count === "number" && Number.isSafeInteger(value.count) && value.count >= 0 ? Math.min(value.count, 999999999) : 0;
-  return { enabled: value.enabled === true, count };
+  const hourlyIncrease = typeof value.hourlyIncrease === "number" && Number.isSafeInteger(value.hourlyIncrease) ? Math.min(8, Math.max(0, value.hourlyIncrease)) : 0;
+  return { enabled: value.enabled === true, count, hourlyIncrease };
 }
 async function readCommunityStatsRecord() {
   try {
     const rows = await prisma.$queryRaw`
-      SELECT config FROM bot_menu_settings WHERE id = ${COMMUNITY_STATS_SETTING_ID} LIMIT 1
+      SELECT config, updated_at AS "updatedAt" FROM bot_menu_settings WHERE id = ${COMMUNITY_STATS_SETTING_ID} LIMIT 1
     `;
-    if (!rows[0]) return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
-    return { stats: parseCommunityStats(rows[0].config), configured: true };
+    if (!rows[0]) return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false, updatedAt: null };
+    return { stats: parseCommunityStats(rows[0].config), configured: true, updatedAt: rows[0].updatedAt ?? null };
   } catch {
-    return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false };
+    return { stats: { ...DEFAULT_COMMUNITY_STATS }, configured: false, updatedAt: null };
   }
 }
 async function writeCommunityStats(tx, stats) {
@@ -3122,11 +3123,13 @@ var confessionRoutes = async (app) => {
     const commentDelegate = prisma.comment;
     const replies = typeof commentDelegate?.count === "function" ? await commentDelegate.count({ where: { status: "published" } }).catch(() => 0) : 0;
     const boards = typeof prisma.category.count === "function" ? await prisma.category.count({}).catch(() => 0) : 0;
+    const elapsedHours = communityStatsRecord.updatedAt ? Math.max(0, Math.floor((Date.now() - new Date(communityStatsRecord.updatedAt).getTime()) / 36e5)) : 0;
+    const publicCommunityCount = communityStatsRecord.configured ? communityStatsRecord.stats.count + elapsedHours * communityStatsRecord.stats.hourlyIncrease : telegramMembers;
     return {
       autoPublish: await readAutoPublish(),
       communityStats: {
         enabled: communityStatsRecord.stats.enabled,
-        count: communityStatsRecord.configured ? communityStatsRecord.stats.count : telegramMembers
+        count: publicCommunityCount
       },
       publicStats: { confessions: publishedConfessions, replies, boards },
       homeHero: await readHomeHero()
@@ -8132,6 +8135,7 @@ var staffRoutes = async (app) => {
     return {
       enabled: record.stats.enabled,
       count: record.configured ? record.stats.count : realCount,
+      hourlyIncrease: record.stats.hourlyIncrease,
       realCount
     };
   });
@@ -8141,13 +8145,17 @@ var staffRoutes = async (app) => {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const enabled = body.enabled;
     const count = body.count;
+    const hourlyIncrease = body.hourlyIncrease === void 0 ? 0 : body.hourlyIncrease;
     if (typeof enabled !== "boolean") {
       return reply.status(400).send(errorShape4("validation_error", "Choose enabled or disabled."));
     }
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count > 999999999) {
       return reply.status(400).send(errorShape4("validation_error", "Member count must be a whole number from 0 to 999999999."));
     }
-    const stats = { enabled, count };
+    if (typeof hourlyIncrease !== "number" || !Number.isSafeInteger(hourlyIncrease) || hourlyIncrease < 0 || hourlyIncrease > 8) {
+      return reply.status(400).send(errorShape4("validation_error", "Hourly increase must be from 0 to 8."));
+    }
+    const stats = { enabled, count, hourlyIncrease };
     await prisma.$transaction(async (tx) => {
       await writeCommunityStats(tx, stats);
       await tx.auditLog.create({

@@ -53,6 +53,7 @@ export function Feed({
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
   const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number }>({ enabled: false, count: 0 });
+  const [animatedMemberCount, setAnimatedMemberCount] = useState(0);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
@@ -68,6 +69,25 @@ export function Feed({
   const feedGenerationRef = useRef(0);
 
   useEffect(() => subscribeHeroConfig(setHero), []);
+  useEffect(() => {
+    const target = communityStats.count;
+    if (!communityStats.enabled || target <= 0) {
+      setAnimatedMemberCount(target);
+      return;
+    }
+    const start = animatedMemberCount > 0 ? animatedMemberCount : Math.max(0, target - 12);
+    const duration = 700;
+    const started = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - started) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setAnimatedMemberCount(Math.round(start + (target - start) * eased));
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [communityStats.enabled, communityStats.count]);
   useEffect(() => {
     let active = true;
     const refresh = () => {
@@ -348,7 +368,7 @@ export function Feed({
             {communityStats.enabled && (
               <div className="hero-member-total" aria-label={lang === 'am' ? 'የቦት ተጠቃሚዎች ጠቅላላ' : 'Total bot users'}>
                 <span className="hero-member-total-dot" aria-hidden="true" />
-                <strong>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}+</strong>
+                <strong>{animatedMemberCount.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</strong>
                 <span>{lang === 'am' ? 'በማህበረሰባችን ያሉ ተማሪዎች' : 'students in our community'}</span>
               </div>
             )}
