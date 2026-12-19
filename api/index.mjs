@@ -452,8 +452,9 @@ function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
 
 // apps/api/src/communityStats.ts
 var COMMUNITY_STATS_SETTING_ID = "community_stats";
-var DEFAULT_COMMUNITY_STATS = { enabled: false, count: 0 };
+var DEFAULT_COMMUNITY_STATS = { enabled: true, count: 0 };
 function parseCommunityStats(raw) {
+  if (raw === void 0 || raw === null) return { ...DEFAULT_COMMUNITY_STATS };
   const value = raw && typeof raw === "object" ? raw : {};
   const count = typeof value.count === "number" && Number.isSafeInteger(value.count) && value.count >= 0 ? Math.min(value.count, 999999999) : 0;
   return { enabled: value.enabled === true, count };
@@ -3037,9 +3038,14 @@ var confessionRoutes = async (app) => {
   });
   app.get("/settings", async (_req, reply) => {
     reply.header("cache-control", "no-store");
+    const communityStats = await readCommunityStats();
+    const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return {
       autoPublish: await readAutoPublish(),
-      communityStats: await readCommunityStats()
+      communityStats: {
+        enabled: communityStats.enabled,
+        count: communityStats.count + telegramMembers
+      }
     };
   });
   app.get("/mine", async (req, reply) => {

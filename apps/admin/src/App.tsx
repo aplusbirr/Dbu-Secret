@@ -4081,12 +4081,12 @@ export default function App() {
                 <div className="admin-card-head">
                   <div>
                     <h2>{am ? 'የቦት አባላት ቁጥር' : 'Bot member count'}</h2>
-                    <span>{am ? 'በመነሻ ገጽ ላይ የሚታየውን አባላት ቁጥር ያቆጣጠሩ።' : 'Control the member number shown on the home section.'}</span>
+                    <span>{am ? 'እውነተኛው የቦት ተጠቃሚ ቁጥር ከመጀመሪያ ቁጥር ጋር በመነሻ ገጽ ይታያል።' : 'The home card shows real Telegram bot users plus your starting offset.'}</span>
                   </div>
                 </div>
                 <div className="community-members-controls">
                   <label className="field">
-                    <span>{am ? 'አባላት ቁጥር' : 'Member count'}</span>
+                    <span>{am ? 'መጀመሪያ ቁጥር (ዕድገት)' : 'Starting offset'}</span>
                     <input
                       className="field-input"
                       type="number"

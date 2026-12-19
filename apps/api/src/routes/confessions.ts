@@ -360,9 +360,14 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // The composer words its button by this: Publish while Auto-post is on, Send for review while it is off.
   app.get('/settings', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
+    const communityStats = await readCommunityStats();
+    const telegramMembers = await prisma.user.count({ where: { telegramId: { gt: 0n } } }).catch(() => 0);
     return {
       autoPublish: await readAutoPublish(),
-      communityStats: await readCommunityStats(),
+      communityStats: {
+        enabled: communityStats.enabled,
+        count: communityStats.count + telegramMembers,
+      },
     };
   });
 

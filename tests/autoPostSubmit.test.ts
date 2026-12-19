@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prismaMock = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn() },
+  user: { findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), count: vi.fn() },
   confession: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
   category: { findUnique: vi.fn() },
   $queryRaw: vi.fn(),
@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.readAutoPublish.mockResolvedValue(false);
   prismaMock.$queryRaw.mockResolvedValue([]);
+  prismaMock.user.count.mockResolvedValue(0);
   prismaMock.$executeRaw.mockResolvedValue(1);
   prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.user.upsert.mockResolvedValue({ id: 'user-1', telegramId: 2001n, language: 'en', isBanned: false });
@@ -132,7 +133,7 @@ describe('what the Mini App asks about posting', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/settings' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ autoPublish: false, communityStats: { enabled: false, count: 0 } });
+    expect(res.json()).toMatchObject({ autoPublish: false, communityStats: { enabled: true, count: 0 } });
   });
 
   it("lists the statuses of the caller's own confessions only", async () => {

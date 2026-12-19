@@ -7,9 +7,10 @@ export interface CommunityStats {
   count: number;
 }
 
-export const DEFAULT_COMMUNITY_STATS: CommunityStats = { enabled: false, count: 0 };
+export const DEFAULT_COMMUNITY_STATS: CommunityStats = { enabled: true, count: 0 };
 
 export function parseCommunityStats(raw: unknown): CommunityStats {
+  if (raw === undefined || raw === null) return { ...DEFAULT_COMMUNITY_STATS };
   const value = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const count = typeof value.count === 'number' && Number.isSafeInteger(value.count) && value.count >= 0
     ? Math.min(value.count, 999_999_999)
