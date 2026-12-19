@@ -495,11 +495,53 @@ button {
   gap: 4px;
   min-height: 68px;
   padding: 10px 10px 9px 13px;
-  border: 1px solid var(--tg-line);
-  border-left: 3px solid var(--stat-accent, var(--tg-button));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--tg-card) 92%, transparent);
-  box-shadow: 0 4px 14px rgba(20, 24, 40, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-top: 3px solid var(--stat-accent, var(--tg-button));
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 22px rgba(8, 30, 27, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+  transform: translateY(0);
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  animation: hero-stat-in 520ms cubic-bezier(.2,.75,.25,1) both;
+}
+
+.hero-stats > div[data-stat="replies"] { animation-delay: 70ms; }
+.hero-stats > div[data-stat="boards"] { animation-delay: 140ms; }
+.hero-stats > div[data-stat="members"] { animation-delay: 210ms; }
+
+.hero-stats > div::after {
+  content: "";
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  right: -18px;
+  bottom: -24px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stat-accent, #6366f1) 18%, transparent);
+  pointer-events: none;
+}
+
+.hero-stats > div {
+  position: relative;
+}
+
+@media (hover: hover) {
+  .hero-stats > div:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 12px 26px rgba(8, 30, 27, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  }
+}
+
+@keyframes hero-stat-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .hero-stats > div[data-stat="confessions"] { --stat-accent: #6366f1; }
@@ -510,20 +552,22 @@ button {
 .hero-stats dt {
   order: 2;
   font-size: 10.5px;
-  font-weight: 650;
-  color: var(--tg-hint);
+  font-weight: 750;
+  color: #64748b;
   white-space: normal;
-  line-height: 1.15;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
 }
 
 .hero-stats dd {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--tg-heading);
+  letter-spacing: -0.03em;
+  color: #17352f;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 @media (max-width: 539px) {
@@ -538,6 +582,13 @@ button {
 
   .hero-stats > div {
     min-height: 64px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-stats > div {
+    animation: none;
+    transition: none;
   }
 }
 
