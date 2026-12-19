@@ -341,8 +341,7 @@ export function Feed({
             <p className="hero-assure">{heroCopy.assure}</p>
           </div>
 
-          {hero.showStats && (
-            <dl className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
+          <dl className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
               <div data-stat="confessions">
                 <dt>{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</dt>
                 <dd>{loading && !publicStats ? <span className="skel skel-stat" aria-hidden="true" /> : (publicStats?.confessions ?? total)}</dd>
@@ -361,8 +360,7 @@ export function Feed({
                   <dd>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</dd>
                 </div>
               )}
-            </dl>
-          )}
+          </dl>
         </section>
       )}
 
