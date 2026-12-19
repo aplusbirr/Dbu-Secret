@@ -10,7 +10,7 @@ vi.mock('../apps/api/src/media.js', () => ({ readMedia: readMediaMock }));
 
 import { broadcastPublishedConfession, type PublishedConfession } from '../apps/api/src/publishedBroadcast';
 
-const APP = 'https://dbu-secret-bot.vercel.app/';
+const APP = 'https://dbu-secret-bot.vercel.app/?v=2628ace&';
 const ID = 'confession-123456';
 const EN_CARD = '📰 <b>New confession</b> · <b>#42</b>\n🏷 Campus life';
 const AM_CARD = '📰 <b>አዲስ ምስጢር</b> · <b>#42</b>\n🏷 የካምፓስ ሕይወት';
@@ -118,7 +118,7 @@ describe('telling students about a newly published confession', () => {
     expect(field(en, 'link_preview_options')).toEqual({ is_disabled: true });
     expect(keyboard(en)).toEqual([
       [
-        { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
+        { text: '📖 Read & react', web_app: { url: `${APP}post=42` } },
         { text: '💬 Reply', callback_data: `reply:${ID}` },
       ],
     ]);
@@ -126,7 +126,7 @@ describe('telling students about a newly published confession', () => {
     expect(field(am, 'text')).toBe(`${AM_CARD}\n\n<blockquote>A newly published confession.</blockquote>`);
     expect(keyboard(am)).toEqual([
       [
-        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
+        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}post=42` } },
         { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
       ],
     ]);
@@ -204,7 +204,7 @@ describe('telling students about a newly published confession', () => {
     expect(field(first!, 'parse_mode')).toBe('HTML');
     expect(keyboard(first!)).toEqual([
       [
-        { text: '📖 Read & react', web_app: { url: `${APP}?post=42` } },
+        { text: '📖 Read & react', web_app: { url: `${APP}post=42` } },
         { text: '💬 Reply', callback_data: `reply:${ID}` },
       ],
     ]);
@@ -293,7 +293,7 @@ describe('telling students about a newly published confession', () => {
     expect(field(sent[3]!, 'text')).toContain('📎 <i>ይህ ምስጢር ፎቶ ወይም ቪዲዮ አለው። ለማየት «📖 ለማንበብ ይክፈቱ»ን ይንኩ።</i>');
     expect(keyboard(sent[3]!)).toEqual([
       [
-        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}?post=42` } },
+        { text: '📖 ለማንበብ ይክፈቱ', web_app: { url: `${APP}post=42` } },
         { text: '💬 ምላሽ ይስጡ', callback_data: `reply:${ID}` },
       ],
     ]);
