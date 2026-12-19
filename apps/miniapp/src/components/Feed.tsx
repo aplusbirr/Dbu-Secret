@@ -309,6 +309,14 @@ export function Feed({
   }
 
   const heroCopy = hero[lang];
+  const heroFontFamily =
+    hero.fontFamily === 'georgia' ? 'Georgia, serif'
+      : hero.fontFamily === 'jakarta' ? '"Plus Jakarta Sans", sans-serif'
+        : hero.fontFamily === 'system' ? 'ui-sans-serif, system-ui, sans-serif'
+          : 'var(--font-display)';
+  const heroTitleSize = hero.fontSize === 'small' ? 'clamp(1.65rem, 3.6vw, 2.35rem)'
+    : hero.fontSize === 'medium' ? 'clamp(1.85rem, 4vw, 2.65rem)'
+      : 'clamp(2rem, 4.2vw, 3rem)';
 
   return (
     <div className="feed-layout">
@@ -325,7 +333,7 @@ export function Feed({
             </span>
           </div>
 
-          <h1 className="hero-title">
+          <h1 className="hero-title" style={{ fontFamily: heroFontFamily, fontSize: heroTitleSize }}>
             {heroCopy.headline}
             <em>{heroCopy.emphasis}</em>
           </h1>

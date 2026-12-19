@@ -261,6 +261,8 @@ interface HomeHeroConfig {
   visible: boolean;
   showStats: boolean;
   showPrompts: boolean;
+  fontFamily: 'fraunces' | 'jakarta' | 'georgia' | 'system';
+  fontSize: 'small' | 'medium' | 'large';
   en: { eyebrow: string; headline: string; emphasis: string; body: string; cta: string; assure: string };
   am: { eyebrow: string; headline: string; emphasis: string; body: string; cta: string; assure: string };
   prompts: unknown[];
@@ -4243,6 +4245,33 @@ export default function App() {
                       )}
                     </label>
                   ))}
+                </div>
+                <div className="home-hero-font-controls">
+                  <label className="field">
+                    <span>{am ? 'የርዕስ ፊደል' : 'Hero font'}</span>
+                    <select
+                      className="field-input"
+                      value={homeHero.fontFamily ?? 'fraunces'}
+                      onChange={(event) => setHomeHero((current) => current ? { ...current, fontFamily: event.target.value as HomeHeroConfig['fontFamily'] } : current)}
+                    >
+                      <option value="fraunces">Fraunces Editorial</option>
+                      <option value="jakarta">Plus Jakarta Sans</option>
+                      <option value="georgia">Georgia Serif</option>
+                      <option value="system">System Sans</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{am ? 'የርዕስ መጠን' : 'Hero headline size'}</span>
+                    <select
+                      className="field-input"
+                      value={homeHero.fontSize ?? 'large'}
+                      onChange={(event) => setHomeHero((current) => current ? { ...current, fontSize: event.target.value as HomeHeroConfig['fontSize'] } : current)}
+                    >
+                      <option value="small">{am ? 'ትንሽ' : 'Small'}</option>
+                      <option value="medium">{am ? 'መካከለኛ' : 'Medium'}</option>
+                      <option value="large">{am ? 'ትልቅ' : 'Large'}</option>
+                    </select>
+                  </label>
                 </div>
                 <label className="home-hero-admin-toggle">
                   <input

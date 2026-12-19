@@ -5466,13 +5466,13 @@ html[data-scheme='dark'] {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--tg-line);
+  padding: 18px;
+  border-radius: 22px;
+  border: 1px solid rgba(47,107,79,.18);
   background:
-    radial-gradient(120% 90% at 100% 0%, var(--accent-soft), transparent 62%),
-    linear-gradient(180deg, var(--tg-card), var(--surface-2));
-  box-shadow: var(--card-shadow);
+    radial-gradient(120% 90% at 100% 0%, rgba(47,107,79,.16), transparent 62%),
+    linear-gradient(145deg, var(--tg-card), var(--surface-2));
+  box-shadow: 0 16px 34px -26px rgba(18,55,43,.75);
 }
 
 .ref-hero-glow {
@@ -5520,9 +5520,9 @@ html[data-scheme='dark'] {
 
 .ref-code {
   font-family: var(--font-mono);
-  font-size: clamp(24px, 8vw, 32px);
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: clamp(26px, 8vw, 36px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
   color: var(--tg-heading);
   word-break: break-all;
   user-select: all;
@@ -5541,11 +5541,12 @@ html[data-scheme='dark'] {
   gap: 9px;
   width: 100%;
   margin-top: 12px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px dashed var(--tg-line-strong);
-  background: color-mix(in srgb, var(--tg-card) 72%, transparent);
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--tg-line);
+  background: color-mix(in srgb, var(--tg-card) 88%, transparent);
   font: inherit;
+  box-shadow: 0 8px 20px -18px rgba(18,55,43,.8);
   text-align: left;
   cursor: pointer;
   transition: border-color 0.18s ease, background 0.18s ease, transform 0.16s ease;
@@ -5998,12 +5999,13 @@ html[data-scheme='dark'] {
   display: flex;
   align-items: stretch;
   gap: 10px;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--tg-line);
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(47,107,79,.16);
   background:
     radial-gradient(90% 120% at 0% 0%, var(--accent-soft), transparent 60%),
     var(--tg-card);
+  box-shadow: 0 14px 30px -26px rgba(18,55,43,.7);
 }
 
 .ref-points-main {
@@ -6066,8 +6068,8 @@ html[data-scheme='dark'] {
 }
 
 .ref-reward {
-  padding: 14px;
-  border-radius: var(--radius-md);
+  padding: 16px;
+  border-radius: 18px;
   border: 1px solid var(--tg-line);
   background: var(--tg-card);
 }

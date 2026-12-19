@@ -6,6 +6,8 @@ export const DEFAULT_HOME_HERO = {
   visible: true,
   showStats: true,
   showPrompts: true,
+  fontFamily: 'fraunces',
+  fontSize: 'large',
   en: {
     eyebrow: 'Debre Birhan University · @dbusecretbot',
     headline: 'Say it.',

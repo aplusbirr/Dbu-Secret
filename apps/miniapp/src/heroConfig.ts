@@ -19,6 +19,8 @@ export interface HeroConfig {
   visible: boolean;
   showStats: boolean;
   showPrompts: boolean;
+  fontFamily: 'fraunces' | 'jakarta' | 'georgia' | 'system';
+  fontSize: 'small' | 'medium' | 'large';
   en: HeroCopy;
   am: HeroCopy;
   prompts: HeroPromptItem[];
@@ -31,6 +33,8 @@ export const DEFAULT_HERO_CONFIG: HeroConfig = {
   visible: true,
   showStats: true,
   showPrompts: true,
+  fontFamily: 'fraunces',
+  fontSize: 'large',
   en: {
     eyebrow: 'Debre Birhan University · @dbusecretbot',
     headline: 'Say it.',
@@ -181,6 +185,8 @@ export function readHeroConfig(): HeroConfig {
     visible: typeof saved.visible === 'boolean' ? saved.visible : DEFAULT_HERO_CONFIG.visible,
     showStats: typeof saved.showStats === 'boolean' ? saved.showStats : DEFAULT_HERO_CONFIG.showStats,
     showPrompts: typeof saved.showPrompts === 'boolean' ? saved.showPrompts : DEFAULT_HERO_CONFIG.showPrompts,
+    fontFamily: saved.fontFamily === 'jakarta' || saved.fontFamily === 'georgia' || saved.fontFamily === 'system' ? saved.fontFamily : 'fraunces',
+    fontSize: saved.fontSize === 'small' || saved.fontSize === 'medium' ? saved.fontSize : 'large',
     en: sanitizeCopy(saved.en, DEFAULT_HERO_CONFIG.en),
     am: sanitizeCopy(saved.am, DEFAULT_HERO_CONFIG.am),
     prompts: sanitizePrompts(saved.prompts),
@@ -194,6 +200,8 @@ export function mergeHeroConfig(raw: unknown): HeroConfig {
     visible: typeof saved.visible === 'boolean' ? saved.visible : DEFAULT_HERO_CONFIG.visible,
     showStats: typeof saved.showStats === 'boolean' ? saved.showStats : DEFAULT_HERO_CONFIG.showStats,
     showPrompts: typeof saved.showPrompts === 'boolean' ? saved.showPrompts : DEFAULT_HERO_CONFIG.showPrompts,
+    fontFamily: saved.fontFamily === 'jakarta' || saved.fontFamily === 'georgia' || saved.fontFamily === 'system' ? saved.fontFamily : 'fraunces',
+    fontSize: saved.fontSize === 'small' || saved.fontSize === 'medium' ? saved.fontSize : 'large',
     en: sanitizeCopy(saved.en, DEFAULT_HERO_CONFIG.en),
     am: sanitizeCopy(saved.am, DEFAULT_HERO_CONFIG.am),
     prompts: sanitizePrompts(saved.prompts),
@@ -205,6 +213,8 @@ export function writeHeroConfig(next: HeroConfig): HeroConfig {
     visible: Boolean(next.visible),
     showStats: Boolean(next.showStats),
     showPrompts: Boolean(next.showPrompts),
+    fontFamily: next.fontFamily,
+    fontSize: next.fontSize,
     en: sanitizeCopy(next.en, DEFAULT_HERO_CONFIG.en),
     am: sanitizeCopy(next.am, DEFAULT_HERO_CONFIG.am),
     prompts: sanitizePrompts(next.prompts),
