@@ -4074,6 +4074,12 @@ export default function App() {
                 <b>{summary?.submissions24h ?? 0}</b>
                 <span>{copy.last24h}</span>
               </div>
+              {canManageUsers && (
+                <div className="admin-stat">
+                  <b>{communityStats?.realCount ?? 0}</b>
+                  <span>{am ? 'ጠቅላላ የቦት ተጠቃሚዎች' : 'Total bot users'}</span>
+                </div>
+              )}
             </div>
 
             {canManageUsers && (
@@ -4083,42 +4089,51 @@ export default function App() {
                     <h2>{am ? 'የቦት አባላት ቁጥር' : 'Bot member count'}</h2>
                     <span>{am ? 'አስተዳዳሪው እውነተኛውን ቁጥር ያያል፤ ተጠቃሚዎች በፊድ የተስተካከለውን የቦት ተጠቃሚ ቁጥር ያያሉ።' : 'Admins see the real bot user count; users see the public bot-member number in the feed.'}</span>
                   </div>
+                  <span className="community-members-status" data-visible={communityStats?.enabled ?? false}>
+                    {communityStats?.enabled
+                      ? (am ? 'በፊድ ይታያል' : 'Visible in feed')
+                      : (am ? 'በፊድ ተደብቋል' : 'Hidden in feed')}
+                  </span>
                 </div>
                 <div className="community-members-controls">
                   <div className="community-members-real">
                     <span>{am ? 'እውነተኛ የቦት ተጠቃሚዎች' : 'Real bot users'}</span>
                     <strong>{(communityStats?.realCount ?? 0).toLocaleString()}</strong>
                   </div>
-                  <label className="field">
-                    <span>{am ? 'ተጠቃሚዎች የሚያዩት ቁጥር' : 'Public display number'}</span>
-                    <input
-                      className="field-input"
-                      type="number"
-                      min={0}
-                      max={999999999}
-                      step={1}
-                      value={communityCountDraft}
-                      onChange={(event) => setCommunityCountDraft(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={communityStatsSaving || communityStats === null}
-                    onClick={() => void saveCommunityStats(communityStats?.enabled ?? false)}
-                  >
-                    {communityStatsSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'ቁጥር አስቀምጥ' : 'Save number')}
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={communityStatsSaving || communityStats === null}
-                    onClick={() => void saveCommunityStats(!(communityStats?.enabled ?? false))}
-                  >
-                    {communityStats?.enabled
-                      ? (am ? 'በፊድ ደብቅ' : 'Hide in feed')
-                      : (am ? 'በፊድ አሳይ' : 'Show in feed')}
-                  </button>
+                  <div className="community-members-editor">
+                    <label className="field">
+                      <span>{am ? 'ተጠቃሚዎች የሚያዩት ቁጥር' : 'Public display number'}</span>
+                      <input
+                        className="field-input"
+                        type="number"
+                        min={0}
+                        max={999999999}
+                        step={1}
+                        value={communityCountDraft}
+                        onChange={(event) => setCommunityCountDraft(event.target.value)}
+                      />
+                    </label>
+                    <div className="community-members-actions">
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        disabled={communityStatsSaving || communityStats === null}
+                        onClick={() => void saveCommunityStats(communityStats?.enabled ?? false)}
+                      >
+                        {communityStatsSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'ቁጥር አስቀምጥ' : 'Save number')}
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-btn community-members-toggle"
+                        disabled={communityStatsSaving || communityStats === null}
+                        onClick={() => void saveCommunityStats(!(communityStats?.enabled ?? false))}
+                      >
+                        {communityStats?.enabled
+                          ? (am ? 'በፊድ ደብቅ' : 'Hide in feed')
+                          : (am ? 'በፊድ አሳይ' : 'Show in feed')}
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 {communityStatsError && <p className="community-members-error" role="alert">{communityStatsError}</p>}
               </section>

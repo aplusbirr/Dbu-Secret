@@ -1981,9 +1981,25 @@ async function ensureUsername(userId) {
 }
 var UsernameTakenError = class extends Error {
 };
+var UsernameCooldownError = class extends Error {
+  constructor(nextChangeAt) {
+    super("Username can be changed once every 10 days.");
+    this.nextChangeAt = nextChangeAt;
+  }
+};
 async function updateUsername(userId, alias) {
   const key = usernameKey(alias);
   await prisma.$transaction(async (tx) => {
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { alias: true, aliasKey: true, aliasChangedAt: true }
+    });
+    if (user?.alias && usernameKey(user.alias) === key) return;
+    if (user?.aliasChangedAt) {
+      const nextChangeAt = new Date(user.aliasChangedAt);
+      nextChangeAt.setUTCDate(nextChangeAt.getUTCDate() + 10);
+      if (nextChangeAt > /* @__PURE__ */ new Date()) throw new UsernameCooldownError(nextChangeAt);
+    }
     const claims = await tx.$queryRaw`
       SELECT user_id AS "userId" FROM username_claims WHERE alias_key = ${key}
     `;
@@ -1994,9 +2010,14 @@ async function updateUsername(userId, alias) {
         INSERT INTO username_claims (alias_key, alias, user_id) VALUES (${key}, ${alias}, ${userId})
       `;
     }
+    if (user?.aliasKey) {
+      await tx.$executeRaw`
+        DELETE FROM username_claims WHERE alias_key = ${user.aliasKey} AND user_id = ${userId}
+      `;
+    }
     await tx.user.update({
       where: { id: userId },
-      data: { alias, aliasKey: key }
+      data: { alias, aliasKey: key, aliasChangedAt: /* @__PURE__ */ new Date() }
     });
   });
 }
@@ -8463,7 +8484,12 @@ var profileRoutes = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true }
     });
-    return { alias: await ensureUsername(user.id) };
+    const alias = await ensureUsername(user.id);
+    const status = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { aliasChangedAt: true }
+    });
+    return { alias, nextChangeAt: status?.aliasChangedAt ? new Date(status.aliasChangedAt.getTime() + 10 * 24 * 60 * 60 * 1e3).toISOString() : null };
   });
   app.get("/reactions", async (req, reply) => {
     const identity = identityFrom(req);
@@ -8488,6 +8514,12 @@ var profileRoutes = async (app) => {
     try {
       await updateUsername(user.id, parsed.data);
     } catch (error) {
+      if (error instanceof UsernameCooldownError) {
+        return reply.status(409).send({
+          ...errorShape5("username_cooldown", "You can change your anonymous username once every 10 days."),
+          nextChangeAt: error.nextChangeAt.toISOString()
+        });
+      }
       if (error instanceof UsernameTakenError || error && typeof error === "object" && "code" in error && error.code === "P2002") {
         return reply.status(409).send(errorShape5("username_taken", "That username is already in use. Choose another."));
       }

@@ -502,7 +502,7 @@ button {
 
 .admin-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -513,26 +513,42 @@ button {
 .community-members-card {
   display: grid;
   gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+}
+
+.community-members-status {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-line);
+  background: var(--surface-2);
+  color: var(--tg-hint);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.community-members-status[data-visible="true"] {
+  border-color: color-mix(in srgb, #22a06b 35%, var(--tg-line));
+  background: color-mix(in srgb, #22a06b 12%, var(--tg-card));
+  color: #16845a;
 }
 
 .community-members-controls {
-  display: flex;
-  align-items: end;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.community-members-controls .field {
-  width: 180px;
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
 }
 
 .community-members-real {
   display: grid;
-  gap: 4px;
-  min-width: 150px;
-  padding: 8px 12px;
+  align-content: center;
+  gap: 5px;
+  min-height: 94px;
+  padding: 14px 16px;
   border: 1px solid var(--tg-line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface-2);
 }
 
@@ -545,13 +561,55 @@ button {
 .community-members-real strong {
   color: var(--tg-heading);
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.community-members-editor {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding: 12px;
+  border: 1px solid var(--tg-line);
+  border-radius: 12px;
+  background: var(--tg-card);
+}
+
+.community-members-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 1px;
+}
+
+.community-members-toggle {
+  white-space: nowrap;
 }
 
 .community-members-error {
   margin: 0;
   color: var(--danger);
   font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .community-members-card .admin-card-head {
+    align-items: flex-start;
+  }
+
+  .community-members-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .community-members-editor {
+    grid-template-columns: 1fr;
+  }
+
+  .community-members-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .admin-stat {

@@ -3,7 +3,7 @@ import { prisma } from '@dbu/database';
 import { anonymousUsernameSchema, userGenderSchema } from '@dbu/validation';
 import { telegramProfileData } from '../telegramAuth.js';
 import { identityFrom } from '../requestIdentity.js';
-import { ensureUsername, updateUsername, UsernameTakenError } from '../userAliases.js';
+import { ensureUsername, updateUsername, UsernameCooldownError, UsernameTakenError } from '../userAliases.js';
 import { noReactions, reactionsReceived } from '../reactionStats.js';
 import { botStaffAccessFor } from '../botAdmins.js';
 
@@ -34,7 +34,12 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       create: { telegramId: identity.telegramId, language: identity.language, ...telegramProfileData(identity) },
       select: { id: true },
     });
-    return { alias: await ensureUsername(user.id) };
+    const alias = await ensureUsername(user.id);
+    const status = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { aliasChangedAt: true },
+    });
+    return { alias, nextChangeAt: status?.aliasChangedAt ? new Date(status.aliasChangedAt.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString() : null };
   });
 
   /* How many reactions the caller's own published confessions have received. Only ever their own. */
@@ -63,6 +68,12 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
     try {
       await updateUsername(user.id, parsed.data);
     } catch (error) {
+      if (error instanceof UsernameCooldownError) {
+        return reply.status(409).send({
+          ...errorShape('username_cooldown', 'You can change your anonymous username once every 10 days.'),
+          nextChangeAt: error.nextChangeAt.toISOString(),
+        });
+      }
       if (error instanceof UsernameTakenError || (error && typeof error === 'object' && 'code' in error && error.code === 'P2002')) {
         return reply.status(409).send(errorShape('username_taken', 'That username is already in use. Choose another.'));
       }

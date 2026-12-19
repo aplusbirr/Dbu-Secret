@@ -138,7 +138,11 @@ describe('unique account usernames', () => {
     expect(result.json()).toEqual({ alias: 'Amber Falcon' });
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: 'user-77' },
-      data: { alias: 'Amber Falcon', aliasKey: 'amber falcon' },
+      data: {
+        alias: 'Amber Falcon',
+        aliasKey: 'amber falcon',
+        aliasChangedAt: expect.any(Date),
+      },
     });
     expect(prismaMock.$executeRaw).toHaveBeenCalled();
     await app.close();

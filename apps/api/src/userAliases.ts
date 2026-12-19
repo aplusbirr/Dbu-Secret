@@ -61,10 +61,25 @@ export async function ensureUsername(userId: string): Promise<string> {
 }
 
 export class UsernameTakenError extends Error {}
+export class UsernameCooldownError extends Error {
+  constructor(public nextChangeAt: Date) {
+    super('Username can be changed once every 10 days.');
+  }
+}
 
 export async function updateUsername(userId: string, alias: string): Promise<void> {
   const key = usernameKey(alias);
   await prisma.$transaction(async (tx) => {
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { alias: true, aliasKey: true, aliasChangedAt: true },
+    });
+    if (user?.alias && usernameKey(user.alias) === key) return;
+    if (user?.aliasChangedAt) {
+      const nextChangeAt = new Date(user.aliasChangedAt);
+      nextChangeAt.setUTCDate(nextChangeAt.getUTCDate() + 10);
+      if (nextChangeAt > new Date()) throw new UsernameCooldownError(nextChangeAt);
+    }
     const claims = await tx.$queryRaw<Array<{ userId: string }>>`
       SELECT user_id AS "userId" FROM username_claims WHERE alias_key = ${key}
     `;
@@ -75,9 +90,14 @@ export async function updateUsername(userId: string, alias: string): Promise<voi
         INSERT INTO username_claims (alias_key, alias, user_id) VALUES (${key}, ${alias}, ${userId})
       `;
     }
+    if (user?.aliasKey) {
+      await tx.$executeRaw`
+        DELETE FROM username_claims WHERE alias_key = ${user.aliasKey} AND user_id = ${userId}
+      `;
+    }
     await tx.user.update({
       where: { id: userId },
-      data: { alias, aliasKey: key },
+      data: { alias, aliasKey: key, aliasChangedAt: new Date() },
     });
   });
 }

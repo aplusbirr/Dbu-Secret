@@ -12,7 +12,7 @@ import {
   writeGender,
   type UserGender,
 } from '../storage';
-import { failureNote, loadMyGender, loadMyUsername, saveMyGender, saveMyUsername } from '../api';
+import { failureNote, loadMyGender, loadMyUsernameStatus, saveMyGender, saveMyUsername } from '../api';
 import { loadReactionsReceived, type ReactionsReceived } from '../stats';
 import { reactionMeta } from '../data';
 import { ReactionBadge } from './Reactions';
@@ -73,6 +73,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
   const [draft, setDraft] = useState('');
   const [nameError, setNameError] = useState<'empty' | 'long' | 'taken' | 'unavailable' | null>(null);
   const [aliasReady, setAliasReady] = useState(false);
+  const [aliasNextChangeAt, setAliasNextChangeAt] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -123,11 +124,12 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
 
   useEffect(() => {
     let active = true;
-    loadMyUsername()
-      .then((serverAlias) => {
+    loadMyUsernameStatus()
+      .then((status) => {
         if (!active) return;
-        writeAlias(serverAlias);
-        setAlias(serverAlias);
+        writeAlias(status.alias);
+        setAlias(status.alias);
+        setAliasNextChangeAt(status.nextChangeAt);
         setAliasReady(true);
       })
       .catch(() => {
@@ -262,6 +264,12 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       };
 
   function startNameEdit() {
+    if (aliasNextChangeAt && Date.parse(aliasNextChangeAt) > Date.now()) {
+      const date = new Date(aliasNextChangeAt).toLocaleDateString(lang === 'am' ? 'am-ET' : 'en-GB', { day: 'numeric', month: 'long' });
+      haptic('error');
+      onToast(lang === 'am' ? `ስም እንደገና መቀየር የሚችሉት ${date} ነው` : `You can change your username again on ${date}`);
+      return;
+    }
     haptic('tap');
     setDraft(alias ?? '');
     setNameError(null);
@@ -294,8 +302,8 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
       onToast(lang === 'am' ? 'ልዩ ስምዎ ተቀይሯል' : 'Unique username updated');
       haptic('success');
     } catch (error) {
-      const failure = error as Error & { status?: number };
-      setNameError(failure.status === 409 ? 'taken' : 'unavailable');
+      const failure = error as Error & { status?: number; code?: string };
+      setNameError(failure.code === 'username_taken' || failure.status === 409 ? 'taken' : 'unavailable');
       haptic('error');
     } finally {
       setSavingName(false);
@@ -817,7 +825,7 @@ export function Profile({ lang, refreshKey = 0, onLang, onToast, onCompose, isAd
           name={name}
           gender={gender}
           genderLockedNote={genderLockedNote}
-          canRename={aliasReady}
+          canRename={aliasReady && (!aliasNextChangeAt || Date.parse(aliasNextChangeAt) <= Date.now())}
           onClose={() => setStudioOpen(false)}
           onSave={(nextLook, nextGender, nextName) => void saveLook(nextLook, nextGender, nextName)}
         />

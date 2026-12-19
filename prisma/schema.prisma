@@ -41,6 +41,7 @@ model User {
   telegramLastName  String? @map("telegram_last_name")
   alias         String?   @unique
   aliasKey      String?   @unique @map("alias_key")
+  aliasChangedAt DateTime? @map("alias_changed_at")
   gender        String?
   /// When the gender was last changed (not first chosen). It can change once every 30 days.
   genderChangedAt DateTime? @map("gender_changed_at")

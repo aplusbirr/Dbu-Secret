@@ -127,6 +127,7 @@ vi.mock('../apps/api/src/userAliases.js', () => ({
   ensureUsername: vi.fn(async () => 'Quiet Cedar 100'),
   updateUsername: vi.fn(),
   UsernameTakenError: class extends Error {},
+  UsernameCooldownError: class extends Error {},
 }));
 
 import { staffRoutes } from '../apps/api/src/routes/staff';

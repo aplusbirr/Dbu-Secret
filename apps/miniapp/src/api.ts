@@ -82,6 +82,15 @@ export async function loadMyUsername(): Promise<string> {
   return usernameRequest;
 }
 
+export async function loadMyUsernameStatus(): Promise<{ alias: string; nextChangeAt: string | null }> {
+  const res = await fetch(`${API}/profile/alias`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(`Could not load username (${res.status})`);
+  const body = await res.json();
+  if (typeof body?.alias !== 'string') throw new Error('The server returned an invalid username.');
+  cachedUsername = body.alias;
+  return { alias: body.alias, nextChangeAt: typeof body.nextChangeAt === 'string' ? body.nextChangeAt : null };
+}
+
 export async function saveMyUsername(alias: string): Promise<string> {
   const res = await fetch(`${API}/profile/alias`, {
     method: 'PUT',
