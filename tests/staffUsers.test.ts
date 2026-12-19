@@ -13,6 +13,7 @@ const prismaMock = vi.hoisted(() => ({
   auditLog: { create: vi.fn(), createMany: vi.fn() },
   $transaction: vi.fn(),
   $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
 }));
 
 const { BOT_TOKEN } = vi.hoisted(() => ({ BOT_TOKEN: '4242:secret-bot-token' }));
@@ -76,6 +77,42 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllGlobals();
   await app.close();
+});
+
+describe('community member count', () => {
+  it('loads and saves the admin-controlled home member count', async () => {
+    const headers = signedInAs('admin');
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ config: { enabled: true, count: 1250 } }]);
+
+    const loaded = await app.inject({
+      method: 'GET',
+      url: '/api/v1/staff/community-stats',
+      headers,
+    });
+    expect(loaded.statusCode).toBe(200);
+    expect(loaded.json()).toEqual({ enabled: true, count: 1250 });
+
+    const saved = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/staff/community-stats',
+      headers,
+      payload: { enabled: false, count: 2400 },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ ok: true, enabled: false, count: 2400 });
+    expect(prismaMock.$executeRaw).toHaveBeenCalled();
+  });
+
+  it('rejects invalid member counts', async () => {
+    const headers = signedInAs('admin');
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/staff/community-stats',
+      headers,
+      payload: { enabled: true, count: -1 },
+    });
+    expect(response.statusCode).toBe(400);
+  });
 });
 
 describe('GET /staff/users', () => {

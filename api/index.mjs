@@ -450,6 +450,33 @@ function verifyInitData(initData, botToken2, maxAgeSeconds = 86400) {
   };
 }
 
+// apps/api/src/communityStats.ts
+var COMMUNITY_STATS_SETTING_ID = "community_stats";
+var DEFAULT_COMMUNITY_STATS = { enabled: false, count: 0 };
+function parseCommunityStats(raw) {
+  const value = raw && typeof raw === "object" ? raw : {};
+  const count = typeof value.count === "number" && Number.isSafeInteger(value.count) && value.count >= 0 ? Math.min(value.count, 999999999) : 0;
+  return { enabled: value.enabled === true, count };
+}
+async function readCommunityStats() {
+  try {
+    const rows = await prisma.$queryRaw`
+      SELECT config FROM bot_menu_settings WHERE id = ${COMMUNITY_STATS_SETTING_ID} LIMIT 1
+    `;
+    return parseCommunityStats(rows[0]?.config);
+  } catch {
+    return { ...DEFAULT_COMMUNITY_STATS };
+  }
+}
+async function writeCommunityStats(tx, stats) {
+  await tx.$executeRaw`
+    INSERT INTO bot_menu_settings (id, config, updated_at)
+    VALUES (${COMMUNITY_STATS_SETTING_ID}, ${JSON.stringify(stats)}::jsonb, NOW())
+    ON CONFLICT (id) DO UPDATE
+    SET config = EXCLUDED.config, updated_at = NOW()
+  `;
+}
+
 // apps/api/src/requestIdentity.ts
 import { createHash } from "node:crypto";
 
@@ -3010,7 +3037,10 @@ var confessionRoutes = async (app) => {
   });
   app.get("/settings", async (_req, reply) => {
     reply.header("cache-control", "no-store");
-    return { autoPublish: await readAutoPublish() };
+    return {
+      autoPublish: await readAutoPublish(),
+      communityStats: await readCommunityStats()
+    };
   });
   app.get("/mine", async (req, reply) => {
     const identity = identityFrom(req);
@@ -7157,7 +7187,7 @@ var telegramRoutes = async (app) => {
 
 // apps/api/src/routes/staff.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { Prisma as Prisma5, UserRole } from "@prisma/client";
+import { Prisma as Prisma6, UserRole } from "@prisma/client";
 import bcrypt2 from "bcryptjs";
 
 // apps/api/src/telegramAccount.ts
@@ -7486,7 +7516,7 @@ var staffRoutes = async (app) => {
           }))
         });
         return result.count;
-      }, { isolationLevel: Prisma5.TransactionIsolationLevel.Serializable });
+      }, { isolationLevel: Prisma6.TransactionIsolationLevel.Serializable });
       return { ok: true, removed };
     } catch (error) {
       if (error instanceof Error && error.message === "cleanup_preview_changed") {
@@ -7953,6 +7983,36 @@ var staffRoutes = async (app) => {
       });
     });
     return { ok: true, autoPublish };
+  });
+  app.get("/community-stats", async (req, reply) => {
+    if (!await activeAdmin(req, reply, false, true)) return reply;
+    return await readCommunityStats();
+  });
+  app.put("/community-stats", async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const enabled = body.enabled;
+    const count = body.count;
+    if (typeof enabled !== "boolean") {
+      return reply.status(400).send(errorShape4("validation_error", "Choose enabled or disabled."));
+    }
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || count > 999999999) {
+      return reply.status(400).send(errorShape4("validation_error", "Member count must be a whole number from 0 to 999999999."));
+    }
+    const stats = { enabled, count };
+    await prisma.$transaction(async (tx) => {
+      await writeCommunityStats(tx, stats);
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: "update_community_stats",
+          entity: "community_stats",
+          entityId: COMMUNITY_STATS_SETTING_ID
+        }
+      });
+    });
+    return { ok: true, ...stats };
   });
   app.get("/admins", async (req, reply) => {
     const actor = await activeAdmin(req, reply, true);

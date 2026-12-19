@@ -939,6 +939,10 @@ export default function App() {
   const [autoPublish, setAutoPublish] = useState<boolean | null>(null);
   const [autoPublishSaving, setAutoPublishSaving] = useState(false);
   const [autoPublishError, setAutoPublishError] = useState<string | null>(null);
+  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number } | null>(null);
+  const [communityCountDraft, setCommunityCountDraft] = useState('');
+  const [communityStatsSaving, setCommunityStatsSaving] = useState(false);
+  const [communityStatsError, setCommunityStatsError] = useState<string | null>(null);
 
   const seenQueueRef = useRef<Set<string> | null>(null);
   const seenReportsRef = useRef<Set<string> | null>(null);
@@ -1960,6 +1964,67 @@ export default function App() {
       active = false;
     };
   }, [token, section, sectionRefresh, signOut]);
+
+  useEffect(() => {
+    const canManage = adminProfile?.role === 'admin' || adminProfile?.role === 'super_admin';
+    if (!token || section !== 'overview' || !canManage) return;
+    let active = true;
+    fetch(`${API}/staff/community-stats`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (res.status === 401) {
+          if (active) signOut();
+          return;
+        }
+        if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number') {
+          throw new Error(body?.error?.message ?? `Could not load member count (${res.status})`);
+        }
+        if (active) {
+          setCommunityStats({ enabled: body.enabled, count: body.count });
+          setCommunityCountDraft(String(body.count));
+          setCommunityStatsError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) setCommunityStatsError(err instanceof Error ? err.message : 'Could not load member count.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, section, sectionRefresh, signOut, adminProfile?.role]);
+
+  const saveCommunityStats = async (enabled: boolean) => {
+    if (!token || communityStatsSaving) return;
+    const count = Number(communityCountDraft);
+    if (!Number.isSafeInteger(count) || count < 0 || count > 999_999_999) {
+      setCommunityStatsError(lang === 'am' ? '0 እስከ 999999999 ቁጥር ያስገቡ።' : 'Enter a whole number from 0 to 999999999.');
+      return;
+    }
+    setCommunityStatsSaving(true);
+    setCommunityStatsError(null);
+    try {
+      const res = await fetch(`${API}/staff/community-stats`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ enabled, count }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        signOut();
+        return;
+      }
+      if (!res.ok || typeof body?.enabled !== 'boolean' || typeof body?.count !== 'number') {
+        throw new Error(body?.error?.message ?? `Could not save member count (${res.status})`);
+      }
+      setCommunityStats({ enabled: body.enabled, count: body.count });
+      setCommunityCountDraft(String(body.count));
+      showToast(lang === 'am' ? 'የአባላት ቁጥር ተቀምጧል።' : 'Member count saved.');
+    } catch (err) {
+      setCommunityStatsError(err instanceof Error ? err.message : 'Could not save member count.');
+    } finally {
+      setCommunityStatsSaving(false);
+    }
+  };
 
   /* The switch shows the server's answer: if saving fails, it keeps the previous state and the page says why. */
   const changeAutoPublish = async (next: boolean) => {
@@ -4010,6 +4075,50 @@ export default function App() {
                 <span>{copy.last24h}</span>
               </div>
             </div>
+
+            {canManageUsers && (
+              <section className="admin-card community-members-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h2>{am ? 'የቦት አባላት ቁጥር' : 'Bot member count'}</h2>
+                    <span>{am ? 'በመነሻ ገጽ ላይ የሚታየውን አባላት ቁጥር ያቆጣጠሩ።' : 'Control the member number shown on the home section.'}</span>
+                  </div>
+                </div>
+                <div className="community-members-controls">
+                  <label className="field">
+                    <span>{am ? 'አባላት ቁጥር' : 'Member count'}</span>
+                    <input
+                      className="field-input"
+                      type="number"
+                      min={0}
+                      max={999999999}
+                      step={1}
+                      value={communityCountDraft}
+                      onChange={(event) => setCommunityCountDraft(event.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    disabled={communityStatsSaving || communityStats === null}
+                    onClick={() => void saveCommunityStats(communityStats?.enabled ?? false)}
+                  >
+                    {communityStatsSaving ? (am ? 'በመቀመጥ ላይ…' : 'Saving…') : (am ? 'ቁጥር አስቀምጥ' : 'Save number')}
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    disabled={communityStatsSaving || communityStats === null}
+                    onClick={() => void saveCommunityStats(!(communityStats?.enabled ?? false))}
+                  >
+                    {communityStats?.enabled
+                      ? (am ? 'በመነሻ ደብቅ' : 'Hide on home')
+                      : (am ? 'በመነሻ አሳይ' : 'Show on home')}
+                  </button>
+                </div>
+                {communityStatsError && <p className="community-members-error" role="alert">{communityStatsError}</p>}
+              </section>
+            )}
 
             <div className="admin-health-strip">
               <div>

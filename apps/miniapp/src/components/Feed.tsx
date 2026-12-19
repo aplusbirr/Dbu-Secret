@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadFeed, loadPostByNumber, readCachedFeed } from '../api';
+import { fetchPublishingSettings, loadFeed, loadPostByNumber, readCachedFeed } from '../api';
 import { categories, type Confession } from '../data';
 import { linkFocus, withLinkedPost, type LinkLookup } from '../linkedPost';
 import { ConfessionCard } from './ConfessionCard';
@@ -50,6 +50,7 @@ export function Feed({
   const [sort, setSort] = useState<'new' | 'loved' | 'saved'>('new');
   const [savedIds, setSavedIds] = useState<string[]>(() => readSavedIds());
   const [hero, setHero] = useState<HeroConfig>(() => readHeroConfig());
+  const [communityStats, setCommunityStats] = useState<{ enabled: boolean; count: number }>({ enabled: false, count: 0 });
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   /* The post and comment a "View reply" link opens; cleared with the post highlight. */
   const [commentFocus, setCommentFocus] = useState<{ confessionId: string; commentId: string } | null>(null);
@@ -65,6 +66,15 @@ export function Feed({
   const feedGenerationRef = useRef(0);
 
   useEffect(() => subscribeHeroConfig(setHero), []);
+  useEffect(() => {
+    let active = true;
+    void fetchPublishingSettings().then((settings) => {
+      if (active) setCommunityStats(settings.communityStats);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => setServerSearch(searchQuery.trim()), 250);
     return () => window.clearTimeout(timer);
@@ -314,7 +324,7 @@ export function Feed({
           </div>
 
           {hero.showStats && (
-            <dl className="hero-stats">
+            <dl className="hero-stats" data-count={communityStats.enabled ? 4 : 3}>
               <div>
                 <dt>{lang === 'am' ? 'ማሳወቂያዎች' : 'Confessions'}</dt>
                 <dd>{loading ? <span className="skel skel-stat" aria-hidden="true" /> : items.length}</dd>
@@ -327,6 +337,12 @@ export function Feed({
                 <dt>{lang === 'am' ? 'ምድቦች' : 'Boards'}</dt>
                 <dd>{categories.length}</dd>
               </div>
+              {communityStats.enabled && (
+                <div>
+                  <dt>{lang === 'am' ? 'አባላት' : 'Members'}</dt>
+                  <dd>{communityStats.count.toLocaleString(lang === 'am' ? 'am-ET' : 'en-US')}</dd>
+                </div>
+              )}
             </dl>
           )}
         </section>

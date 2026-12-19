@@ -353,14 +353,22 @@ export async function prepareAttachment(file: File, onProgress?: (fraction: numb
  * Whether confessions sent in Telegram go live at once. Anything but a clear "on" reads as off, so the app
  * never promises instant publishing that the server has not confirmed.
  */
-export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean }> {
+export async function fetchPublishingSettings(): Promise<{ autoPublish: boolean; communityStats: { enabled: boolean; count: number } }> {
   try {
     const res = await fetch(`${API}/confessions/settings`, { cache: 'no-store' });
-    if (!res.ok) return { autoPublish: false };
+    if (!res.ok) return { autoPublish: false, communityStats: { enabled: false, count: 0 } };
     const body = await res.json().catch(() => null);
-    return { autoPublish: body?.autoPublish === true };
+    return {
+      autoPublish: body?.autoPublish === true,
+      communityStats: {
+        enabled: body?.communityStats?.enabled === true,
+        count: typeof body?.communityStats?.count === 'number' && Number.isFinite(body.communityStats.count)
+          ? Math.max(0, Math.min(999_999_999, Math.floor(body.communityStats.count)))
+          : 0,
+      },
+    };
   } catch {
-    return { autoPublish: false };
+    return { autoPublish: false, communityStats: { enabled: false, count: 0 } };
   }
 }
 

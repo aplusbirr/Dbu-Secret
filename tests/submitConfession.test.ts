@@ -59,15 +59,15 @@ describe('Auto-post setting', () => {
 
   it('reads Auto-post from the server', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ autoPublish: true }) }));
-    await expect(fetchPublishingSettings()).resolves.toEqual({ autoPublish: true });
+    await expect(fetchPublishingSettings()).resolves.toMatchObject({ autoPublish: true });
   });
 
   it("reads Auto-post as off when the server can't be reached", async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-    await expect(fetchPublishingSettings()).resolves.toEqual({ autoPublish: false });
+    await expect(fetchPublishingSettings()).resolves.toMatchObject({ autoPublish: false });
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({ autoPublish: true }) }));
-    await expect(fetchPublishingSettings()).resolves.toEqual({ autoPublish: false });
+    await expect(fetchPublishingSettings()).resolves.toMatchObject({ autoPublish: false });
   });
 });
 

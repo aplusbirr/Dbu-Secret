@@ -22,6 +22,12 @@ import { emptyTally, postTallies } from '../queueDetails.js';
 import { reactionsReceived } from '../reactionStats.js';
 import { lookupTelegramAccount, sendStaffMessage, STAFF_MESSAGE_MAX } from '../telegramAccount.js';
 import { commentMediaLink, removeCommentMedia, sendCommentMedia } from '../commentMedia.js';
+import {
+  COMMUNITY_STATS_SETTING_ID,
+  readCommunityStats,
+  writeCommunityStats,
+  type CommunityStats,
+} from '../communityStats.js';
 
 const PAGE_SIZE = 25;
 
@@ -852,6 +858,38 @@ export const staffRoutes: FastifyPluginAsync = async (app) => {
       });
     });
     return { ok: true, autoPublish };
+  });
+
+  app.get('/community-stats', async (req, reply) => {
+    if (!(await activeAdmin(req, reply, false, true))) return reply;
+    return await readCommunityStats();
+  });
+
+  app.put('/community-stats', async (req, reply) => {
+    const actor = await activeAdmin(req, reply, false, true);
+    if (!actor) return reply;
+    const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
+    const enabled = body.enabled;
+    const count = body.count;
+    if (typeof enabled !== 'boolean') {
+      return reply.status(400).send(errorShape('validation_error', 'Choose enabled or disabled.'));
+    }
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 999_999_999) {
+      return reply.status(400).send(errorShape('validation_error', 'Member count must be a whole number from 0 to 999999999.'));
+    }
+    const stats: CommunityStats = { enabled, count };
+    await prisma.$transaction(async (tx) => {
+      await writeCommunityStats(tx, stats);
+      await tx.auditLog.create({
+        data: {
+          adminId: actor.id,
+          action: 'update_community_stats',
+          entity: 'community_stats',
+          entityId: COMMUNITY_STATS_SETTING_ID,
+        },
+      });
+    });
+    return { ok: true, ...stats };
   });
 
   app.get('/admins', async (req, reply) => {

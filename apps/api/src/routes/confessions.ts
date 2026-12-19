@@ -3,6 +3,7 @@ import { createPendingConfession, createPublishedConfession, prisma, Prisma, rea
 import { commentEditSchema, commentListQuerySchema, commentSchema, editConfessionSchema, reactionSchema, reportSchema, submitConfessionSchema, type ReactionKind } from '@dbu/validation';
 import { COMMENT_FLOOD_LIMIT } from '@dbu/types';
 import { telegramProfileData } from '../telegramAuth.js';
+import { readCommunityStats } from '../communityStats.js';
 import { identityFrom } from '../requestIdentity.js';
 import { env } from '../env.js';
 import { randomUUID } from 'node:crypto';
@@ -359,7 +360,10 @@ export const confessionRoutes: FastifyPluginAsync = async (app) => {
   // The composer words its button by this: Publish while Auto-post is on, Send for review while it is off.
   app.get('/settings', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
-    return { autoPublish: await readAutoPublish() };
+    return {
+      autoPublish: await readAutoPublish(),
+      communityStats: await readCommunityStats(),
+    };
   });
 
   // "My confessions" keeps its list on the device; this tells it what happened to each post since.

@@ -132,7 +132,7 @@ describe('what the Mini App asks about posting', () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/confessions/settings' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ autoPublish: false });
+    expect(res.json()).toMatchObject({ autoPublish: false, communityStats: { enabled: false, count: 0 } });
   });
 
   it("lists the statuses of the caller's own confessions only", async () => {

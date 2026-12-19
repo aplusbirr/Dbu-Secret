@@ -480,6 +480,10 @@ button {
   background: var(--surface-2);
 }
 
+.hero-stats[data-count="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .hero-stats > div {
   display: flex;
   flex-direction: column-reverse;
